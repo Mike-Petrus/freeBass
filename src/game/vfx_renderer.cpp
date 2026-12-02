@@ -241,6 +241,70 @@ namespace game {
 			return m;
 		}
 
+		constexpr std::array<uint32_t, 4> kSectionAccentColors = {
+			0x24F0FFFFu, // Section 0: Electric Cyan
+			0xFF42D0FFu, // Section 1: Neon Magenta
+			0x38FF9CFFu, // Section 2: Acid Emerald
+			0xFFB830FFu  // Section 3: Solar Amber
+		};
+
+		struct Glyph5x7 {
+			std::array<uint8_t, 7> rows{};
+		};
+
+		Glyph5x7 LookupGlyph(char c) noexcept {
+			if (c >= 'a' && c <= 'z') {
+				c = static_cast<char>(c - 'a' + 'A');
+			}
+			switch (c) {
+			case '0': return { { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E } };
+			case '1': return { { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E } };
+			case '2': return { { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F } };
+			case '3': return { { 0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E } };
+			case '4': return { { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 } };
+			case '5': return { { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E } };
+			case '6': return { { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E } };
+			case '7': return { { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 } };
+			case '8': return { { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E } };
+			case '9': return { { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C } };
+			case 'A': return { { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } };
+			case 'B': return { { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E } };
+			case 'C': return { { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E } };
+			case 'D': return { { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C } };
+			case 'E': return { { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F } };
+			case 'F': return { { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 } };
+			case 'G': return { { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F } };
+			case 'H': return { { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } };
+			case 'I': return { { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E } };
+			case 'J': return { { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C } };
+			case 'K': return { { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 } };
+			case 'L': return { { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F } };
+			case 'M': return { { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 } };
+			case 'N': return { { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 } };
+			case 'O': return { { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } };
+			case 'P': return { { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 } };
+			case 'Q': return { { 0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D } };
+			case 'R': return { { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 } };
+			case 'S': return { { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E } };
+			case 'T': return { { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 } };
+			case 'U': return { { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } };
+			case 'V': return { { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 } };
+			case 'W': return { { 0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11 } };
+			case 'X': return { { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11 } };
+			case 'Y': return { { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04 } };
+			case 'Z': return { { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F } };
+			case '%': return { { 0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03 } };
+			case ':': return { { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00 } };
+			case '+': return { { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 } };
+			case '-': return { { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 } };
+			case '!': return { { 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04 } };
+			case '/': return { { 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 } };
+			case '.': return { { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C } };
+			case ' ':
+			default:  return { { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } };
+			}
+		}
+
 	} // namespace
 
 	LayerPalette SampleLayerPalette(float layerFloat) noexcept {
@@ -429,6 +493,64 @@ namespace game {
 		DrawLineClipped(fb, x1, y0, x1, y1, color, false);
 		DrawLineClipped(fb, x1, y1, x0, y1, color, false);
 		DrawLineClipped(fb, x0, y1, x0, y0, color, false);
+	}
+
+	int MeasurePixelTextWidth(const char* text, int scale) noexcept {
+		if (text == nullptr || text[0] == '\0' || scale <= 0) {
+			return 0;
+		}
+		int len = 0;
+		while (text[len] != '\0') {
+			++len;
+		}
+		return (len * 6 - 1) * scale;
+	}
+
+	void DrawPixelText(Framebuffer& fb, int x, int y, const char* text, int scale, uint32_t color, bool additive) noexcept {
+		if (text == nullptr || scale <= 0) {
+			return;
+		}
+		const uint8_t r = static_cast<uint8_t>((color >> 24) & 0xFFu);
+		const uint8_t g = static_cast<uint8_t>((color >> 16) & 0xFFu);
+		const uint8_t b = static_cast<uint8_t>((color >> 8) & 0xFFu);
+		const int w = fb.Width();
+		const int h = fb.Height();
+
+		int cursorX = x;
+		for (int i = 0; text[i] != '\0'; ++i) {
+			const Glyph5x7 glyph = LookupGlyph(text[i]);
+			for (int row = 0; row < 7; ++row) {
+				const uint8_t bits = glyph.rows[static_cast<size_t>(row)];
+				if (bits == 0u) {
+					continue;
+				}
+				for (int col = 0; col < 5; ++col) {
+					if ((bits & (0x10u >> col)) == 0u) {
+						continue;
+					}
+					const int px0 = cursorX + col * scale;
+					const int py0 = y + row * scale;
+					for (int sy = 0; sy < scale; ++sy) {
+						const int py = py0 + sy;
+						if (py < 0 || py >= h) {
+							continue;
+						}
+						for (int sx = 0; sx < scale; ++sx) {
+							const int px = px0 + sx;
+							if (px < 0 || px >= w) {
+								continue;
+							}
+							if (additive) {
+								BlendPixelAdditive(fb, px, py, r, g, b);
+							} else {
+								fb.DrawPixel(px, py, color);
+							}
+						}
+					}
+				}
+			}
+			cursorX += 6 * scale;
+		}
 	}
 
 	void DecayFramebuffer(Framebuffer& fb, float decayFactor) noexcept {
@@ -654,6 +776,7 @@ namespace game {
 
 	VfxRenderer::VfxRenderer(int screenWidth, int screenHeight)
 		: camera_(screenWidth, screenHeight),
+		  wings_(screenWidth, screenHeight, camera_.ComputeLaneRect()),
 		  diamondWire_(CreateDiamondWire()),
 		  octahedronWire_(CreateOctahedronWire()),
 		  pylonWire_(CreatePylonWire()),
@@ -714,8 +837,23 @@ namespace game {
 		shockwaves_[0] = ShockwaveRing{ worldX, worldY, 0.0f, 0.58f, color, true };
 	}
 
+	void VfxRenderer::SetStageAccentPalette(uint8_t section) noexcept {
+		stageSection_ = static_cast<uint8_t>(section & 3u);
+	}
+
 	LayerPalette VfxRenderer::CurrentPalette() const noexcept {
-		return SampleLayerPalette(smoothedLayer_);
+		LayerPalette pal = SampleLayerPalette(smoothedLayer_);
+		if (stageSection_ > 0u) {
+			const uint32_t accent = kSectionAccentColors[stageSection_ & 3u];
+			pal.primary = LerpColor(pal.primary, accent, 0.28f);
+			pal.peak = LerpColor(pal.peak, accent, 0.18f);
+		}
+		if (breakdownVisualActive_) {
+			pal.primary = LerpColor(pal.primary, 0xFFE058FFu, 0.36f);
+			pal.secondary = LerpColor(pal.secondary, 0xFF28B4FFu, 0.28f);
+			pal.peak = LerpColor(pal.peak, 0xFFFFFFFFu, 0.35f);
+		}
+		return pal;
 	}
 
 	void VfxRenderer::UpdateBackdrop(float dt, double bpm, const audio::AudioTelemetry& telemetry) noexcept {
@@ -734,18 +872,7 @@ namespace game {
 			}
 		}
 
-		// Update FFT spectrum peak-hold caps
-		for (size_t b = 0; b < 32; ++b) {
-			const float val = std::clamp(telemetry.spectrum[b], 0.0f, 1.0f);
-			if (val >= peakHold_[b]) {
-				peakHold_[b] = val;
-				peakHoldTimers_[b] = 0.24f;
-			} else if (peakHoldTimers_[b] > 0.0f) {
-				peakHoldTimers_[b] = std::max(0.0f, peakHoldTimers_[b] - clampedDt);
-			} else {
-				peakHold_[b] = std::max(val, peakHold_[b] - clampedDt * 0.62f);
-			}
-		}
+		wings_.Update(clampedDt, telemetry);
 
 		// Launch reactive depth pulse on every kick transient (or beat wrap when offline)
 		const bool kickRising = (telemetry.kickPulse > 0.35f) && ((telemetry.kickPulse - prevKickPulse_) > 0.14f);
@@ -794,81 +921,11 @@ namespace game {
 									 float damageFlash,
 									 float beatDashFlash) const noexcept {
 		const LaneRect lane = camera_.ComputeLaneRect();
-		const LayerPalette pal = SampleLayerPalette(smoothedLayer_);
+		const LayerPalette pal = CurrentPalette();
 		const float kickSig = std::max(telemetry.kickPulse, std::pow(1.0f - std::clamp(telemetry.beatPhase, 0.0f, 1.0f), 4.0f) * 0.55f);
 
-		// 1. Left & Right Full-Height Visualizer Wings (outside the 3:4 rails)
-		const int leftWingMaxW = std::max(24, lane.left - 22);
-		const int rightWingMaxW = std::max(24, (fb.Width() - lane.right) - 22);
-		const float bandStepY = static_cast<float>(lane.height) / 32.0f;
-		const int barH = std::max(4, static_cast<int>(bandStepY) - 4);
-		const float waveProgress = 1.0f - wingWaveTimer_;
-
-		for (size_t b = 0; b < 32; ++b) {
-			// Band 0 (bass) at bottom, Band 31 (highs) at top
-			const float bandFrac = static_cast<float>(b) / 31.0f;
-			const int by = lane.bottom - static_cast<int>(static_cast<float>(b + 1u) * bandStepY) + 2;
-
-			float waveBoost = 0.0f;
-			if (wingWaveTimer_ > 0.0f) {
-				const float dist = std::abs(bandFrac - waveProgress);
-				if (dist < 0.22f) {
-					waveBoost = (1.0f - dist / 0.22f) * wingWaveTimer_;
-				}
-			}
-
-			const float energy = std::clamp(telemetry.spectrum[b] + waveBoost * 0.35f, 0.0f, 1.0f);
-			const float peak = std::clamp(std::max(energy, peakHold_[b]), 0.0f, 1.0f);
-
-			const int lenL = static_cast<int>(energy * static_cast<float>(leftWingMaxW) * 0.88f);
-			const int lenR = static_cast<int>(energy * static_cast<float>(rightWingMaxW) * 0.88f);
-			const int peakOffL = static_cast<int>(peak * static_cast<float>(leftWingMaxW) * 0.88f);
-			const int peakOffR = static_cast<int>(peak * static_cast<float>(rightWingMaxW) * 0.88f);
-
-			uint32_t barCol = LerpColor(pal.secondary, pal.primary, bandFrac * 0.85f + energy * 0.15f);
-			barCol = ScaleColor(barCol, 0.42f + 0.58f * energy);
-			if (waveBoost > 0.0f) {
-				barCol = LerpColor(barCol, wingWaveColor_, waveBoost * 0.7f);
-			}
-			const uint32_t capCol = ScaleColor(pal.peak, 0.45f + 0.55f * peak);
-
-			// Left wing bars radiate leftward from (lane.left - 10)
-			if (lenL > 0) {
-				FillRectAdditive2D(fb, lane.left - 10 - lenL, by, lenL, barH, barCol);
-			}
-			FillRectAdditive2D(fb, lane.left - 13 - peakOffL, by, 3, barH, capCol);
-
-			// Right wing bars radiate rightward from (lane.right + 10)
-			if (lenR > 0) {
-				FillRectAdditive2D(fb, lane.right + 10, by, lenR, barH, barCol);
-			}
-			FillRectAdditive2D(fb, lane.right + 10 + peakOffR, by, 3, barH, capCol);
-		}
-
-		// Vertical stereo waveform ribbons down the center of each wing
-		const float leftRibbonCx = static_cast<float>(lane.left) * 0.48f;
-		const float rightRibbonCx = static_cast<float>(lane.right) + static_cast<float>(fb.Width() - lane.right) * 0.52f;
-		const float ribbonAmp = 16.0f + telemetry.highEnergy * 52.0f + telemetry.rmsEnergy * 24.0f;
-		const uint32_t ribbonCol = ScaleColor(pal.peak, 0.30f + 0.55f * std::max(telemetry.highEnergy, telemetry.rmsEnergy));
-
-		const float yStep = static_cast<float>(lane.height) / 255.0f;
-		float prevLX = leftRibbonCx + telemetry.waveform[0] * ribbonAmp;
-		float prevRX = rightRibbonCx - telemetry.waveform[0] * ribbonAmp;
-		float prevY = static_cast<float>(lane.top);
-
-		for (size_t i = 1; i < 256; ++i) {
-			const float sample = telemetry.waveform[i];
-			const float ny = static_cast<float>(lane.top) + static_cast<float>(i) * yStep;
-			const float nlx = leftRibbonCx + sample * ribbonAmp;
-			const float nrx = rightRibbonCx - sample * ribbonAmp;
-
-			DrawLineClippedRect(fb, prevLX, prevY, nlx, ny, 4, lane.top, lane.left - 8, lane.bottom, ribbonCol, true);
-			DrawLineClippedRect(fb, prevRX, prevY, nrx, ny, lane.right + 8, lane.top, fb.Width() - 5, lane.bottom, ribbonCol, true);
-
-			prevLX = nlx;
-			prevRX = nrx;
-			prevY = ny;
-		}
+		// 1. Left & Right Full-Height Procedural Visualizer Wings (outside the 3:4 rails)
+		wings_.Render(fb, lane, pal, telemetry, wingWaveTimer_, wingWaveColor_);
 
 		// 2. Dynamic Playfield Atmosphere (Inside the 3:4 Corridor, clipped cleanly to lane rect)
 		for (const SpeedStreak& s : streaks_) {

@@ -86,6 +86,12 @@ namespace game {
 			}
 			break;
 
+		case SDLK_V:
+			if (!isRepeat) {
+				vfx_.CycleWingMode();
+			}
+			break;
+
 		default:
 			break;
 		}

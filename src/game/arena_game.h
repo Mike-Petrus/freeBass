@@ -40,6 +40,9 @@ namespace game {
 		bool IsGameOver() const noexcept { return gameOver_; }
 		int Combo() const noexcept { return combo_; }
 		uint8_t IntensityLayer() const noexcept { return activeLayer_; }
+		int ActiveMultiplier() const noexcept { return progression_.ActiveMultiplier(); }
+		int64_t Score() const noexcept { return progression_.score; }
+		bool InBreakdown() const noexcept { return progression_.inBreakdown; }
 
 	private:
 		struct Projectile {
@@ -59,6 +62,8 @@ namespace game {
 			float vx = 0.0f;
 			float spin = 0.0f;
 			int scaleOffset = 0;
+			int choiceGroupId = 0;
+			bool isBonusOrb = false;
 			bool active = false;
 		};
 
@@ -66,8 +71,36 @@ namespace game {
 			float centerX = 0.0f;
 			float y = 0.0f;
 			float gapHalfW = 1.65f;
+			int targetChordDegree = 0;
+			int choiceGroupId = 0;
 			bool cleared = false;
 			bool hitPylon = false;
+			bool missedEvaluated = false;
+			bool active = false;
+		};
+
+		struct DroneTunnel {
+			float centerX = 0.0f;
+			float topY = 0.0f;
+			float bottomY = 0.0f;
+			float halfWidth = 1.18f;
+			float length = 6.8f;
+			float distanceRidden = 0.0f;
+			float scoreTickAccum = 0.0f;
+			float sparkAccum = 0.0f;
+			int chordDegree = 0;
+			int choiceGroupId = 0;
+			bool playerInside = false;
+			bool completed = false;
+			bool missedEvaluated = false;
+			bool active = false;
+		};
+
+		struct ChoiceGroup {
+			int id = 0;
+			bool isTypeB = false;
+			bool gateOrTunnelTaken = false;
+			int altOrbsCollected = 0;
 			bool active = false;
 		};
 
@@ -90,6 +123,7 @@ namespace game {
 			int hp = 5;
 			int maxHp = 5;
 			bool isOctahedron = false;
+			bool isBreakdownCore = false;
 			float hitFlash = 0.0f;
 			bool active = false;
 		};
@@ -108,13 +142,23 @@ namespace game {
 		void AddCombo(int amount) noexcept;
 		void ApplyDamage(VfxRenderer& vfx) noexcept;
 		void SyncAudioLayer() noexcept;
+		void ShowBanner(const char* text, uint32_t color, float duration = 1.8f) noexcept;
+		void HandleGateCompleted(VfxRenderer& vfx, int choiceGroupId) noexcept;
+		void HandleGateOrTunnelMissed(int choiceGroupId) noexcept;
+		int AllocateChoiceGroup(bool isTypeB) noexcept;
+		void MarkChoiceGroupGateTaken(int choiceGroupId) noexcept;
+		void MarkChoiceGroupOrbCollected(int choiceGroupId) noexcept;
+		void StartBreakdownRound(VfxRenderer& vfx) noexcept;
+		void FinishBreakdownRound(VfxRenderer& vfx) noexcept;
+		void UpdateDroneAudio(bool insideAnyTunnel, int degree, float swellTarget) noexcept;
 		float NextRand01() noexcept;
 
 		void SpawnProjectile(float x, float y, float dirX, float dirY, bool beatSynced) noexcept;
-		void SpawnOrb(float x, float y, float vx, int scaleOffset) noexcept;
-		void SpawnGate(float centerX, float y, float gapHalfW) noexcept;
+		void SpawnOrb(float x, float y, float vx, int scaleOffset, int choiceGroupId = 0, bool isBonusOrb = false) noexcept;
+		void SpawnGate(float centerX, float y, float gapHalfW, int targetChordDegree, int choiceGroupId = 0) noexcept;
+		void SpawnTunnel(float centerX, float bottomY, float length, float halfWidth, int chordDegree, int choiceGroupId = 0) noexcept;
 		void SpawnShard(float x, float y, float vx, float rotSpeed) noexcept;
-		void SpawnCore(float x, float y, bool octahedron, int hp) noexcept;
+		void SpawnCore(float x, float y, bool octahedron, int hp, bool isBreakdownCore = false) noexcept;
 		void SpawnAfterimage(float x, float y, float angle, bool beatSynced) noexcept;
 
 		void RenderHud(Framebuffer& fb, const VfxRenderer& vfx, const audio::AudioTelemetry& telemetry, float elapsedSeconds) const noexcept;
@@ -140,7 +184,7 @@ namespace game {
 		float dashCooldown_ = 0.0f;
 		float dashTimer_ = 0.0f;
 		float dashDirX_ = 0.0f;
-		float dashDirY_ = 1.0f;
+		float dashDirY_ = 0.0f;
 		bool dashBeatSynced_ = false;
 		float afterimageAccum_ = 0.0f;
 
@@ -149,6 +193,21 @@ namespace game {
 		float comboDecayTick_ = 0.0f;
 		uint8_t activeLayer_ = 0;
 		uint8_t lastSentLayer_ = 255u;
+
+		TrackProgressionState progression_{};
+		bool droneActive_ = false;
+		int droneDegree_ = 0;
+		float droneSwell_ = 0.0f;
+		float droneUpdateAccum_ = 0.0f;
+
+		bool breakdownSeenInTelemetry_ = false;
+		uint8_t lastBreakdownPhase_ = 0u;
+		double breakdownFallbackBeats_ = 0.0;
+
+		std::array<char, 32> bannerText_{};
+		uint32_t bannerColor_ = 0xFFFFFFFFu;
+		float bannerTimer_ = 0.0f;
+		float bannerDuration_ = 1.8f;
 
 		float damageFlash_ = 0.0f;
 		float beatDashFlash_ = 0.0f;
@@ -163,11 +222,15 @@ namespace game {
 		int orbWavePhase_ = 0;
 		float phraseCenterX_ = 0.0f;
 		float phraseDir_ = 1.0f;
+		uint32_t phraseCounter_ = 0;
+		int nextChoiceGroupId_ = 1;
 		uint32_t coreHitMelodyStep_ = 0;
 
 		std::array<Projectile, 64> projectiles_{};
 		std::array<MelodicOrb, 64> orbs_{};
 		std::array<RhythmGate, 12> gates_{};
+		std::array<DroneTunnel, 6> tunnels_{};
+		std::array<ChoiceGroup, 8> choiceGroups_{};
 		std::array<HazardShard, 64> shards_{};
 		std::array<HarmonicCore, 16> cores_{};
 		std::array<DashAfterimage, 12> afterimages_{};

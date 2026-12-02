@@ -27,6 +27,14 @@ namespace audio {
 			music::DrumPreset::EuclideanTechno
 		};
 
+		// 4 Dark Techno progression tables (0-based diatonic degrees)
+		constexpr std::array<std::array<int, 4>, kTrackSectionCount> kSectionProgressions = { {
+			{ 0, 5, 6, 0 }, // Section 0: i - VI - VII - i
+			{ 0, 3, 4, 5 }, // Section 1: i - iv - v - VI
+			{ 0, 1, 0, 6 }, // Section 2: i - II - i - VII (Phrygian tension)
+			{ 0, 2, 5, 6 }  // Section 3: i - III - VI - VII
+		} };
+
 		// Resolves GeneralUser-GS.sf2 across explicit path, working dir, SDL_GetBasePath(),
 		// and compile-time FREEBASS_ASSETS_DIR. Called on the main thread during Init() only.
 		std::string ResolveSoundFontPath(const std::string& explicitPath) {
@@ -144,6 +152,10 @@ namespace audio {
 		failMode_ = false;
 		intensityLayer_ = 0;
 		arpRemainingSteps_ = 0;
+		trackSection_ = 0;
+		fillPendingOnNextBar_ = false;
+		fillActiveThisBar_ = false;
+		sectionBarStep_ = 0;
 
 		dspSynth_.SetProfile(profile);
 		dspSynth_.SetBpm(profile.defaultBpm);
@@ -262,6 +274,28 @@ namespace audio {
 		AudioCommand cmd{};
 		cmd.type = AudioCommandType::TriggerDashWhoosh;
 		cmd.flag = onBeat;
+		commandQueue_.Push(cmd);
+	}
+
+	void AudioEngine::SetDroneState(bool active, int chordDegree, float swellTarget) noexcept {
+		AudioCommand cmd{};
+		cmd.type = AudioCommandType::SetDroneState;
+		cmd.flag = active;
+		cmd.intValue = chordDegree;
+		cmd.floatValue = std::clamp(swellTarget, 0.0f, 1.0f);
+		commandQueue_.Push(cmd);
+	}
+
+	void AudioEngine::TriggerTrackEvolution(uint8_t sectionIndex) noexcept {
+		AudioCommand cmd{};
+		cmd.type = AudioCommandType::TriggerTrackEvolution;
+		cmd.intValue = static_cast<int>(sectionIndex % kTrackSectionCount);
+		commandQueue_.Push(cmd);
+	}
+
+	void AudioEngine::TriggerBreakdown() noexcept {
+		AudioCommand cmd{};
+		cmd.type = AudioCommandType::TriggerBreakdown;
 		commandQueue_.Push(cmd);
 	}
 
@@ -417,6 +451,7 @@ namespace audio {
 					StopAllActiveNotes();
 					pendingEvents_.fill(PendingEvent{});
 					arpRemainingSteps_ = 0;
+					dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
 				}
 				break;
 
@@ -451,6 +486,8 @@ namespace audio {
 				failMode_ = true;
 				intensityLayer_ = 0;
 				dspSynth_.SetIntensityLayer(0);
+				dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
+				dspSynth_.CancelBreakdown();
 				arpRemainingSteps_ = 0;
 				for (PendingEvent& ev : pendingEvents_) {
 					if (ev.active && ev.type == PendingEventType::ArpBurst) {
@@ -465,6 +502,25 @@ namespace audio {
 
 			case AudioCommandType::TriggerDashWhoosh:
 				dspSynth_.TriggerDashWhoosh(cmd.flag);
+				break;
+
+			case AudioCommandType::SetDroneState:
+				dspSynth_.SetDroneChord(cmd.flag, activeKey_, cmd.intValue, cmd.floatValue);
+				break;
+
+			case AudioCommandType::TriggerTrackEvolution: {
+				trackSection_ = static_cast<uint8_t>(cmd.intValue & 3);
+				fillPendingOnNextBar_ = true;
+				sectionBarStep_ = 0u;
+				activeChordDegree_ = kSectionProgressions[trackSection_][0];
+				RebuildArpChord();
+				break;
+			}
+
+			case AudioCommandType::TriggerBreakdown:
+				failMode_ = false;
+				dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
+				dspSynth_.TriggerBreakdown();
 				break;
 
 			case AudioCommandType::TriggerQuantizedNote: {
@@ -551,10 +607,32 @@ namespace audio {
 	}
 
 	void AudioEngine::HandleStepEvent(const music::StepEvent& step) noexcept {
+		const uint32_t drumGate = DurationFromSixteenths(1.5);
+		const uint8_t bdPhase = dspSynth_.BreakdownPhase();
+
+		if (step.stepInBar == 0u) {
+			if (fillPendingOnNextBar_) {
+				fillPendingOnNextBar_ = false;
+				fillActiveThisBar_ = true;
+				TriggerNote(music::kDrumChannel, music::kCrash, 90u, DurationFromSixteenths(4.0));
+			} else {
+				fillActiveThisBar_ = false;
+			}
+
+			if (!failMode_ && bdPhase != kBreakdownPhaseTension) {
+				if ((step.bar % 2u) == 0u) {
+					const size_t progIdx = static_cast<size_t>(sectionBarStep_ & 3u);
+					activeChordDegree_ = kSectionProgressions[trackSection_ % kTrackSectionCount][progIdx];
+					++sectionBarStep_;
+					RebuildArpChord();
+				}
+			}
+		}
+
 		const music::MidiNote bassRoot = music::DegreeToMidi(activeKey_, activeChordDegree_, 2);
 		const music::MidiNote bassOct = music::ClampMidiNote(static_cast<int>(bassRoot) + 12);
 		const music::MidiNote bassFifth = music::DegreeToMidi(activeKey_, activeChordDegree_ + 4, 2);
-		const uint32_t drumGate = DurationFromSixteenths(1.5);
+		const music::MidiNote bassPhrygian = music::DegreeToMidi(activeKey_, activeChordDegree_ + 1, 2);
 
 		if (failMode_) {
 			if (step.stepInBar == 0u) {
@@ -564,6 +642,80 @@ namespace audio {
 				TriggerNote(music::kDrumChannel, music::kKick, 54u, drumGate);
 			} else if (step.stepInBar == 8u) {
 				TriggerNote(music::kDrumChannel, music::kKick, 70u, drumGate);
+			}
+		} else if (bdPhase == kBreakdownPhaseTension) {
+			// 2-bar tension buildup: kick drops out (riser & snare/hat roll handled sample-accurately in DspSynth),
+			// tense pedal sub on downbeat + ascending shimmering arp on even steps.
+			if (step.stepInBar == 0u) {
+				TriggerNote(kBassChannel, bassRoot, 84u, DurationFromSixteenths(6.0));
+				autoArp_.Reset();
+			}
+			if ((step.stepInBar & 1u) == 0u && arpRemainingSteps_ == 0u) {
+				const uint8_t note = autoArp_.NextNote();
+				if (note > 0u) {
+					TriggerNote(kLeadChannel, note, 86u, DurationFromSixteenths(1.2));
+				}
+			}
+		} else if (bdPhase == kBreakdownPhaseDrop) {
+			// 6-bar chaotic 20x drop climax: slamming 4x4 kick, aggressive 16th acid bass, energetic arp runs & fills
+			if (step.stepInBar == 0u || step.stepInBar == 4u ||
+				step.stepInBar == 8u || step.stepInBar == 12u) {
+				TriggerNote(music::kDrumChannel, music::kKick, 127u, drumGate);
+			}
+			if (step.stepInBar == 4u || step.stepInBar == 12u) {
+				TriggerNote(music::kDrumChannel, music::kClap, 118u, drumGate);
+			}
+			if (step.stepInBar == 2u || step.stepInBar == 6u ||
+				step.stepInBar == 10u || step.stepInBar == 14u) {
+				TriggerNote(music::kDrumChannel, music::kOpenHat, 98u, drumGate);
+			} else {
+				TriggerNote(music::kDrumChannel, music::kClosedHat, 88u, drumGate);
+			}
+			if (step.stepInBar == 0u) {
+				TriggerNote(music::kDrumChannel, music::kCrash, 108u, DurationFromSixteenths(4.0));
+				autoArp_.Reset();
+				const music::Chord dropChord = music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true);
+				const music::Chord voiced = music::SpreadVoicing(dropChord);
+				for (uint8_t i = 0; i < voiced.count; ++i) {
+					TriggerNote(kPadChannel, voiced.notes[i], 96u, DurationFromSixteenths(4.0));
+				}
+			}
+			if ((step.bar % 2u) == 1u && step.stepInBar >= 12u) {
+				TriggerNote(music::kDrumChannel,
+							(step.stepInBar == 15u) ? music::kSnare : music::kRimshot,
+							static_cast<uint8_t>(94u + (step.stepInBar - 12u) * 8u),
+							drumGate);
+			}
+
+			// Aggressive 16th-note acid bass run
+			music::MidiNote dropBass = bassRoot;
+			uint8_t bassVel = 114u;
+			switch (step.stepInBar & 3u) {
+			case 0u:
+				dropBass = bassRoot;
+				bassVel = 122u;
+				break;
+			case 1u:
+				dropBass = (step.stepInBar == 13u) ? bassPhrygian : bassRoot;
+				bassVel = 96u;
+				break;
+			case 2u:
+				dropBass = bassOct;
+				bassVel = 118u;
+				break;
+			case 3u:
+			default:
+				dropBass = (step.stepInBar == 15u) ? bassFifth : bassOct;
+				bassVel = 104u;
+				break;
+			}
+			TriggerNote(kBassChannel, dropBass, bassVel, DurationFromSixteenths(0.75));
+
+			if (arpRemainingSteps_ == 0u) {
+				const uint8_t autoNote = autoArp_.NextNote();
+				if (autoNote > 0u) {
+					TriggerNote(kLeadChannel, autoNote, 102u, DurationFromSixteenths(0.7));
+				}
 			}
 		} else if (intensityLayer_ == 0u) {
 			// Layer 0 (Calm / Dark Techno Intro): 4-on-the-floor kick + moody sub pulse under dark LP filter
@@ -584,6 +736,19 @@ namespace audio {
 				TriggerNote(music::kDrumChannel, hits[i].note, hits[i].velocity, drumGate);
 			}
 
+			// 1-bar snare/percussion fill triggered on Track Evolution boundary
+			if (fillActiveThisBar_) {
+				if (step.stepInBar == 8u || step.stepInBar == 10u) {
+					TriggerNote(music::kDrumChannel, music::kRimshot, 92u, drumGate);
+				} else if (step.stepInBar == 12u || step.stepInBar == 13u) {
+					TriggerNote(music::kDrumChannel, music::kSnare, 96u, drumGate);
+				} else if (step.stepInBar == 14u) {
+					TriggerNote(music::kDrumChannel, music::kClap, 108u, drumGate);
+				} else if (step.stepInBar == 15u) {
+					TriggerNote(music::kDrumChannel, music::kSnare, 118u, drumGate);
+				}
+			}
+
 			// Layer 4 (Overdrive): Fuller percussion accents
 			if (intensityLayer_ >= 4u) {
 				if (step.stepInBar == 2u || step.stepInBar == 6u ||
@@ -598,32 +763,75 @@ namespace audio {
 				}
 			}
 
-			// Driving dark techno rolling bassline (offbeat drive + Layer 2+ octave/fifth acid accents)
-			switch (step.stepInBar) {
-			case 0:
-			case 4:
-			case 8:
-			case 12:
-				TriggerNote(kBassChannel, bassRoot, 110u, DurationFromSixteenths(1.1));
-				break;
-			case 2:
-			case 6:
-			case 10:
-			case 14:
-				if (intensityLayer_ >= 2u) {
-					TriggerNote(kBassChannel, bassOct, 106u, DurationFromSixteenths(0.85));
-				} else {
-					TriggerNote(kBassChannel, bassRoot, 86u, DurationFromSixteenths(0.75));
+			// Section-varied Dark Techno bassline motifs (4 distinct motifs across trackSection_ 0..3)
+			switch (trackSection_ & 3u) {
+			case 0u:
+				// Classic rolling offbeat dark techno bass
+				switch (step.stepInBar) {
+				case 0: case 4: case 8: case 12:
+					TriggerNote(kBassChannel, bassRoot, 110u, DurationFromSixteenths(1.1));
+					break;
+				case 2: case 6: case 10: case 14:
+					TriggerNote(kBassChannel, (intensityLayer_ >= 2u) ? bassOct : bassRoot,
+								(intensityLayer_ >= 2u) ? 106u : 86u, DurationFromSixteenths(0.8));
+					break;
+				case 3: case 11:
+					TriggerNote(kBassChannel, bassRoot, 88u, DurationFromSixteenths(0.65));
+					break;
+				case 15:
+					TriggerNote(kBassChannel, bassFifth, 96u, DurationFromSixteenths(0.75));
+					break;
+				default:
+					break;
 				}
 				break;
-			case 3:
-			case 11:
-				TriggerNote(kBassChannel, bassRoot, 88u, DurationFromSixteenths(0.65));
+
+			case 1u:
+				// Syncopated acid gallop
+				switch (step.stepInBar) {
+				case 0: case 6: case 12:
+					TriggerNote(kBassChannel, bassRoot, 112u, DurationFromSixteenths(1.0));
+					break;
+				case 3: case 9: case 14:
+					TriggerNote(kBassChannel, bassOct, 108u, DurationFromSixteenths(0.75));
+					break;
+				case 7: case 15:
+					TriggerNote(kBassChannel, bassFifth, 96u, DurationFromSixteenths(0.7));
+					break;
+				default:
+					break;
+				}
 				break;
-			case 15:
-				TriggerNote(kBassChannel, bassFifth, 96u, DurationFromSixteenths(0.75));
+
+			case 2u:
+				// Phrygian tension staccato (flat-II accent)
+				switch (step.stepInBar) {
+				case 0: case 2: case 8: case 10:
+					TriggerNote(kBassChannel, bassRoot, 110u, DurationFromSixteenths(0.85));
+					break;
+				case 4: case 12:
+					TriggerNote(kBassChannel, bassOct, 104u, DurationFromSixteenths(0.8));
+					break;
+				case 6: case 14:
+					TriggerNote(kBassChannel, bassPhrygian, 102u, DurationFromSixteenths(0.9));
+					break;
+				case 15:
+					TriggerNote(kBassChannel, bassFifth, 94u, DurationFromSixteenths(0.65));
+					break;
+				default:
+					break;
+				}
 				break;
+
+			case 3u:
 			default:
+				// Warehouse 16th octave surge
+				if ((step.stepInBar & 1u) == 0u) {
+					const bool highHit = ((step.stepInBar % 4u) == 2u);
+					TriggerNote(kBassChannel, highHit ? bassOct : bassRoot, highHit ? 108u : 114u, DurationFromSixteenths(0.8));
+				} else if (step.stepInBar == 5u || step.stepInBar == 13u || step.stepInBar == 15u) {
+					TriggerNote(kBassChannel, (step.stepInBar == 15u) ? bassFifth : bassRoot, 94u, DurationFromSixteenths(0.65));
+				}
 				break;
 			}
 
@@ -799,6 +1007,9 @@ namespace audio {
 		snapshot.bar = clock_.CurrentBar();
 		snapshot.stepInBar = clock_.CurrentStepInBar();
 		snapshot.intensityLayer = intensityLayer_;
+		snapshot.breakdownPhase = dspSynth_.BreakdownPhase();
+		snapshot.breakdownProgress = dspSynth_.BreakdownProgress();
+		snapshot.trackSection = trackSection_;
 		snapshot.bpm = clock_.Bpm();
 
 		for (size_t i = 0; i < snapshot.waveform.size(); ++i) {

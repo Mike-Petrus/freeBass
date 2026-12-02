@@ -363,6 +363,145 @@ namespace {
 		CHECK(highLayer4 > highLayer0 * 1.5f);
 	}
 
+	void TestDspSynthDroneVoice(int& failures) {
+		constexpr int kSampleRate = 44100;
+		constexpr uint32_t kChunkFrames = 256;
+		const audio::StyleSoundProfile profile = audio::MakeDarkTechnoProfile();
+		audio::DspSynth synth(kSampleRate);
+		synth.SetProfile(profile);
+		synth.SetBpm(132.0);
+		synth.SetIntensityLayer(2u, true);
+
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+
+		// Enable continuous stereo drone pad and render 0.6s
+		synth.SetDroneChord(true, profile.defaultKey, 0, 0.85f);
+		double activeSumSq = 0.0;
+		constexpr uint32_t kActiveFrames = 26460; // 0.6s
+		for (uint32_t rendered = 0; rendered < kActiveFrames; rendered += kChunkFrames) {
+			const uint32_t frames = std::min(kChunkFrames, kActiveFrames - rendered);
+			synth.Render(stereoBuf.data(), frames);
+			for (uint32_t i = 0; i < frames; ++i) {
+				const float l = stereoBuf[i * 2u];
+				const float r = stereoBuf[i * 2u + 1u];
+				CHECK(std::isfinite(l) && std::isfinite(r));
+				CHECK(l >= -1.0f && l <= 1.0f);
+				CHECK(r >= -1.0f && r <= 1.0f);
+				const float mono = 0.5f * (l + r);
+				activeSumSq += static_cast<double>(mono * mono);
+			}
+		}
+		const float activeRms = static_cast<float>(std::sqrt(activeSumSq / static_cast<double>(kActiveFrames)));
+		CHECK(activeRms > 0.03f);
+
+		// Disable drone and render 1.4s; final 0.2s must decay cleanly toward zero
+		synth.SetDroneChord(false, profile.defaultKey, 0, 0.0f);
+		constexpr uint32_t kReleaseFrames = 61740; // 1.4s
+		constexpr uint32_t kTailStart = kReleaseFrames - 8820; // last 0.2s
+		double tailSumSq = 0.0;
+		uint32_t tailSamples = 0;
+		for (uint32_t rendered = 0; rendered < kReleaseFrames; rendered += kChunkFrames) {
+			const uint32_t frames = std::min(kChunkFrames, kReleaseFrames - rendered);
+			synth.Render(stereoBuf.data(), frames);
+			for (uint32_t i = 0; i < frames; ++i) {
+				const float l = stereoBuf[i * 2u];
+				const float r = stereoBuf[i * 2u + 1u];
+				CHECK(std::isfinite(l) && std::isfinite(r));
+				CHECK(l >= -1.0f && l <= 1.0f);
+				CHECK(r >= -1.0f && r <= 1.0f);
+				if (rendered + i >= kTailStart) {
+					const float mono = 0.5f * (l + r);
+					tailSumSq += static_cast<double>(mono * mono);
+					++tailSamples;
+				}
+			}
+		}
+		const float tailRms = static_cast<float>(std::sqrt(tailSumSq / static_cast<double>(tailSamples)));
+		CHECK(tailRms < 0.005f);
+	}
+
+	void TestDspSynthBreakdownSequence(int& failures) {
+		constexpr int kSampleRate = 44100;
+		constexpr double kBpm = 132.0;
+		constexpr uint32_t kChunkFrames = 256;
+		const audio::StyleSoundProfile profile = audio::MakeDarkTechnoProfile();
+		audio::DspSynth synth(kSampleRate);
+		synth.SetProfile(profile);
+		synth.SetBpm(kBpm);
+		synth.SetIntensityLayer(3u, true);
+
+		synth.TriggerBreakdown();
+		CHECK(synth.BreakdownPhase() == audio::kBreakdownPhaseTension);
+
+		// 8 bars at 132 BPM = 32 beats = ~14.545s. Render 15.2s to verify full cycle and clean settlement.
+		constexpr uint32_t kTotalFrames = static_cast<uint32_t>(kSampleRate * 15.2);
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+		uint32_t tensionChunks = 0;
+		uint32_t dropChunks = 0;
+		bool sawReturnToNone = false;
+		double tensionEnergySq = 0.0;
+		uint32_t tensionSamples = 0;
+		double dropEnergySq = 0.0;
+		uint32_t dropSamples = 0;
+
+		for (uint32_t rendered = 0; rendered < kTotalFrames; rendered += kChunkFrames) {
+			const uint32_t frames = std::min(kChunkFrames, kTotalFrames - rendered);
+			synth.Render(stereoBuf.data(), frames);
+			const uint8_t phase = synth.BreakdownPhase();
+			const float progress = synth.BreakdownProgress();
+			CHECK(std::isfinite(progress) && progress >= 0.0f && progress <= 1.0f);
+
+			if (phase == audio::kBreakdownPhaseTension) {
+				++tensionChunks;
+			} else if (phase == audio::kBreakdownPhaseDrop) {
+				++dropChunks;
+			} else if (dropChunks > 0u && phase == audio::kBreakdownPhaseNone) {
+				sawReturnToNone = true;
+			}
+
+			for (uint32_t i = 0; i < frames; ++i) {
+				const float l = stereoBuf[i * 2u];
+				const float r = stereoBuf[i * 2u + 1u];
+				CHECK(std::isfinite(l) && std::isfinite(r));
+				CHECK(l >= -1.0f && l <= 1.0f);
+				CHECK(r >= -1.0f && r <= 1.0f);
+				const float mono = 0.5f * (l + r);
+				if (phase == audio::kBreakdownPhaseTension) {
+					tensionEnergySq += static_cast<double>(mono * mono);
+					++tensionSamples;
+				} else if (phase == audio::kBreakdownPhaseDrop) {
+					dropEnergySq += static_cast<double>(mono * mono);
+					++dropSamples;
+				}
+			}
+		}
+
+		CHECK(tensionChunks > 200u);
+		CHECK(dropChunks > tensionChunks * 2u);
+		CHECK(sawReturnToNone);
+		CHECK(synth.BreakdownPhase() == audio::kBreakdownPhaseNone);
+		CHECK(synth.BreakdownProgress() == 0.0f);
+		CHECK(std::sqrt(tensionEnergySq / static_cast<double>(tensionSamples)) > 0.01f);
+		CHECK(std::sqrt(dropEnergySq / static_cast<double>(dropSamples)) > 0.05f);
+	}
+
+	void TestTelemetryBreakdownAndSectionFields(int& failures) {
+		audio::TripleBuffer<audio::AudioTelemetry> tb;
+		audio::AudioTelemetry init{};
+		tb.Reset(init);
+
+		audio::AudioTelemetry snap{};
+		snap.breakdownPhase = audio::kBreakdownPhaseDrop;
+		snap.breakdownProgress = 0.625f;
+		snap.trackSection = 3u;
+		tb.Publish(snap);
+
+		const audio::AudioTelemetry readBack = tb.Read();
+		CHECK(readBack.breakdownPhase == audio::kBreakdownPhaseDrop);
+		CHECK(std::abs(readBack.breakdownProgress - 0.625f) < 1e-5f);
+		CHECK(readBack.trackSection == 3u);
+	}
+
 } // namespace
 
 int main() {
@@ -375,6 +514,9 @@ int main() {
 	TestIntensityLayerClampingAndTelemetry(failures);
 	TestFft256SineAccuracy(failures);
 	TestDspSynthDarkTechnoSanityAndBrightness(failures);
+	TestDspSynthDroneVoice(failures);
+	TestDspSynthBreakdownSequence(failures);
+	TestTelemetryBreakdownAndSectionFields(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

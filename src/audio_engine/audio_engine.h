@@ -28,7 +28,10 @@ namespace audio {
 		TriggerDashWhoosh,
 		TriggerQuantizedNote,
 		TriggerQuantizedChordStab,
-		TriggerQuantizedArpBurst
+		TriggerQuantizedArpBurst,
+		SetDroneState,
+		TriggerTrackEvolution,
+		TriggerBreakdown
 	};
 
 	struct AudioCommand {
@@ -42,6 +45,7 @@ namespace audio {
 		music::GridDivision division = music::GridDivision::Sixteenth;
 		music::Key key{};
 		int intValue = 0;
+		float floatValue = 0.0f;
 		double doubleValue = 0.0;
 	};
 
@@ -91,6 +95,9 @@ namespace audio {
 		void SetIntensityLayer(uint8_t layer) noexcept;
 		void TriggerFailPulse() noexcept;
 		void TriggerDashWhoosh(bool onBeat) noexcept;
+		void SetDroneState(bool active, int chordDegree, float swellTarget) noexcept;
+		void TriggerTrackEvolution(uint8_t sectionIndex) noexcept;
+		void TriggerBreakdown() noexcept;
 		void SetTsfMixGain(float gain) noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,
@@ -166,6 +173,10 @@ namespace audio {
 		bool failMode_ = false;
 		uint8_t intensityLayer_ = 0;
 		uint8_t arpRemainingSteps_ = 0;
+		uint8_t trackSection_ = 0;
+		bool fillPendingOnNextBar_ = false;
+		bool fillActiveThisBar_ = false;
+		uint32_t sectionBarStep_ = 0;
 
 		std::array<ActiveNote, kMaxActiveNotes> activeNotes_{};
 		std::array<PendingEvent, kMaxPendingEvents> pendingEvents_{};

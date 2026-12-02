@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio_engine/telemetry.h"
+#include "music_core/chords.h"
 #include "music_core/pitch.h"
 #include "music_core/rhythm.h"
 
@@ -97,6 +99,16 @@ namespace audio {
 		void AllNotesOff() noexcept;
 		void TriggerDashWhoosh(bool onBeat) noexcept;
 
+		// Continuous stereo drone pad voice for Drone Tunnel gameplay
+		void SetDroneChord(bool active, music::Key key, int chordDegree, float swellTarget) noexcept;
+		void SetDroneState(bool active, const std::array<uint8_t, 4>& midiNotes, uint8_t noteCount, float swellTarget) noexcept;
+
+		// Autonomous 8-bar Breakdown sequence (2 bars tension riser + 6 bars chaotic drop)
+		void TriggerBreakdown() noexcept;
+		void CancelBreakdown() noexcept;
+		uint8_t BreakdownPhase() const noexcept { return breakdown_.phase; }
+		float BreakdownProgress() const noexcept;
+
 		void Render(float* outStereo, uint32_t frameCount) noexcept;
 		float KickPulse() const noexcept { return kickPulse_; }
 
@@ -186,13 +198,40 @@ namespace audio {
 			std::array<float, kMaxDelaySamples> right{};
 		};
 
+		struct DroneVoice {
+			bool active = false;
+			uint8_t noteCount = 0;
+			std::array<float, 4> targetFreqsHz{ 146.83f, 174.61f, 220.0f, 261.63f };
+			std::array<float, 4> currentFreqsHz{ 146.83f, 174.61f, 220.0f, 261.63f };
+			std::array<std::array<float, 2>, 4> oscPhases{};
+			float subPhase = 0.0f;
+			float lfoPhase = 0.0f;
+			float ampEnv = 0.0f;
+			float targetSwell = 0.0f;
+			float smoothedSwell = 0.0f;
+			SvfFilter svfL{};
+			SvfFilter svfR{};
+		};
+
+		struct BreakdownState {
+			bool active = false;
+			uint8_t phase = kBreakdownPhaseNone;
+			double elapsedBeats = 0.0;
+			double nextRollBeat = 0.0;
+			uint32_t rollStepCount = 0;
+			SvfFilter riserFilter{};
+		};
+
 		float NextNoise() noexcept;
 		float RenderKick() noexcept;
 		float RenderSnareClap() noexcept;
 		float RenderHiHat(HiHatVoice& hat) noexcept;
 		float RenderDashWhoosh() noexcept;
-		float RenderAcidBass(float layerNorm, bool updateFilterCoeffs) noexcept;
+		float RenderAcidBass(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz = 0.0f) noexcept;
 		void RenderPolyVoices(float& outDryL, float& outDryR, float& outSendL, float& outSendR, float& outPeakEnv) noexcept;
+		void RenderDroneVoice(float& outDryL, float& outDryR, float& outSendL, float& outSendR, bool updateFilterCoeffs) noexcept;
+		float RenderBreakdownRiser(bool updateFilterCoeffs) noexcept;
+		void UpdateBreakdownState() noexcept;
 		void UpdateBusFilters(float layerNorm, float peakPolyEnv) noexcept;
 
 		float sampleRate_ = 44100.0f;
@@ -214,6 +253,8 @@ namespace audio {
 		DashWhooshVoice whoosh_{};
 		AcidBassVoice bass_{};
 		std::array<PolyVoice, kMaxPolyVoices> polyVoices_{};
+		DroneVoice drone_{};
+		BreakdownState breakdown_{};
 
 		SvfFilter polyBusFilterL_{};
 		SvfFilter polyBusFilterR_{};

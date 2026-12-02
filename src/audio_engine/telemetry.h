@@ -9,6 +9,10 @@ namespace audio {
 
 	inline constexpr uint8_t kMinIntensityLayer = 0;
 	inline constexpr uint8_t kMaxIntensityLayer = 4;
+	inline constexpr uint8_t kBreakdownPhaseNone = 0u;
+	inline constexpr uint8_t kBreakdownPhaseTension = 1u;
+	inline constexpr uint8_t kBreakdownPhaseDrop = 2u;
+	inline constexpr uint8_t kTrackSectionCount = 4u;
 
 	constexpr uint8_t ClampIntensityLayer(int layer) noexcept {
 		if (layer <= static_cast<int>(kMinIntensityLayer)) {
@@ -33,6 +37,9 @@ namespace audio {
 		uint32_t bar = 0;
 		uint8_t stepInBar = 0;
 		uint8_t intensityLayer = 0;
+		uint8_t breakdownPhase = 0;
+		float breakdownProgress = 0.0f;
+		uint8_t trackSection = 0;
 		double bpm = 132.0;
 		std::array<float, 256> waveform{};
 		std::array<float, 32> spectrum{};

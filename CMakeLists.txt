@@ -71,6 +71,7 @@ add_executable(freebass
 	src/game/input_state.cpp
 	src/game/vfx_renderer.cpp
 	src/game/visualizer_scene.cpp
+	src/game/wing_visualizer.cpp
 	renderer/draw.cpp
 	renderer/rasterizer.cpp
 	scene/camera.cpp

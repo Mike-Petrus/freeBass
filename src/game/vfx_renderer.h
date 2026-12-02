@@ -2,6 +2,7 @@
 
 #include "audio_engine/telemetry.h"
 #include "game/game_meshes.h"
+#include "game/wing_visualizer.h"
 #include "math/math_types.h"
 #include "renderer/depthbuffer.h"
 #include "renderer/framebuffer.h"
@@ -21,22 +22,6 @@ namespace game {
 	inline constexpr float kArenaHalfH = 8.2f;
 	inline constexpr float kArenaHalfW = 6.15f;
 
-	struct LaneRect {
-		int left = 390;
-		int top = 28;
-		int right = 890;
-		int bottom = 692;
-		int width = 500;
-		int height = 664;
-	};
-
-	struct LayerPalette {
-		uint32_t primary = 0x3A6AB4FFu;
-		uint32_t secondary = 0x1D366EFFu;
-		uint32_t peak = 0x8AB8F4FFu;
-		uint32_t trailTint = 0x040712FFu;
-	};
-
 	// Smoothly interpolates scene neon palette across intensity layers [0.0, 4.0].
 	LayerPalette SampleLayerPalette(float layerFloat) noexcept;
 
@@ -53,6 +38,10 @@ namespace game {
 	void FillRect2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept;
 	void FillRectAdditive2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept;
 	void DrawRectOutline2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept;
+
+	// Zero-dependency 5x7 bitmap pixel font (A-Z, 0-9, X, %, :, +, -, !, /, ., space)
+	int MeasurePixelTextWidth(const char* text, int scale = 1) noexcept;
+	void DrawPixelText(Framebuffer& fb, int x, int y, const char* text, int scale, uint32_t color, bool additive = false) noexcept;
 
 	// Phosphor trail pass: multiplies all framebuffer RGB channels by decayFactor, preserving alpha.
 	void DecayFramebuffer(Framebuffer& fb, float decayFactor) noexcept;
@@ -142,6 +131,13 @@ namespace game {
 		void TriggerWingFlashWave(uint32_t color) noexcept;
 		void SpawnShockwave(float worldX, float worldY, uint32_t color) noexcept;
 
+		void CycleWingMode() noexcept { wings_.CycleMode(); }
+		void TriggerNextWingMode() noexcept { wings_.TriggerNextMode(); }
+		void TriggerWingMode(WingMode mode) noexcept { wings_.TriggerTransition(mode); }
+		WingMode CurrentWingMode() const noexcept { return wings_.CurrentMode(); }
+		void SetStageAccentPalette(uint8_t section) noexcept;
+		void SetBreakdownVisualBoost(bool active) noexcept { breakdownVisualActive_ = active; }
+
 		LayerPalette CurrentPalette() const noexcept;
 		LaneRect CurrentLaneRect() const noexcept { return camera_.ComputeLaneRect(); }
 
@@ -205,18 +201,19 @@ namespace game {
 		};
 
 		ArenaCamera camera_;
+		WingVisualizer wings_;
 		ParticlePool particles_{};
 		std::array<SpeedStreak, 36> streaks_{};
 		std::array<DepthPulse, 8> depthPulses_{};
 		std::array<ShockwaveRing, 8> shockwaves_{};
-		std::array<float, 32> peakHold_{};
-		std::array<float, 32> peakHoldTimers_{};
 
 		float smoothedLayer_ = 0.0f;
 		float prevKickPulse_ = 0.0f;
 		float prevBeatPhase_ = 0.0f;
 		uint32_t pulseSpawnCount_ = 0;
 
+		uint8_t stageSection_ = 0;
+		bool breakdownVisualActive_ = false;
 		float railFlashTimer_ = 0.0f;
 		uint32_t railFlashColor_ = 0xFFFFFFFFu;
 		float wingWaveTimer_ = 0.0f;

@@ -52,6 +52,10 @@ namespace audio {
 			return v;
 		}
 
+		float TriangleWave(float phase) noexcept {
+			return 1.0f - 4.0f * std::abs(phase - 0.5f);
+		}
+
 		float ExpDecayCoeff(float timeConstantSec, float sampleRate) noexcept {
 			if (timeConstantSec <= 1e-5f || sampleRate <= 0.0f) {
 				return 0.0f;
@@ -121,6 +125,8 @@ namespace audio {
 		whoosh_ = DashWhooshVoice{};
 		bass_ = AcidBassVoice{};
 		polyVoices_.fill(PolyVoice{});
+		drone_ = DroneVoice{};
+		breakdown_ = BreakdownState{};
 
 		polyBusFilterL_.Reset();
 		polyBusFilterR_.Reset();
@@ -349,6 +355,73 @@ namespace audio {
 				v.stage = PolyVoice::Stage::Release;
 			}
 		}
+		drone_.active = false;
+	}
+
+	void DspSynth::SetDroneChord(bool active, music::Key key, int chordDegree, float swellTarget) noexcept {
+		const music::Chord chord = music::BuildDiatonicChord(key, chordDegree, 3, true);
+		std::array<uint8_t, 4> notes{};
+		const uint8_t count = (chord.count < 4u) ? chord.count : 4u;
+		for (uint8_t i = 0; i < count; ++i) {
+			notes[i] = chord.notes[i];
+		}
+		SetDroneState(active, notes, count, swellTarget);
+	}
+
+	void DspSynth::SetDroneState(bool active, const std::array<uint8_t, 4>& midiNotes, uint8_t noteCount, float swellTarget) noexcept {
+		drone_.active = active;
+		drone_.targetSwell = active ? std::clamp(swellTarget, 0.0f, 1.0f) : 0.0f;
+		if (!active) {
+			return;
+		}
+
+		const uint8_t clampedCount = std::clamp<uint8_t>(noteCount, 1u, 4u);
+		const bool snapFreqs = (drone_.ampEnv < 1e-4f);
+		drone_.noteCount = clampedCount;
+		for (uint8_t i = 0; i < clampedCount; ++i) {
+			const uint8_t n = music::ClampMidiNote(midiNotes[i]);
+			const float hz = static_cast<float>(music::MidiToFreqHz(n));
+			drone_.targetFreqsHz[i] = hz;
+			if (snapFreqs) {
+				drone_.currentFreqsHz[i] = hz;
+			}
+		}
+		if (snapFreqs) {
+			drone_.svfL.Reset();
+			drone_.svfR.Reset();
+		}
+	}
+
+	void DspSynth::TriggerBreakdown() noexcept {
+		breakdown_.active = true;
+		breakdown_.phase = kBreakdownPhaseTension;
+		breakdown_.elapsedBeats = 0.0;
+		breakdown_.nextRollBeat = 0.0;
+		breakdown_.rollStepCount = 0u;
+		breakdown_.riserFilter.Reset();
+		breakdown_.riserFilter.SetParams(220.0f, 0.60f, sampleRate_);
+		drone_.active = false;
+	}
+
+	void DspSynth::CancelBreakdown() noexcept {
+		breakdown_.active = false;
+		breakdown_.phase = kBreakdownPhaseNone;
+		breakdown_.elapsedBeats = 0.0;
+		breakdown_.nextRollBeat = 0.0;
+		breakdown_.rollStepCount = 0u;
+	}
+
+	float DspSynth::BreakdownProgress() const noexcept {
+		if (!breakdown_.active) {
+			return 0.0f;
+		}
+		if (breakdown_.phase == kBreakdownPhaseTension) {
+			return std::clamp(static_cast<float>(breakdown_.elapsedBeats / 8.0), 0.0f, 1.0f);
+		}
+		if (breakdown_.phase == kBreakdownPhaseDrop) {
+			return std::clamp(static_cast<float>((breakdown_.elapsedBeats - 8.0) / 24.0), 0.0f, 1.0f);
+		}
+		return 0.0f;
 	}
 
 	void DspSynth::TriggerDashWhoosh(bool onBeat) noexcept {
@@ -509,7 +582,7 @@ namespace audio {
 		return band * env * (whoosh_.onBeat ? 0.22f : 0.14f);
 	}
 
-	float DspSynth::RenderAcidBass(float layerNorm, bool updateFilterCoeffs) noexcept {
+	float DspSynth::RenderAcidBass(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz) noexcept {
 		if (bass_.stage == AcidBassVoice::Stage::Idle) {
 			return 0.0f;
 		}
@@ -561,7 +634,7 @@ namespace audio {
 			const float baseCutoff = profile_.bassCutoffMinHz *
 									 std::pow(profile_.bassCutoffMaxHz / profile_.bassCutoffMinHz, layerNorm);
 			const float envCutoff = profile_.bassEnvDepthHz * bass_.filterEnv * (0.65f + 0.65f * bass_.accent + 0.35f * layerNorm);
-			const float cutoffHz = std::clamp(baseCutoff + envCutoff, 80.0f, 12000.0f);
+			const float cutoffHz = std::clamp(baseCutoff + envCutoff + cutoffBoostHz, 80.0f, 12000.0f);
 			const float res = std::clamp(profile_.bassResonance + 0.14f * bass_.accent, 0.1f, 0.90f);
 			bass_.svf.SetParams(cutoffHz, res, sampleRate_);
 		}
@@ -677,14 +750,196 @@ namespace audio {
 		}
 	}
 
+	void DspSynth::RenderDroneVoice(float& outDryL,
+									float& outDryR,
+									float& outSendL,
+									float& outSendR,
+									bool updateFilterCoeffs) noexcept {
+		outDryL = 0.0f;
+		outDryR = 0.0f;
+		outSendL = 0.0f;
+		outSendR = 0.0f;
+
+		if (drone_.active) {
+			const float attackCoeff = 1.0f - ExpDecayCoeff(0.085f, sampleRate_);
+			drone_.ampEnv += attackCoeff * (1.0f - drone_.ampEnv);
+			const float swellCoeff = 1.0f - ExpDecayCoeff(0.070f, sampleRate_);
+			drone_.smoothedSwell += swellCoeff * (drone_.targetSwell - drone_.smoothedSwell);
+		} else {
+			const float releaseCoeff = ExpDecayCoeff(0.12f, sampleRate_);
+			drone_.ampEnv *= releaseCoeff;
+			drone_.smoothedSwell *= releaseCoeff;
+			if (drone_.ampEnv < 1e-5f) {
+				drone_.ampEnv = 0.0f;
+				drone_.smoothedSwell = 0.0f;
+				return;
+			}
+		}
+
+		if (drone_.noteCount == 0u) {
+			return;
+		}
+
+		// Smooth frequency glide (~35 ms) when shifting chord degrees mid-tunnel
+		const float glideCoeff = 1.0f - ExpDecayCoeff(0.035f, sampleRate_);
+		const float detuneRatio = std::pow(2.0f, 9.0f / 1200.0f);
+		const float invDetuneRatio = 1.0f / detuneRatio;
+
+		float sumL = 0.0f;
+		float sumR = 0.0f;
+		const uint8_t count = std::min<uint8_t>(drone_.noteCount, 4u);
+		for (uint8_t n = 0; n < count; ++n) {
+			drone_.currentFreqsHz[n] += glideCoeff * (drone_.targetFreqsHz[n] - drone_.currentFreqsHz[n]);
+			const float baseHz = drone_.currentFreqsHz[n];
+			const float dtL = (baseHz * invDetuneRatio) * invSampleRate_;
+			const float dtR = (baseHz * detuneRatio) * invSampleRate_;
+
+			drone_.oscPhases[n][0] = WrapPhase(drone_.oscPhases[n][0] + dtL);
+			drone_.oscPhases[n][1] = WrapPhase(drone_.oscPhases[n][1] + dtR);
+
+			const float sawL = BleppedSaw(drone_.oscPhases[n][0], dtL);
+			const float sawR = BleppedSaw(drone_.oscPhases[n][1], dtR);
+			const float triL = TriangleWave(drone_.oscPhases[n][0]);
+			const float triR = TriangleWave(drone_.oscPhases[n][1]);
+
+			const float mixL = 0.62f * sawL + 0.38f * triL;
+			const float mixR = 0.62f * sawR + 0.38f * triR;
+			sumL += mixL;
+			sumR += mixR;
+		}
+
+		const float invCount = 1.0f / static_cast<float>(count);
+		sumL *= invCount;
+		sumR *= invCount;
+
+		// Sub-octave sine anchored to root note
+		float subHz = drone_.currentFreqsHz[0] * 0.5f;
+		while (subHz > 110.0f) {
+			subHz *= 0.5f;
+		}
+		drone_.subPhase = WrapPhase(drone_.subPhase + subHz * invSampleRate_);
+		const float sub = std::sin(kTwoPi * drone_.subPhase) * 0.35f;
+
+		drone_.lfoPhase = WrapPhase(drone_.lfoPhase + 0.28f * invSampleRate_);
+		const float lfo = 0.5f + 0.5f * std::sin(kTwoPi * drone_.lfoPhase);
+
+		if (updateFilterCoeffs) {
+			const float swell = std::clamp(drone_.smoothedSwell, 0.0f, 1.0f);
+			const float cutoffHz = 380.0f + swell * 2900.0f + drone_.ampEnv * 520.0f + lfo * 420.0f;
+			const float res = 0.42f + 0.14f * swell;
+			drone_.svfL.SetParams(cutoffHz, res, sampleRate_);
+			drone_.svfR.SetParams(cutoffHz * 1.03f, res, sampleRate_);
+		}
+
+		float lowL = 0.0f;
+		float bandL = 0.0f;
+		float highL = 0.0f;
+		float lowR = 0.0f;
+		float bandR = 0.0f;
+		float highR = 0.0f;
+		drone_.svfL.Process(sumL + sub, lowL, bandL, highL);
+		drone_.svfR.Process(sumR + sub, lowR, bandR, highR);
+
+		const float gain = drone_.ampEnv * (0.28f + 0.20f * drone_.smoothedSwell);
+		outDryL = std::tanh((lowL + 0.12f * bandL) * 1.35f) * gain;
+		outDryR = std::tanh((lowR + 0.12f * bandR) * 1.35f) * gain;
+		outSendL = outDryL * 0.25f;
+		outSendR = outDryR * 0.25f;
+	}
+
+	float DspSynth::RenderBreakdownRiser(bool updateFilterCoeffs) noexcept {
+		if (!breakdown_.active || breakdown_.phase != kBreakdownPhaseTension) {
+			return 0.0f;
+		}
+		const float p = BreakdownProgress();
+		if (updateFilterCoeffs) {
+			const float sweepHz = 220.0f * std::pow(9600.0f / 220.0f, p);
+			breakdown_.riserFilter.SetParams(sweepHz, 0.60f, sampleRate_);
+		}
+		float low = 0.0f;
+		float band = 0.0f;
+		float high = 0.0f;
+		breakdown_.riserFilter.Process(NextNoise(), low, band, high);
+
+		float breathTail = 1.0f;
+		if (p > 0.96f) {
+			breathTail = std::clamp((1.0f - p) / 0.04f, 0.0f, 1.0f);
+		}
+		const float env = (0.08f + p * p * 0.44f) * breathTail;
+		return (band * 0.85f + low * 0.25f) * env;
+	}
+
+	void DspSynth::UpdateBreakdownState() noexcept {
+		if (!breakdown_.active) {
+			return;
+		}
+
+		const double beatsPerSample = bpm_ / (60.0 * static_cast<double>(sampleRate_));
+		breakdown_.elapsedBeats += beatsPerSample;
+
+		if (breakdown_.elapsedBeats < 8.0) {
+			breakdown_.phase = kBreakdownPhaseTension;
+			// Accelerating snare/hat roll across 2 bars (8 beats)
+			if (breakdown_.elapsedBeats < 7.75 && breakdown_.elapsedBeats >= breakdown_.nextRollBeat) {
+				const double b = breakdown_.elapsedBeats;
+				double interval = 0.5;
+				uint8_t snareVel = 70u;
+				if (b < 4.0) {
+					interval = 0.5;
+					snareVel = static_cast<uint8_t>(60.0 + (b / 4.0) * 28.0);
+				} else if (b < 6.5) {
+					interval = 0.25;
+					snareVel = static_cast<uint8_t>(88.0 + ((b - 4.0) / 2.5) * 26.0);
+				} else {
+					interval = 0.125;
+					snareVel = static_cast<uint8_t>(110.0 + ((b - 6.5) / 1.25) * 15.0);
+				}
+				TriggerDrum(music::kSnare, snareVel);
+				if ((breakdown_.rollStepCount & 1u) == 0u) {
+					TriggerDrum(music::kClosedHat, static_cast<uint8_t>(std::min<int>(120, snareVel + 6)));
+				}
+				breakdown_.nextRollBeat += interval;
+				++breakdown_.rollStepCount;
+			}
+		} else if (breakdown_.elapsedBeats < 32.0) {
+			if (breakdown_.phase != kBreakdownPhaseDrop) {
+				breakdown_.phase = kBreakdownPhaseDrop;
+				// Slam into the 6-bar chaotic drop climax
+				TriggerDrum(music::kKick, 127u);
+				TriggerDrum(music::kCrash, 118u);
+			}
+		} else {
+			CancelBreakdown();
+		}
+	}
+
 	void DspSynth::UpdateBusFilters(float layerNorm, float peakPolyEnv) noexcept {
 		const float clampedLayer = std::clamp(layerNorm, 0.0f, 1.0f);
-		const float baseCutoff = profile_.polyCutoffMinHz *
-								 std::pow(profile_.polyCutoffMaxHz / profile_.polyCutoffMinHz, clampedLayer);
-		const float envBoost = profile_.polyEnvDepthHz * peakPolyEnv * (0.35f + 0.65f * clampedLayer);
+		float baseCutoff = profile_.polyCutoffMinHz *
+						   std::pow(profile_.polyCutoffMaxHz / profile_.polyCutoffMinHz, clampedLayer);
+		float envBoost = profile_.polyEnvDepthHz * peakPolyEnv * (0.35f + 0.65f * clampedLayer);
+		float res = profile_.polyResonance;
+
+		if (breakdown_.active) {
+			if (breakdown_.phase == kBreakdownPhaseTension) {
+				const float p = BreakdownProgress();
+				if (p < 0.25f) {
+					const float dipT = p / 0.25f;
+					baseCutoff = baseCutoff * (1.0f - dipT) + 320.0f * dipT;
+				} else {
+					const float riseT = (p - 0.25f) / 0.75f;
+					baseCutoff = 320.0f * std::pow(13500.0f / 320.0f, riseT);
+				}
+				res = std::clamp(res + 0.24f, 0.1f, 0.85f);
+			} else if (breakdown_.phase == kBreakdownPhaseDrop) {
+				baseCutoff = std::max(baseCutoff, 8500.0f);
+				envBoost *= 1.35f;
+			}
+		}
+
 		const float cutoffHz = std::clamp(baseCutoff + envBoost, 120.0f, 15000.0f);
-		polyBusFilterL_.SetParams(cutoffHz, profile_.polyResonance, sampleRate_);
-		polyBusFilterR_.SetParams(cutoffHz, profile_.polyResonance, sampleRate_);
+		polyBusFilterL_.SetParams(cutoffHz, res, sampleRate_);
+		polyBusFilterR_.SetParams(cutoffHz, res, sampleRate_);
 	}
 
 	void DspSynth::Render(float* outStereo, uint32_t frameCount) noexcept {
@@ -701,26 +956,39 @@ namespace audio {
 		const float targetLayerFloat = static_cast<float>(targetLayer_);
 
 		for (uint32_t i = 0; i < frameCount; ++i) {
+			UpdateBreakdownState();
+
 			smoothedLayer_ += layerSmoothCoeff_ * (targetLayerFloat - smoothedLayer_);
 			const float layerNorm = std::clamp(smoothedLayer_ / 4.0f, 0.0f, 1.0f);
 			const bool updateCoeffs = ((coeffUpdateCounter_++ & 7u) == 0u);
+			const bool inDrop = (breakdown_.active && breakdown_.phase == kBreakdownPhaseDrop);
 
-			// 1. Drums + Whoosh
+			// 1. Drums + Whoosh + Breakdown Riser
 			const float kick = RenderKick();
 			const float snareClap = RenderSnareClap();
 			const float hats = RenderHiHat(closedHat_) + RenderHiHat(openHat_);
 			const float whoosh = RenderDashWhoosh();
+			const float riser = RenderBreakdownRiser(updateCoeffs);
 
 			// 2. Acid / Sub Bass
-			const float bass = RenderAcidBass(layerNorm, updateCoeffs);
+			const float bassBoostHz = inDrop ? 1400.0f : 0.0f;
+			const float bass = RenderAcidBass(layerNorm, updateCoeffs, bassBoostHz);
 
-			// 3. Polyphonic Supersaw / Pluck Voices
+			// 3. Polyphonic Supersaw / Pluck Voices & Continuous Stereo Drone Pad
 			float polyDryL = 0.0f;
 			float polyDryR = 0.0f;
 			float delaySendL = 0.0f;
 			float delaySendR = 0.0f;
 			float peakPolyEnv = 0.0f;
 			RenderPolyVoices(polyDryL, polyDryR, delaySendL, delaySendR, peakPolyEnv);
+
+			float droneDryL = 0.0f;
+			float droneDryR = 0.0f;
+			float droneSendL = 0.0f;
+			float droneSendR = 0.0f;
+			RenderDroneVoice(droneDryL, droneDryR, droneSendL, droneSendR, updateCoeffs);
+			delaySendL += droneSendL;
+			delaySendR += droneSendR;
 
 			if (updateCoeffs) {
 				UpdateBusFilters(layerNorm, peakPolyEnv);
@@ -756,8 +1024,9 @@ namespace audio {
 				delayOutR = tapR * 0.55f;
 			}
 
-			// 5. Kick-Triggered Sidechain Ducking on Bass + Poly + Delay
+			// 5. Kick-Triggered Sidechain Ducking on Bass + Poly + Drone + Delay
 			const float duckGain = 1.0f - std::clamp(profile_.sidechainDepth * sidechainEnv_, 0.0f, 0.88f);
+			const float droneDuckGain = 1.0f - std::clamp(profile_.sidechainDepth * 0.70f * sidechainEnv_, 0.0f, 0.72f);
 			sidechainEnv_ *= sidechainDecayCoeff_;
 			if (sidechainEnv_ < 1e-5f) {
 				sidechainEnv_ = 0.0f;
@@ -768,16 +1037,17 @@ namespace audio {
 			}
 
 			const float duckedBass = bass * duckGain;
-			const float duckedPolyL = (polyLowL + delayOutL) * duckGain;
-			const float duckedPolyR = (polyLowR + delayOutR) * duckGain;
+			const float duckedPolyL = (polyLowL + delayOutL) * duckGain + droneDryL * droneDuckGain;
+			const float duckedPolyR = (polyLowR + delayOutR) * duckGain + droneDryR * droneDuckGain;
 
 			// 6. Sum Drums + Ducked Harmonic Mix + Master Bus Saturation & -1 dB Ceiling
-			const float drumMono = kick + snareClap + hats + whoosh;
+			const float drumMono = kick + snareClap + hats + whoosh + riser;
 			const float rawL = drumMono + duckedBass + duckedPolyL;
 			const float rawR = drumMono + duckedBass + duckedPolyR;
 
-			float outL = profile_.masterCeiling * std::tanh(rawL * profile_.masterDrive);
-			float outR = profile_.masterCeiling * std::tanh(rawR * profile_.masterDrive);
+			const float drive = inDrop ? (profile_.masterDrive * 1.28f) : profile_.masterDrive;
+			float outL = profile_.masterCeiling * std::tanh(rawL * drive);
+			float outR = profile_.masterCeiling * std::tanh(rawR * drive);
 
 			outL = std::isfinite(outL) ? std::clamp(outL, -1.0f, 1.0f) : 0.0f;
 			outR = std::isfinite(outR) ? std::clamp(outR, -1.0f, 1.0f) : 0.0f;
