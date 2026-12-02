@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace music {
@@ -43,7 +44,8 @@ namespace music {
 		Mixolydian,
 		MinorPentatonic,
 		MajorPentatonic,
-		HarmonicMinor
+		HarmonicMinor,
+		PhrygianDominant
 	};
 
 	struct ScaleSpec {
@@ -96,5 +98,10 @@ namespace music {
 	// Maps a scale degree (supporting negative and multi-octave values) in the given Key
 	// and baseOctave to a clamped MIDI note.
 	MidiNote DegreeToMidi(Key key, int degree, int baseOctave) noexcept;
+
+	// Zero-allocation human-readable pitch/scale/key formatting helpers.
+	const char* PitchClassName(PitchClass pc) noexcept;
+	const char* ScaleShortName(ScaleType scale) noexcept;
+	void FormatKeyName(Key key, char* outBuf, size_t outSize) noexcept;
 
 } // namespace music

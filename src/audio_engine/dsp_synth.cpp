@@ -57,6 +57,17 @@ namespace audio {
 			return v;
 		}
 
+		float BleppedPulse(float phase, float dt, float duty) noexcept {
+			float v = (phase < duty) ? 1.0f : -1.0f;
+			v += PolyBlep(phase, dt);
+			float shifted = phase + (1.0f - duty);
+			if (shifted >= 1.0f) {
+				shifted -= 1.0f;
+			}
+			v -= PolyBlep(shifted, dt);
+			return v;
+		}
+
 		float TriangleWave(float phase) noexcept {
 			return 1.0f - 4.0f * std::abs(phase - 0.5f);
 		}
@@ -205,6 +216,7 @@ namespace audio {
 			p.bassMode = BassSynthMode::MetalGuitarRiff;
 			p.doubleBassKickMode = true;
 			p.metalBreakdownMode = true;
+			p.metalLeadGuitarMode = true;
 
 			p.kickStartHz = 195.0f;
 			p.kickEndHz = 54.0f;
@@ -237,16 +249,68 @@ namespace audio {
 			p.polyCutoffMinHz = 700.0f;
 			p.polyCutoffMaxHz = 7200.0f;
 			p.polyResonance = 0.24f;
-			p.polyLeadLevel = 0.38f;
-			p.polyPadLevel = 0.26f;
+			p.polyLeadLevel = 0.42f;
+			p.polyPadLevel = 0.28f;
 
 			p.sidechainDepth = 0.18f;
 			p.sidechainReleaseBeats = 0.28f;
-			p.delaySendLead = 0.14f;
-			p.delaySendPad = 0.16f;
-			p.delayFeedback = 0.20f;
+			p.delaySendLead = 0.28f;
+			p.delaySendPad = 0.18f;
+			p.delayFeedback = 0.22f;
 			p.delayHighCutHz = 3200.0f;
 			p.masterDrive = 1.30f;
+			break;
+
+		case music::GenreId::SymphonicMetal:
+			p.defaultBpm = 136.0;
+			p.defaultKey = music::Key{ music::PitchClass::D, music::ScaleType::HarmonicMinor };
+			p.defaultDrumPreset = music::DrumPreset::Breakbeat;
+			p.bassMode = BassSynthMode::MetalGuitarRiff;
+			p.doubleBassKickMode = true;
+			p.metalBreakdownMode = true;
+			p.metalLeadGuitarMode = true;
+
+			p.kickStartHz = 198.0f;
+			p.kickEndHz = 52.0f;
+			p.kickPitchDecaySec = 0.024f;
+			p.kickAmpDecaySec = 0.128f;
+			p.kickClickGain = 0.66f;
+			p.kickDrive = 1.80f;
+			p.kickLevel = 0.88f;
+
+			p.snareClapLevel = 0.74f;
+			p.snareBodyHz = 182.0f;
+			p.snareDecaySec = 0.095f;
+			p.hatLevel = 0.28f;
+			p.hatHpHz = 7200.0f;
+			p.cymbalDecaySec = 0.50f;
+			p.cymbalLevel = 0.54f;
+
+			p.bassGlideSec = 0.008f;
+			p.bassLevel = 0.60f;
+
+			p.guitarDrive = 6.2f;
+			p.guitarCabLowHz = 135.0f;
+			p.guitarCabHighHz = 3550.0f;
+			p.guitarPalmMuteDecaySec = 0.066f;
+			p.guitarOpenDecaySec = 0.46f;
+			p.guitarLevel = 0.56f; // Carve room for orchestral strings/choir/brass + lead guitar
+
+			p.polyDetuneCents = 12.0f;
+			p.polyStereoSpread = 0.82f;
+			p.polyCutoffMinHz = 680.0f;
+			p.polyCutoffMaxHz = 8800.0f;
+			p.polyResonance = 0.24f;
+			p.polyLeadLevel = 0.46f;
+			p.polyPadLevel = 0.34f;
+
+			p.sidechainDepth = 0.22f;
+			p.sidechainReleaseBeats = 0.30f;
+			p.delaySendLead = 0.34f;
+			p.delaySendPad = 0.30f;
+			p.delayFeedback = 0.28f;
+			p.delayHighCutHz = 3600.0f;
+			p.masterDrive = 1.24f;
 			break;
 		}
 
@@ -305,6 +369,7 @@ namespace audio {
 		cymbal_ = CymbalVoice{};
 		whoosh_ = DashWhooshVoice{};
 		bass_ = AcidBassVoice{};
+		metalLead_ = MetalLeadVoice{};
 		polyVoices_.fill(PolyVoice{});
 		drone_ = DroneVoice{};
 		breakdown_ = BreakdownState{};
@@ -313,13 +378,38 @@ namespace audio {
 
 		polyBusFilterL_.Reset();
 		polyBusFilterR_.Reset();
+		orchHpfL_.Reset();
+		orchHpfR_.Reset();
+		railShimmerL_.Reset();
+		railShimmerR_.Reset();
+		weaveWhooshHp_.Reset();
 
 		sidechainEnv_ = 0.0f;
 		kickPulse_ = 0.0f;
+		fgDuckEnv_ = 0.0f;
+		fgDuckDepth_ = 0.52f;
+		fgDuckDecayCoeff_ = ExpDecayCoeff(0.09f, sampleRate_);
+
+		railActive_ = false;
+		railProgressTarget_ = 0.0f;
+		railProgressSmoothed_ = 0.0f;
+		railEnv_ = 0.0f;
+		railLfoPhase_ = 0.0f;
+		railShimmerPhase_ = 0.0f;
+		railReleaseEnv_ = 0.0f;
+		railReleasePhase_ = 0.0f;
+		flangerWriteIdx_ = 0;
+
+		driveSurgeEnv_ = 0.0f;
+		driveSurgeDecayCoeff_ = ExpDecayCoeff(0.11f, sampleRate_);
+		weaveWhooshActive_ = false;
+		weaveWhooshTimeSec_ = 0.0f;
 
 		if (delayBuffer_ != nullptr) {
 			delayBuffer_->left.fill(0.0f);
 			delayBuffer_->right.fill(0.0f);
+			delayBuffer_->flangerL.fill(0.0f);
+			delayBuffer_->flangerR.fill(0.0f);
 		}
 		delayWriteIdx_ = 0;
 		delayLpfL_ = 0.0f;
@@ -334,6 +424,14 @@ namespace audio {
 		bass_.cabLpfL.SetParams(profile_.guitarCabHighHz, 0.32f, sampleRate_);
 		bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.36f, sampleRate_);
 		bass_.cabLpfR.SetParams(profile_.guitarCabHighHz, 0.32f, sampleRate_);
+		metalLead_.midPreFilter.SetParams(1200.0f, 0.45f, sampleRate_);
+		metalLead_.cabHpf.SetParams(140.0f, 0.34f, sampleRate_);
+		metalLead_.cabLpf.SetParams(3400.0f, 0.32f, sampleRate_);
+		orchHpfL_.SetParams(85.0f, 0.18f, sampleRate_);
+		orchHpfR_.SetParams(85.0f, 0.18f, sampleRate_);
+		railShimmerL_.SetParams(900.0f, 0.62f, sampleRate_);
+		railShimmerR_.SetParams(960.0f, 0.62f, sampleRate_);
+		weaveWhooshHp_.SetParams(2200.0f, 0.48f, sampleRate_);
 		UpdateBusFilters(smoothedLayer_ / 4.0f, 0.0f);
 	}
 
@@ -509,6 +607,11 @@ namespace audio {
 			return;
 		}
 
+		if (channel == 1u && profile_.metalLeadGuitarMode) {
+			NoteOnLeadEx(midiNote, velocity, velocity >= 100u);
+			return;
+		}
+
 		const uint8_t clampedNote = music::ClampMidiNote(midiNote);
 		const float velNorm = std::clamp(static_cast<float>(velocity) / 127.0f, 0.05f, 1.0f);
 		const float freqHz = static_cast<float>(music::MidiToFreqHz(clampedNote));
@@ -539,6 +642,7 @@ namespace audio {
 		chosen->stage = PolyVoice::Stage::Attack;
 		chosen->channel = channel;
 		chosen->note = clampedNote;
+		chosen->isForeground = false;
 		chosen->ageOrder = ++voiceOrderCounter_;
 		chosen->baseFreqHz = freqHz;
 		chosen->phases = { 0.0f, 0.33f, 0.67f };
@@ -548,6 +652,76 @@ namespace audio {
 		// Alternate subtle stereo pan per note for wide chord stabs and arps
 		const int panIndex = static_cast<int>(clampedNote % 5u) - 2;
 		chosen->pan = static_cast<float>(panIndex) * 0.22f;
+	}
+
+	void DspSynth::NoteOnLeadEx(uint8_t midiNote, uint8_t velocity, bool accent) noexcept {
+		if (velocity == 0u) {
+			NoteOff(1u, midiNote);
+			return;
+		}
+
+		const uint8_t clampedNote = music::ClampMidiNote(midiNote);
+		const float velNorm = std::clamp(static_cast<float>(velocity) / 127.0f, 0.05f, 1.0f);
+		const float freqHz = static_cast<float>(music::MidiToFreqHz(clampedNote));
+		const bool wasActive = (metalLead_.stage != MetalLeadVoice::Stage::Idle && metalLead_.ampEnv > 0.05f);
+
+		metalLead_.currentNote = clampedNote;
+		metalLead_.targetFreqHz = freqHz;
+		if (!wasActive) {
+			metalLead_.currentFreqHz = freqHz;
+			metalLead_.oscPhase = 0.0f;
+			metalLead_.subPhase = 0.0f;
+			metalLead_.vibratoPhase = 0.0f;
+			metalLead_.midPreFilter.Reset();
+			metalLead_.cabHpf.Reset();
+			metalLead_.cabLpf.Reset();
+		}
+
+		metalLead_.stage = MetalLeadVoice::Stage::Attack;
+		metalLead_.accented = accent;
+		metalLead_.bendSemitones = accent ? -1.5f : -0.35f;
+		metalLead_.sustainTimeSec = 0.0f;
+		metalLead_.pluckEnv = 1.0f;
+		metalLead_.velocity = velNorm;
+	}
+
+	void DspSynth::NoteOnForegroundStab(uint8_t midiNote, uint8_t velocity) noexcept {
+		if (velocity == 0u) {
+			return;
+		}
+		const uint8_t clampedNote = music::ClampMidiNote(midiNote);
+		const float velNorm = std::clamp(static_cast<float>(velocity) / 127.0f, 0.1f, 1.0f);
+		const float freqHz = static_cast<float>(music::MidiToFreqHz(clampedNote));
+
+		PolyVoice* chosen = nullptr;
+		uint64_t oldestOrder = UINT64_MAX;
+		PolyVoice* oldestVoice = &polyVoices_[0];
+		for (PolyVoice& v : polyVoices_) {
+			if (v.stage == PolyVoice::Stage::Idle) {
+				chosen = &v;
+				break;
+			}
+			if (v.ageOrder < oldestOrder) {
+				oldestOrder = v.ageOrder;
+				oldestVoice = &v;
+			}
+		}
+		if (chosen == nullptr) {
+			chosen = oldestVoice;
+		}
+
+		chosen->stage = PolyVoice::Stage::Attack;
+		chosen->channel = 2u;
+		chosen->note = clampedNote;
+		chosen->isForeground = true;
+		chosen->ageOrder = ++voiceOrderCounter_;
+		chosen->baseFreqHz = freqHz;
+		chosen->phases = { 0.0f, 0.29f, 0.63f };
+		chosen->ampEnv = 0.0f;
+		chosen->filterEnv = 1.0f;
+		chosen->velocity = velNorm;
+		const int panIndex = static_cast<int>(clampedNote % 5u) - 2;
+		chosen->pan = static_cast<float>(panIndex) * 0.28f;
 	}
 
 	void DspSynth::NoteOnBassEx(uint8_t midiNote,
@@ -606,6 +780,12 @@ namespace audio {
 			return;
 		}
 
+		if (channel == 1u && profile_.metalLeadGuitarMode) {
+			if (metalLead_.stage != MetalLeadVoice::Stage::Idle && metalLead_.currentNote == clampedNote) {
+				metalLead_.stage = MetalLeadVoice::Stage::Release;
+			}
+		}
+
 		for (PolyVoice& v : polyVoices_) {
 			if (v.stage != PolyVoice::Stage::Idle && v.channel == channel && v.note == clampedNote) {
 				v.stage = PolyVoice::Stage::Release;
@@ -616,6 +796,9 @@ namespace audio {
 	void DspSynth::AllNotesOff() noexcept {
 		if (bass_.stage != AcidBassVoice::Stage::Idle) {
 			bass_.stage = AcidBassVoice::Stage::Release;
+		}
+		if (metalLead_.stage != MetalLeadVoice::Stage::Idle) {
+			metalLead_.stage = MetalLeadVoice::Stage::Release;
 		}
 		for (PolyVoice& v : polyVoices_) {
 			if (v.stage != PolyVoice::Stage::Idle) {
@@ -702,6 +885,34 @@ namespace audio {
 		whoosh_.durationSec = onBeat ? 0.21f : 0.16f;
 		whoosh_.bpFilter.Reset();
 		whoosh_.bpFilter.SetParams(onBeat ? 1400.0f : 950.0f, 0.55f, sampleRate_);
+	}
+
+	void DspSynth::TriggerForegroundDuck(float durationSec, float depth) noexcept {
+		const float clampedDur = std::clamp(durationSec, 0.04f, 0.80f);
+		fgDuckDepth_ = std::clamp(depth, 0.0f, 0.85f);
+		fgDuckDecayCoeff_ = ExpDecayCoeff(clampedDur * 0.45f, sampleRate_);
+		fgDuckEnv_ = 1.0f;
+	}
+
+	void DspSynth::SetRailModulation(bool active, float progress01) noexcept {
+		const float clampedProg = std::isfinite(progress01) ? std::clamp(progress01, 0.0f, 1.0f) : 0.0f;
+		if (railActive_ && !active && (railProgressTarget_ >= 0.90f || railProgressSmoothed_ >= 0.88f || clampedProg >= 0.90f)) {
+			railReleaseEnv_ = 1.0f;
+			railReleasePhase_ = 0.0f;
+		}
+		railActive_ = active;
+		railProgressTarget_ = clampedProg;
+	}
+
+	void DspSynth::TriggerBarrierChoiceFx(bool dashedThrough) noexcept {
+		if (dashedThrough) {
+			driveSurgeEnv_ = 1.0f;
+		} else {
+			weaveWhooshActive_ = true;
+			weaveWhooshTimeSec_ = 0.0f;
+			weaveWhooshHp_.Reset();
+			weaveWhooshHp_.SetParams(2200.0f, 0.48f, sampleRate_);
+		}
 	}
 
 	float DspSynth::RenderKick() noexcept {
@@ -1190,6 +1401,108 @@ namespace audio {
 		outR = std::tanh((cabOutR * 0.82f + bassGuitarSub) * 1.12f) * gain;
 	}
 
+	void DspSynth::RenderMetalLead(bool updateFilterCoeffs,
+								   float& outL,
+								   float& outR,
+								   float& outSendL,
+								   float& outSendR) noexcept {
+		outL = 0.0f;
+		outR = 0.0f;
+		outSendL = 0.0f;
+		outSendR = 0.0f;
+		if (metalLead_.stage == MetalLeadVoice::Stage::Idle) {
+			return;
+		}
+
+		// Smooth legato glide + expressive bend-into-note on accented hits
+		const float glideCoeff = 1.0f - ExpDecayCoeff(0.012f, sampleRate_);
+		metalLead_.currentFreqHz += glideCoeff * (metalLead_.targetFreqHz - metalLead_.currentFreqHz);
+		metalLead_.bendSemitones *= ExpDecayCoeff(0.016f, sampleRate_);
+		metalLead_.sustainTimeSec += invSampleRate_;
+
+		// Delayed sinusoidal vibrato (~5.5 Hz, ±18 cents kicking in after ~120 ms sustain)
+		metalLead_.vibratoPhase = WrapPhase(metalLead_.vibratoPhase + 5.5f * invSampleRate_);
+		const float vibRamp = std::clamp((metalLead_.sustainTimeSec - 0.120f) / 0.080f, 0.0f, 1.0f);
+		const float vibSemitones = 0.18f * vibRamp * std::sin(kTwoPi * metalLead_.vibratoPhase);
+		const float totalSemis = metalLead_.bendSemitones + vibSemitones;
+		const float pitchFactor = std::pow(2.0f, totalSemis / 12.0f);
+
+		const float freqHz = std::clamp(metalLead_.currentFreqHz * pitchFactor, 30.0f, sampleRate_ * 0.42f);
+		const float dt = freqHz * invSampleRate_;
+		const float subDt = (freqHz * 0.5f) * invSampleRate_;
+
+		metalLead_.oscPhase = WrapPhase(metalLead_.oscPhase + dt);
+		metalLead_.subPhase = WrapPhase(metalLead_.subPhase + subDt);
+
+		// Amp ADSR with long singing sustain
+		const float attackStep = invSampleRate_ / 0.004f;
+		const float sustainDecayCoeff = ExpDecayCoeff(1.35f, sampleRate_);
+		const float releaseCoeff = ExpDecayCoeff(0.075f, sampleRate_);
+
+		if (metalLead_.stage == MetalLeadVoice::Stage::Attack) {
+			metalLead_.ampEnv += attackStep;
+			if (metalLead_.ampEnv >= 1.0f) {
+				metalLead_.ampEnv = 1.0f;
+				metalLead_.stage = MetalLeadVoice::Stage::Sustain;
+			}
+		} else if (metalLead_.stage == MetalLeadVoice::Stage::Sustain) {
+			metalLead_.ampEnv = 0.68f + (metalLead_.ampEnv - 0.68f) * sustainDecayCoeff;
+		} else if (metalLead_.stage == MetalLeadVoice::Stage::Release) {
+			metalLead_.ampEnv *= releaseCoeff;
+			if (metalLead_.ampEnv < 1e-4f) {
+				metalLead_.ampEnv = 0.0f;
+				metalLead_.stage = MetalLeadVoice::Stage::Idle;
+				return;
+			}
+		}
+
+		metalLead_.pluckEnv *= ExpDecayCoeff(0.0045f, sampleRate_);
+		const float pluckTransient = (NextNoise() * 0.45f + std::sin(kTwoPi * WrapPhase(metalLead_.oscPhase * 3.0f)) * 0.55f) *
+									 metalLead_.pluckEnv * (metalLead_.accented ? 0.30f : 0.18f);
+
+		// Bridge-humbucker pickup blend: rich saw + narrow pulse + subtle sub-harmonic
+		const float saw = BleppedSaw(metalLead_.oscPhase, dt);
+		const float narrowPulse = BleppedPulse(metalLead_.oscPhase, dt, 0.24f);
+		const float subHarm = std::sin(kTwoPi * metalLead_.subPhase);
+		const float pickupSig = 0.58f * saw + 0.34f * narrowPulse + 0.14f * subHarm + pluckTransient;
+
+		if (updateFilterCoeffs) {
+			metalLead_.midPreFilter.SetParams(1200.0f, 0.45f, sampleRate_);
+			metalLead_.cabHpf.SetParams(140.0f, 0.34f, sampleRate_);
+			metalLead_.cabLpf.SetParams(3400.0f, 0.32f, sampleRate_);
+		}
+
+		// Pre-emphasis ~1.2 kHz mid boost -> cascaded asymmetric tube overdrive
+		float midL = 0.0f;
+		float midB = 0.0f;
+		float midH = 0.0f;
+		metalLead_.midPreFilter.Process(pickupSig, midL, midB, midH);
+		const float preBoosted = (pickupSig + 0.95f * midB) * metalLead_.ampEnv;
+
+		constexpr float kLeadDrive = 5.4f;
+		constexpr float kLeadBias = 0.12f;
+		const float biasOff = std::tanh(kLeadDrive * kLeadBias);
+		const float stage1 = std::tanh(kLeadDrive * (preBoosted + kLeadBias)) - biasOff;
+		const float stage2 = std::tanh(2.15f * stage1);
+
+		// 2-pole guitar cabinet filter (~140 Hz HPF + ~3.4 kHz LPF)
+		float dummyLow = 0.0f;
+		float dummyBand = 0.0f;
+		float hpOut = 0.0f;
+		metalLead_.cabHpf.Process(stage2, dummyLow, dummyBand, hpOut);
+		float cabOut = 0.0f;
+		float dummyHigh = 0.0f;
+		metalLead_.cabLpf.Process(hpOut, cabOut, dummyBand, dummyHigh);
+
+		const float gain = metalLead_.velocity * profile_.polyLeadLevel * 1.05f;
+		const float mono = std::tanh(cabOut * 1.10f) * gain;
+		outL = mono * 0.94f;
+		outR = mono * 1.04f;
+		const float sendAmt = std::max(profile_.delaySendLead, 0.32f);
+		outSendL = outL * sendAmt;
+		outSendR = outR * sendAmt;
+	}
+
 	void DspSynth::RenderBassOrRiff(float layerNorm,
 									bool updateFilterCoeffs,
 									float cutoffBoostHz,
@@ -1216,11 +1529,15 @@ namespace audio {
 
 	void DspSynth::RenderPolyVoices(float& outDryL,
 									float& outDryR,
+									float& outFgL,
+									float& outFgR,
 									float& outSendL,
 									float& outSendR,
 									float& outPeakEnv) noexcept {
 		outDryL = 0.0f;
 		outDryR = 0.0f;
+		outFgL = 0.0f;
+		outFgR = 0.0f;
 		outSendL = 0.0f;
 		outSendR = 0.0f;
 		outPeakEnv = 0.0f;
@@ -1246,7 +1563,7 @@ namespace audio {
 			const float attackStep = isPad ? padAttack : leadAttack;
 			const float decayCoeff = isPad ? padDecayCoeff : leadDecayCoeff;
 			const float releaseCoeff = isPad ? padReleaseCoeff : leadReleaseCoeff;
-			const float sustainLevel = isPad ? 0.62f : 0.22f;
+			const float sustainLevel = v.isForeground ? 0.36f : (isPad ? 0.62f : 0.22f);
 
 			switch (v.stage) {
 			case PolyVoice::Stage::Attack:
@@ -1279,7 +1596,7 @@ namespace audio {
 			}
 
 			v.filterEnv *= filterDecayCoeff;
-			if (v.filterEnv > outPeakEnv) {
+			if (!v.isForeground && v.filterEnv > outPeakEnv) {
 				outPeakEnv = v.filterEnv;
 			}
 
@@ -1301,18 +1618,24 @@ namespace audio {
 
 			const float panL = std::clamp(1.0f - v.pan, 0.25f, 1.35f);
 			const float panR = std::clamp(1.0f + v.pan, 0.25f, 1.35f);
-			const float level = isPad ? profile_.polyPadLevel : profile_.polyLeadLevel;
+			const float level = v.isForeground ? std::max(profile_.polyPadLevel, 0.48f) : (isPad ? profile_.polyPadLevel : profile_.polyLeadLevel);
 			const float gain = v.ampEnv * v.velocity * level;
 
 			const float gL = voiceL * gain * panL;
 			const float gR = voiceR * gain * panR;
 
-			outDryL += gL;
-			outDryR += gR;
-
-			const float sendAmt = isPad ? profile_.delaySendPad : profile_.delaySendLead;
-			outSendL += gL * sendAmt;
-			outSendR += gR * sendAmt;
+			if (v.isForeground) {
+				outFgL += gL * 1.15f;
+				outFgR += gR * 1.15f;
+				outSendL += gL * 0.40f;
+				outSendR += gR * 0.40f;
+			} else {
+				outDryL += gL;
+				outDryR += gR;
+				const float sendAmt = isPad ? profile_.delaySendPad : profile_.delaySendLead;
+				outSendL += gL * sendAmt;
+				outSendR += gR * sendAmt;
+			}
 		}
 	}
 
@@ -1411,6 +1734,29 @@ namespace audio {
 		outDryR = std::tanh((lowR + 0.12f * bandR) * 1.35f) * gain;
 		outSendL = outDryL * 0.25f;
 		outSendR = outDryR * 0.25f;
+	}
+
+	float DspSynth::RenderWeaveWhoosh(bool updateFilterCoeffs) noexcept {
+		if (!weaveWhooshActive_) {
+			return 0.0f;
+		}
+		constexpr float kWeaveDur = 0.19f;
+		const float normT = std::clamp(weaveWhooshTimeSec_ / kWeaveDur, 0.0f, 1.0f);
+		const float env = std::sin(kPi * normT);
+		if (updateFilterCoeffs) {
+			const float sweepHz = 1800.0f + 5400.0f * normT;
+			weaveWhooshHp_.SetParams(sweepHz, 0.48f, sampleRate_);
+		}
+		float low = 0.0f;
+		float band = 0.0f;
+		float high = 0.0f;
+		weaveWhooshHp_.Process(NextNoise(), low, band, high);
+
+		weaveWhooshTimeSec_ += invSampleRate_;
+		if (weaveWhooshTimeSec_ >= kWeaveDur) {
+			weaveWhooshActive_ = false;
+		}
+		return (high * 0.65f + band * 0.45f) * env * 0.22f;
 	}
 
 	float DspSynth::RenderBreakdownRiser(bool updateFilterCoeffs) noexcept {
@@ -1513,7 +1859,10 @@ namespace audio {
 		polyBusFilterR_.SetParams(cutoffHz, res, sampleRate_);
 	}
 
-	void DspSynth::Render(float* outStereo, uint32_t frameCount) noexcept {
+	void DspSynth::Render(float* outStereo,
+						  uint32_t frameCount,
+						  const float* externalOrchStereo,
+						  float externalOrchGain) noexcept {
 		if (outStereo == nullptr || frameCount == 0u) {
 			return;
 		}
@@ -1525,6 +1874,9 @@ namespace audio {
 			kMaxDelaySamples - 1u);
 		const float delayLpfCoeff = 1.0f - std::exp(-kTwoPi * profile_.delayHighCutHz * invSampleRate_);
 		const float targetLayerFloat = static_cast<float>(targetLayer_);
+		const float railSmoothCoeff = 1.0f - ExpDecayCoeff(0.025f, sampleRate_);
+		const float railReleaseDecay = ExpDecayCoeff(0.085f, sampleRate_);
+		const bool hasExternalOrch = (externalOrchStereo != nullptr && externalOrchGain > 0.0001f);
 
 		for (uint32_t i = 0; i < frameCount; ++i) {
 			UpdateBreakdownState();
@@ -1535,7 +1887,7 @@ namespace audio {
 			const bool updateCoeffs = ((coeffUpdateCounter_++ & 7u) == 0u);
 			const bool inDrop = (breakdown_.active && breakdown_.phase == kBreakdownPhaseDrop);
 
-			// 1. Drums + Cymbals + Whoosh + Breakdown Riser
+			// 1. Drums + Cymbals + Whoosh + Weave Whoosh + Breakdown Riser
 			const float kick = RenderKick();
 			const float snareClap = RenderSnareClap();
 			const float hats = RenderHiHat(closedHat_) + RenderHiHat(openHat_);
@@ -1543,21 +1895,30 @@ namespace audio {
 			float cymR = 0.0f;
 			RenderCymbal(cymL, cymR);
 			const float whoosh = RenderDashWhoosh();
+			const float weaveWhoosh = RenderWeaveWhoosh(updateCoeffs);
 			const float riser = RenderBreakdownRiser(updateCoeffs);
 
-			// 2. Bass / Wobble / Distorted Guitar Riff
+			// 2. Bass / Wobble / Distorted Rhythm Guitar Riff + Amp-Modeled Lead Guitar
 			const float bassBoostHz = inDrop ? 1400.0f : 0.0f;
 			float bassL = 0.0f;
 			float bassR = 0.0f;
 			RenderBassOrRiff(layerNorm, updateCoeffs, bassBoostHz, bassL, bassR);
 
+			float metalLeadL = 0.0f;
+			float metalLeadR = 0.0f;
+			float metalLeadSendL = 0.0f;
+			float metalLeadSendR = 0.0f;
+			RenderMetalLead(updateCoeffs, metalLeadL, metalLeadR, metalLeadSendL, metalLeadSendR);
+
 			// 3. Polyphonic Supersaw / Pluck Voices & Continuous Stereo Drone Pad
 			float polyDryL = 0.0f;
 			float polyDryR = 0.0f;
-			float delaySendL = 0.0f;
-			float delaySendR = 0.0f;
+			float fgPolyL = 0.0f;
+			float fgPolyR = 0.0f;
+			float delaySendL = metalLeadSendL;
+			float delaySendR = metalLeadSendR;
 			float peakPolyEnv = 0.0f;
-			RenderPolyVoices(polyDryL, polyDryR, delaySendL, delaySendR, peakPolyEnv);
+			RenderPolyVoices(polyDryL, polyDryR, fgPolyL, fgPolyR, delaySendL, delaySendR, peakPolyEnv);
 
 			float droneDryL = 0.0f;
 			float droneDryR = 0.0f;
@@ -1566,6 +1927,20 @@ namespace audio {
 			RenderDroneVoice(droneDryL, droneDryR, droneSendL, droneSendR, updateCoeffs);
 			delaySendL += droneSendL;
 			delaySendR += droneSendR;
+
+			// Optional Hybrid Orchestral Bus (GeneralUser-GS.sf2 routed through DSP)
+			float orchDryL = 0.0f;
+			float orchDryR = 0.0f;
+			if (hasExternalOrch) {
+				const float inOrchL = externalOrchStereo[i * 2u] * externalOrchGain;
+				const float inOrchR = externalOrchStereo[i * 2u + 1u] * externalOrchGain;
+				float oLow = 0.0f;
+				float oBand = 0.0f;
+				orchHpfL_.Process(inOrchL, oLow, oBand, orchDryL);
+				orchHpfR_.Process(inOrchR, oLow, oBand, orchDryR);
+				delaySendL += orchDryL * 0.26f;
+				delaySendR += orchDryR * 0.26f;
+			}
 
 			if (updateCoeffs) {
 				UpdateBusFilters(layerNorm, peakPolyEnv);
@@ -1601,8 +1976,9 @@ namespace audio {
 				delayOutR = tapR * 0.55f;
 			}
 
-			// 5. Kick-Triggered Sidechain Ducking on Bass + Poly + Drone + Delay
+			// 5. Kick-Triggered Sidechain Ducking + Foreground Staggered Gate Duck
 			const float duckGain = 1.0f - std::clamp(profile_.sidechainDepth * sidechainEnv_, 0.0f, 0.88f);
+			const float orchDuckGain = 1.0f - std::clamp(profile_.sidechainDepth * 0.55f * sidechainEnv_, 0.0f, 0.65f);
 			const float droneDuckGain = 1.0f - std::clamp(profile_.sidechainDepth * 0.70f * sidechainEnv_, 0.0f, 0.72f);
 			sidechainEnv_ *= sidechainDecayCoeff_;
 			if (sidechainEnv_ < 1e-5f) {
@@ -1613,17 +1989,82 @@ namespace audio {
 				kickPulse_ = 0.0f;
 			}
 
-			const float duckedBassL = bassL * duckGain;
-			const float duckedBassR = bassR * duckGain;
-			const float duckedPolyL = (polyLowL + delayOutL) * duckGain + droneDryL * droneDuckGain;
-			const float duckedPolyR = (polyLowR + delayOutR) * duckGain + droneDryR * droneDuckGain;
+			const float fgDuckGain = 1.0f - std::clamp(fgDuckDepth_ * fgDuckEnv_, 0.0f, 0.85f);
+			fgDuckEnv_ *= fgDuckDecayCoeff_;
+			if (fgDuckEnv_ < 1e-5f) {
+				fgDuckEnv_ = 0.0f;
+			}
 
-			// 6. Sum Drums + Ducked Harmonic Mix + Master Bus Saturation & -1 dB Ceiling
-			const float drumMono = kick + snareClap + hats + whoosh + riser;
-			const float rawL = drumMono + cymL + duckedBassL + duckedPolyL;
-			const float rawR = drumMono + cymR + duckedBassR + duckedPolyR;
+			const float duckedBassL = bassL * duckGain * fgDuckGain;
+			const float duckedBassR = bassR * duckGain * fgDuckGain;
+			const float duckedPolyL = ((polyLowL + metalLeadL + delayOutL) * duckGain + droneDryL * droneDuckGain + orchDryL * orchDuckGain) * fgDuckGain;
+			const float duckedPolyR = ((polyLowR + metalLeadR + delayOutR) * duckGain + droneDryR * droneDuckGain + orchDryR * orchDuckGain) * fgDuckGain;
 
-			const float drive = inDrop ? (profile_.masterDrive * 1.28f) : profile_.masterDrive;
+			// 6. Sum Drums (with foreground duck) + Ducked Harmonic Mix + Unducked Foreground Stabs
+			const float drumMono = (kick + snareClap + hats + whoosh + riser) * fgDuckGain + weaveWhoosh;
+			float rawL = drumMono + cymL * fgDuckGain + duckedBassL + duckedPolyL + fgPolyL;
+			float rawR = drumMono + cymR * fgDuckGain + duckedBassR + duckedPolyR + fgPolyR;
+
+			// 7. Expressive Rail Modulation (Stereo Flanger/Phaser + Harmonic Shimmer + Release Accent)
+			railEnv_ += railSmoothCoeff * ((railActive_ ? 1.0f : 0.0f) - railEnv_);
+			railProgressSmoothed_ += railSmoothCoeff * (railProgressTarget_ - railProgressSmoothed_);
+			if (railEnv_ > 1e-4f && delayBuffer_ != nullptr) {
+				const float lfoHz = 0.8f + 3.6f * railProgressSmoothed_;
+				railLfoPhase_ = WrapPhase(railLfoPhase_ + lfoHz * invSampleRate_);
+				const float lfoL = 0.5f + 0.5f * std::sin(kTwoPi * railLfoPhase_);
+				const float lfoR = 0.5f + 0.5f * std::cos(kTwoPi * railLfoPhase_);
+
+				delayBuffer_->flangerL[flangerWriteIdx_] = FlushDenormal(rawL);
+				delayBuffer_->flangerR[flangerWriteIdx_] = FlushDenormal(rawR);
+				const size_t offsetL = static_cast<size_t>(18.0f + lfoL * 150.0f);
+				const size_t offsetR = static_cast<size_t>(18.0f + lfoR * 150.0f);
+				const size_t readFlL = (flangerWriteIdx_ + kFlangerBufSize - offsetL) % kFlangerBufSize;
+				const size_t readFlR = (flangerWriteIdx_ + kFlangerBufSize - offsetR) % kFlangerBufSize;
+				const float combL = delayBuffer_->flangerL[readFlL];
+				const float combR = delayBuffer_->flangerR[readFlR];
+				flangerWriteIdx_ = (flangerWriteIdx_ + 1u) % kFlangerBufSize;
+
+				const float shimmerHz = 440.0f * std::pow(2.0f, railProgressSmoothed_);
+				railShimmerPhase_ = WrapPhase(railShimmerPhase_ + shimmerHz * invSampleRate_);
+				const float shimmer = (std::sin(kTwoPi * railShimmerPhase_) +
+									   0.5f * std::sin(kTwoPi * WrapPhase(railShimmerPhase_ * 1.5f))) *
+									  0.085f * (0.35f + 0.65f * railProgressSmoothed_);
+
+				if (updateCoeffs) {
+					const float sweepHz = 620.0f + 4600.0f * railProgressSmoothed_ + 680.0f * lfoL;
+					railShimmerL_.SetParams(sweepHz, 0.62f, sampleRate_);
+					railShimmerR_.SetParams(sweepHz * 1.07f, 0.62f, sampleRate_);
+				}
+				float sLowL = 0.0f, sBandL = 0.0f, sHighL = 0.0f;
+				float sLowR = 0.0f, sBandR = 0.0f, sHighR = 0.0f;
+				railShimmerL_.Process(rawL + combL * 0.45f, sLowL, sBandL, sHighL);
+				railShimmerR_.Process(rawR + combR * 0.45f, sLowR, sBandR, sHighR);
+
+				rawL = rawL * (1.0f - 0.35f * railEnv_) + (rawL + combL * 0.55f + sBandL * 0.45f + shimmer) * (0.35f * railEnv_);
+				rawR = rawR * (1.0f - 0.35f * railEnv_) + (rawR + combR * 0.55f + sBandR * 0.45f - shimmer) * (0.35f * railEnv_);
+			}
+
+			if (railReleaseEnv_ > 1e-4f) {
+				railReleasePhase_ = WrapPhase(railReleasePhase_ + 880.0f * invSampleRate_);
+				const float chime = (std::sin(kTwoPi * railReleasePhase_) +
+									 0.5f * std::sin(kTwoPi * WrapPhase(railReleasePhase_ * 1.5f))) *
+									railReleaseEnv_ * 0.22f;
+				rawL += chime;
+				rawR += chime;
+				railReleaseEnv_ *= railReleaseDecay;
+				if (railReleaseEnv_ < 1e-4f) {
+					railReleaseEnv_ = 0.0f;
+				}
+			}
+
+			// 8. Master Bus Saturation (with Barrier Dash Drive Surge) & -1 dB Ceiling
+			const float surgeBoost = 1.0f + 0.32f * driveSurgeEnv_;
+			driveSurgeEnv_ *= driveSurgeDecayCoeff_;
+			if (driveSurgeEnv_ < 1e-5f) {
+				driveSurgeEnv_ = 0.0f;
+			}
+
+			const float drive = (inDrop ? (profile_.masterDrive * 1.28f) : profile_.masterDrive) * surgeBoost;
 			float outL = profile_.masterCeiling * std::tanh(rawL * drive);
 			float outR = profile_.masterCeiling * std::tanh(rawR * drive);
 

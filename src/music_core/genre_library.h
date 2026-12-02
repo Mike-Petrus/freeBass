@@ -14,10 +14,11 @@ namespace music {
 		DarkTechno = 0,
 		MelodicHouse,
 		Dubstep,
-		GrooveMetal
+		GrooveMetal,
+		SymphonicMetal
 	};
 
-	inline constexpr size_t kGenreCount = 4;
+	inline constexpr size_t kGenreCount = 5;
 
 	enum class SongSection : uint8_t {
 		MainGroove = 0,
@@ -29,7 +30,12 @@ namespace music {
 
 	inline constexpr size_t kSectionCount = 5;
 	inline constexpr size_t kArpMotifCount = 4;
-	inline constexpr size_t kGenreFillCount = 2;
+	inline constexpr size_t kGenreFillCount = 3;
+	inline constexpr size_t kDrumPoolCount = 4;
+	inline constexpr size_t kBassPoolCount = 4;
+	inline constexpr size_t kLeadPoolCount = 4;
+	inline constexpr size_t kProgPoolCount = 4;
+	inline constexpr size_t kBreakdownTemplateCount = 3;
 
 	enum class WobbleRate : uint8_t {
 		None = 0,
@@ -84,6 +90,13 @@ namespace music {
 		MelodicPattern riff{};
 	};
 
+	struct BreakdownTemplate {
+		SectionArrangement tension{};
+		SectionArrangement drop{};
+		bool orchestralFocus = false;
+		bool doubleBassDrop = false;
+	};
+
 	struct GenrePack {
 		GenreId id = GenreId::DarkTechno;
 		const char* name = "DARK TECHNO";
@@ -91,11 +104,18 @@ namespace music {
 		Key defaultKey{ PitchClass::D, ScaleType::Phrygian };
 		uint8_t breakdownTensionBars = 2;
 		uint8_t breakdownDropBars = 6;
+		bool defaultHalfTimeFeel = false;
 		std::array<SectionArrangement, kSectionCount> sections{};
 		std::array<MelodicPattern, kArpMotifCount> arpMotifs{};
 		std::array<GenreFillPattern, kGenreFillCount> fills{};
+		std::array<DrumKitPattern, kDrumPoolCount> drumPool{};
+		std::array<MelodicPattern, kBassPoolCount> bassPool{};
+		std::array<MelodicPattern, kLeadPoolCount> leadPool{};
+		std::array<ChordProgression, kProgPoolCount> progPool{};
+		std::array<BreakdownTemplate, kBreakdownTemplateCount> breakdowns{};
 
 		const SectionArrangement& Section(SongSection s) const noexcept;
+		const BreakdownTemplate& Breakdown(size_t index) const noexcept;
 	};
 
 	static_assert(std::is_trivially_copyable_v<ChordProgression>, "ChordProgression must be trivially copyable");
@@ -103,6 +123,7 @@ namespace music {
 	static_assert(std::is_trivially_copyable_v<MelodicPattern>, "MelodicPattern must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<SectionArrangement>, "SectionArrangement must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<GenreFillPattern>, "GenreFillPattern must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<BreakdownTemplate>, "BreakdownTemplate must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<GenrePack>, "GenrePack must be trivially copyable");
 
 	constexpr GenreId GenreFromIndex(size_t index) noexcept {
@@ -110,8 +131,9 @@ namespace music {
 		case 0: return GenreId::DarkTechno;
 		case 1: return GenreId::MelodicHouse;
 		case 2: return GenreId::Dubstep;
-		case 3:
-		default: return GenreId::GrooveMetal;
+		case 3: return GenreId::GrooveMetal;
+		case 4:
+		default: return GenreId::SymphonicMetal;
 		}
 	}
 

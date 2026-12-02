@@ -561,7 +561,7 @@ namespace game {
 			vfx.TriggerRailFlash(0xFFD850FFu, 0.95f);
 			vfx.TriggerWingFlashWave(0xFFD850FFu);
 
-			audio_.TriggerGenreFill();
+			audio_.TriggerHeavyDestroyFill(false);
 			for (int i = 0; i < 4; ++i) {
 				const float fanVx = -1.8f + static_cast<float>(i) * 1.2f;
 				const int offset = kOrbMelodyOffsets[static_cast<size_t>(orbWavePhase_++) % kOrbMelodyOffsets.size()];
@@ -644,6 +644,13 @@ namespace game {
 		const float clampedDt = std::clamp(dt, 0.0f, 0.05f);
 		const double effectiveBpm = (telemetry.bpm >= 40.0) ? telemetry.bpm : bpm_;
 		const float scrollSpeed = ComputeScrollSpeed(effectiveBpm);
+
+		if (audio_.IsAudioReady()) {
+			activeKey_ = music::Key{
+				static_cast<music::PitchClass>(telemetry.activeKeyRoot % 12u),
+				static_cast<music::ScaleType>(telemetry.activeKeyScale % 10u)
+			};
+		}
 
 		damageFlash_ = std::max(0.0f, damageFlash_ - clampedDt * 2.8f);
 		beatDashFlash_ = std::max(0.0f, beatDashFlash_ - clampedDt * 3.2f);
@@ -1124,8 +1131,15 @@ namespace game {
 					vfx.Particles().SpawnBurst(gate.centerX, playerY_, 42, 2.5f, 11.0f, 0.55f, gate.accentColor, 2, 2.7f);
 					vfx.TriggerRailFlash(gate.accentColor, 0.85f);
 					chordDegree_ = gate.targetChordDegree;
-					audio_.SetChordDegree(chordDegree_);
-					audio_.TriggerQuantizedChordStab(chordDegree_, music::GridDivision::Eighth);
+					if (gate.seqGroupId > 0) {
+						audio_.TriggerStaggeredGateStep(
+							chordDegree_,
+							static_cast<uint8_t>(std::max(0, gate.seqStepIndex)),
+							static_cast<uint8_t>(std::max(1, gate.seqTotalSteps)));
+					} else {
+						audio_.SetChordDegree(chordDegree_);
+						audio_.TriggerQuantizedChordStab(chordDegree_, music::GridDivision::Eighth);
+					}
 
 					if (ChordGateSequenceState* seq = findSequence(gate.seqGroupId)) {
 						if (seq->OnGateCleared(gate.seqStepIndex)) {
@@ -1394,7 +1408,7 @@ namespace game {
 				AdvanceProgression(3, 18.0f, vfx);
 				ShowBanner("PHASE DASH", cpal.accentFlash, 1.4f);
 
-				audio_.TriggerQuantizedNote(music::kDrumChannel, music::kClap, 114u, 1u, music::GridDivision::Sixteenth);
+				audio_.TriggerBarrierChoice(true);
 				const music::MidiNote accentNote = music::DegreeToMidi(activeKey_, chordDegree_ + 4, 5);
 				audio_.TriggerQuantizedNote(audio::AudioEngine::kLeadChannel, accentNote, 112u, 2u, music::GridDivision::Sixteenth);
 			} else if (colRes == BarrierCollisionResult::DamagedPlayer) {
@@ -2487,11 +2501,19 @@ namespace game {
 			}
 		}
 
-		// Subtle active Genre readout in bottom-left margin & Palette/Wing Mode badges in bottom-right margin
+		// Subtle active Genre | Key readout in bottom-left margin & Palette/Wing Mode badges in bottom-right margin
 		const music::GenreId displayGenre = audio_.IsAudioReady()
 			? music::GenreFromIndex(telemetry.activeGenre)
 			: activeGenre_;
-		DrawPixelTextShadowed(fb, 14, fb.Height() - 18, music::GenreName(displayGenre), 1, pal.peak, false);
+		const music::Key displayKey = audio_.IsAudioReady()
+			? music::Key{ static_cast<music::PitchClass>(telemetry.activeKeyRoot % 12u),
+						  static_cast<music::ScaleType>(telemetry.activeKeyScale % 10u) }
+			: activeKey_;
+		std::array<char, 24> keyNameBuf{};
+		music::FormatKeyName(displayKey, keyNameBuf.data(), keyNameBuf.size());
+		std::array<char, 56> genreKeyBuf{};
+		std::snprintf(genreKeyBuf.data(), genreKeyBuf.size(), "%s | %s", music::GenreName(displayGenre), keyNameBuf.data());
+		DrawPixelTextShadowed(fb, 14, fb.Height() - 18, genreKeyBuf.data(), 1, pal.peak, false);
 
 		std::snprintf(buf.data(), buf.size(), "C:%s", vfx.CurrentPaletteName());
 		const int palW = MeasurePixelTextWidth(buf.data(), 1);

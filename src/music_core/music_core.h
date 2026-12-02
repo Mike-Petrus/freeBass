@@ -5,6 +5,7 @@
 #include "music_core/genre_library.h"
 #include "music_core/pitch.h"
 #include "music_core/rhythm.h"
+#include "music_core/song_director.h"
 
 #include <string_view>
 

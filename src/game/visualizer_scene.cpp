@@ -7,12 +7,13 @@ namespace game {
 
 	namespace {
 
-		constexpr std::array<music::ScaleType, 5> kCycleScales = {
+		constexpr std::array<music::ScaleType, 6> kCycleScales = {
 			music::ScaleType::NaturalMinor,
 			music::ScaleType::Dorian,
 			music::ScaleType::Phrygian,
 			music::ScaleType::MinorPentatonic,
-			music::ScaleType::HarmonicMinor
+			music::ScaleType::HarmonicMinor,
+			music::ScaleType::PhrygianDominant
 		};
 
 	} // namespace

@@ -113,6 +113,18 @@ namespace {
 		CHECK(IsInScale(aHarmMin, MakeMidiNote(PitchClass::Gs, 4)));
 		CHECK(!IsInScale(aHarmMin, MakeMidiNote(PitchClass::G, 4)));
 
+		const Key dPhrygDom{ PitchClass::D, ScaleType::PhrygianDominant };
+		CHECK(IsInScale(dPhrygDom, MakeMidiNote(PitchClass::D, 4)));
+		CHECK(IsInScale(dPhrygDom, MakeMidiNote(PitchClass::Eb, 4)));
+		CHECK(IsInScale(dPhrygDom, MakeMidiNote(PitchClass::Fs, 4)));
+		CHECK(!IsInScale(dPhrygDom, MakeMidiNote(PitchClass::F, 4)));
+
+		std::array<char, 32> keyNameBuf{};
+		FormatKeyName(Key{ PitchClass::D, ScaleType::HarmonicMinor }, keyNameBuf.data(), keyNameBuf.size());
+		CHECK(std::string_view(keyNameBuf.data()) == "D HARMONIC MIN");
+		FormatKeyName(Key{ PitchClass::Fs, ScaleType::PhrygianDominant }, keyNameBuf.data(), keyNameBuf.size());
+		CHECK(std::string_view(keyNameBuf.data()) == "F# PHRYG DOM");
+
 		// SnapToScale + deterministic tie-breaker (lower note wins on tie)
 		CHECK(SnapToScale(cMajor, 60) == 60);
 		CHECK(SnapToScale(cMajor, 61) == 60); // C#4 equidistant from C4(60) and D4(62) -> 60
@@ -572,6 +584,18 @@ namespace {
 		return true;
 	}
 
+	bool ChordProgressionsEqual(const music::ChordProgression& a, const music::ChordProgression& b) noexcept {
+		if (a.length != b.length || a.barsPerChord != b.barsPerChord) {
+			return false;
+		}
+		for (uint8_t i = 0; i < a.length && i < 8u; ++i) {
+			if (a.degrees[i] != b.degrees[i]) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	uint8_t CountDrumNoteHits(const music::DrumKitPattern& kit, uint8_t targetNote) noexcept {
 		uint8_t count = 0u;
 		std::array<music::DrumHit, music::kMaxDrumTracks> hits{};
@@ -589,16 +613,22 @@ namespace {
 	void TestGenreLibrary(int& failures) {
 		using namespace music;
 
-		CHECK(kGenreCount == 4u);
+		CHECK(kGenreCount == 5u);
 		CHECK(kSectionCount == 5u);
 		CHECK(kArpMotifCount == 4u);
-		CHECK(kGenreFillCount == 2u);
+		CHECK(kGenreFillCount == 3u);
+		CHECK(kDrumPoolCount == 4u);
+		CHECK(kBassPoolCount == 4u);
+		CHECK(kLeadPoolCount == 4u);
+		CHECK(kProgPoolCount == 4u);
+		CHECK(kBreakdownTemplateCount == 3u);
 
 		const std::array<GenreId, kGenreCount> genres = {
 			GenreId::DarkTechno,
 			GenreId::MelodicHouse,
 			GenreId::Dubstep,
-			GenreId::GrooveMetal
+			GenreId::GrooveMetal,
+			GenreId::SymphonicMetal
 		};
 
 		const std::array<SongSection, kSectionCount> allSections = {
@@ -607,6 +637,33 @@ namespace {
 			SongSection::EvolutionB,
 			SongSection::BreakdownTension,
 			SongSection::BreakdownDrop
+		};
+
+		auto checkMelodic = [&](const MelodicPattern& pat) {
+			CHECK(pat.length == 16u || pat.length == 32u);
+			CHECK(pat.EffectiveLength() == pat.length);
+			CHECK(pat.ActiveNoteCount() > 0u);
+			for (uint8_t i = 0; i < pat.length; ++i) {
+				const NoteStep& ns = pat.steps[i];
+				if (ns.velocity > 0u) {
+					CHECK(ns.velocity <= 127u);
+					CHECK(ns.gateSixteenths >= 1u && ns.gateSixteenths <= 16u);
+				}
+			}
+		};
+
+		auto checkDrumKit = [&](const DrumKitPattern& kit) {
+			CHECK(kit.trackCount > 0u && kit.trackCount <= kMaxDrumTracks);
+			uint32_t totalDrumHits = 0u;
+			std::array<DrumHit, kMaxDrumTracks> hits{};
+			for (uint32_t s = 0; s < 16u; ++s) {
+				const size_t n = kit.CollectStepHits(s, hits);
+				for (size_t i = 0; i < n; ++i) {
+					CHECK(hits[i].velocity >= 1u && hits[i].velocity <= 127u);
+					++totalDrumHits;
+				}
+			}
+			CHECK(totalDrumHits > 0u);
 		};
 
 		for (size_t gIdx = 0; gIdx < genres.size(); ++gIdx) {
@@ -627,32 +684,7 @@ namespace {
 				CHECK(sec.progression.length >= 2u && sec.progression.length <= 8u);
 				CHECK(sec.progression.barsPerChord >= 1u);
 				CHECK(sec.filterOpenness >= 0.0f && sec.filterOpenness <= 1.0f);
-
-				CHECK(sec.drums.trackCount > 0u && sec.drums.trackCount <= kMaxDrumTracks);
-				uint32_t totalDrumHits = 0u;
-				std::array<DrumHit, kMaxDrumTracks> hits{};
-				for (uint32_t s = 0; s < 16u; ++s) {
-					const size_t n = sec.drums.CollectStepHits(s, hits);
-					for (size_t i = 0; i < n; ++i) {
-						CHECK(hits[i].velocity >= 1u && hits[i].velocity <= 127u);
-						++totalDrumHits;
-					}
-				}
-				CHECK(totalDrumHits > 0u);
-
-				auto checkMelodic = [&](const MelodicPattern& pat) {
-					CHECK(pat.length == 16u || pat.length == 32u);
-					CHECK(pat.EffectiveLength() == pat.length);
-					CHECK(pat.ActiveNoteCount() > 0u);
-					for (uint8_t i = 0; i < pat.length; ++i) {
-						const NoteStep& ns = pat.steps[i];
-						if (ns.velocity > 0u) {
-							CHECK(ns.velocity <= 127u);
-							CHECK(ns.gateSixteenths >= 1u && ns.gateSixteenths <= 16u);
-						}
-					}
-				};
-
+				checkDrumKit(sec.drums);
 				checkMelodic(sec.bass);
 				checkMelodic(sec.lead);
 			}
@@ -675,12 +707,51 @@ namespace {
 				}
 			}
 
-			// Verify 2 distinct valid 1-bar genre fills
+			// Verify 3 distinct valid 1-bar genre fills
 			for (size_t f = 0; f < kGenreFillCount; ++f) {
-				CHECK(pack.fills[f].drums.trackCount > 0u);
-				CHECK(pack.fills[f].riff.ActiveNoteCount() > 0u);
+				checkDrumKit(pack.fills[f].drums);
+				checkMelodic(pack.fills[f].riff);
+				for (size_t f2 = f + 1; f2 < kGenreFillCount; ++f2) {
+					CHECK(!DrumKitsEqual(pack.fills[f].drums, pack.fills[f2].drums) ||
+						  !MelodicPatternsEqual(pack.fills[f].riff, pack.fills[f2].riff));
+				}
 			}
-			CHECK(!DrumKitsEqual(pack.fills[0].drums, pack.fills[1].drums));
+
+			// Verify combinatorial pools: 4 drums, 4 bass, 4 leads, 4 progressions, 3 breakdowns
+			for (size_t i = 0; i < kDrumPoolCount; ++i) {
+				checkDrumKit(pack.drumPool[i]);
+				for (size_t j = i + 1; j < kDrumPoolCount; ++j) {
+					CHECK(!DrumKitsEqual(pack.drumPool[i], pack.drumPool[j]));
+				}
+			}
+			for (size_t i = 0; i < kBassPoolCount; ++i) {
+				checkMelodic(pack.bassPool[i]);
+				for (size_t j = i + 1; j < kBassPoolCount; ++j) {
+					CHECK(!MelodicPatternsEqual(pack.bassPool[i], pack.bassPool[j]));
+				}
+			}
+			for (size_t i = 0; i < kLeadPoolCount; ++i) {
+				checkMelodic(pack.leadPool[i]);
+				for (size_t j = i + 1; j < kLeadPoolCount; ++j) {
+					CHECK(!MelodicPatternsEqual(pack.leadPool[i], pack.leadPool[j]));
+				}
+			}
+			for (size_t i = 0; i < kProgPoolCount; ++i) {
+				CHECK(pack.progPool[i].length >= 3u && pack.progPool[i].length <= 4u);
+				CHECK(pack.progPool[i].barsPerChord >= 1u);
+				for (size_t j = i + 1; j < kProgPoolCount; ++j) {
+					CHECK(!ChordProgressionsEqual(pack.progPool[i], pack.progPool[j]));
+				}
+			}
+			for (size_t i = 0; i < kBreakdownTemplateCount; ++i) {
+				const BreakdownTemplate& bd = pack.Breakdown(i);
+				checkDrumKit(bd.tension.drums);
+				checkMelodic(bd.tension.bass);
+				checkMelodic(bd.tension.lead);
+				checkDrumKit(bd.drop.drums);
+				checkMelodic(bd.drop.bass);
+				checkMelodic(bd.drop.lead);
+			}
 		}
 
 		// Genre-specific musical trait checks
@@ -716,6 +787,90 @@ namespace {
 			}
 		}
 		CHECK(hasPalmMute);
+
+		const GenrePack& symph = GetGenrePack(GenreId::SymphonicMetal);
+		CHECK(symph.bpm == 136.0);
+		CHECK(symph.defaultKey.root == PitchClass::D);
+		CHECK(symph.defaultKey.scale == ScaleType::HarmonicMinor);
+		CHECK(symph.breakdowns[0].orchestralFocus);
+		CHECK(symph.breakdowns[0].doubleBassDrop);
+		CHECK(CountDrumNoteHits(symph.breakdowns[0].drop.drums, kKick) == 16u);
+	}
+
+	void TestSongDirector(int& failures) {
+		using namespace music;
+
+		// 1. Determinism for identical seeds
+		SongDirector dirA(0x1234ABCDu);
+		SongDirector dirB(0x1234ABCDu);
+		dirA.Reset(GenreId::SymphonicMetal, 0x1234ABCDu);
+		dirB.Reset(GenreId::SymphonicMetal, 0x1234ABCDu);
+
+		for (int i = 0; i < 16; ++i) {
+			const uint8_t prevD = dirA.DrumIndex();
+			const uint8_t prevB = dirA.BassIndex();
+			const uint8_t prevL = dirA.LeadIndex();
+			const uint8_t prevP = dirA.ProgIndex();
+
+			dirA.EvolveTrack(static_cast<uint8_t>(i % 5));
+			dirB.EvolveTrack(static_cast<uint8_t>(i % 5));
+
+			CHECK(dirA.DrumIndex() == dirB.DrumIndex());
+			CHECK(dirA.BassIndex() == dirB.BassIndex());
+			CHECK(dirA.LeadIndex() == dirB.LeadIndex());
+			CHECK(dirA.ProgIndex() == dirB.ProgIndex());
+			CHECK(dirA.FillIndex() == dirB.FillIndex());
+
+			// Never repeat exact same 4-tuple twice in a row
+			const bool sameCombo = (dirA.DrumIndex() == prevD &&
+									dirA.BassIndex() == prevB &&
+									dirA.LeadIndex() == prevL &&
+									dirA.ProgIndex() == prevP);
+			CHECK(!sameCombo);
+			CHECK(dirA.HasPendingFill());
+
+			uint8_t fIdx = 0u;
+			bool mHint = false;
+			CHECK(dirA.ConsumeTurnaroundFill(fIdx, mHint));
+			CHECK(!dirA.HasPendingFill());
+			uint8_t fIdxB = 0u;
+			bool mHintB = false;
+			CHECK(dirB.ConsumeTurnaroundFill(fIdxB, mHintB));
+			CHECK(fIdx == fIdxB);
+		}
+
+		// 2. Non-repeating breakdown template selection
+		dirA.Reset(GenreId::GrooveMetal, 0xBEEF1234u);
+		uint8_t prevBd = dirA.SelectNextBreakdown();
+		for (int i = 0; i < 12; ++i) {
+			const uint8_t nextBd = dirA.SelectNextBreakdown();
+			CHECK(nextBd < kBreakdownTemplateCount);
+			CHECK(nextBd != prevBd);
+			prevBd = nextBd;
+		}
+
+		// 3. Automatic 4-bar octave shift and 8-bar turnaround fill
+		dirA.Reset(GenreId::DarkTechno, 0xCAFEBABEu);
+		CHECK(dirA.AutoOctaveShift() == 0);
+		for (uint32_t bar = 1u; bar <= 8u; ++bar) {
+			dirA.OnBarStart(bar, false);
+			if (bar == 4u) {
+				CHECK(dirA.AutoOctaveShift() == 1);
+			}
+		}
+		CHECK(dirA.HasPendingFill());
+
+		// 4. Clean Key Shift modulation (positive, negative, wrapping mod 12)
+		dirA.Reset(GenreId::SymphonicMetal);
+		CHECK(dirA.ActiveKey().root == PitchClass::D);
+		dirA.ShiftKey(2);
+		CHECK(dirA.ActiveKey().root == PitchClass::E);
+		dirA.ShiftKey(5);
+		CHECK(dirA.ActiveKey().root == PitchClass::A);
+		dirA.ShiftKey(5);
+		CHECK(dirA.ActiveKey().root == PitchClass::D);
+		dirA.ShiftKey(-3);
+		CHECK(dirA.ActiveKey().root == PitchClass::B);
 	}
 
 } // namespace
@@ -729,6 +884,7 @@ int main() {
 	TestRhythmAndPresets(failures);
 	TestBpmClockAndQuantizer(failures);
 	TestGenreLibrary(failures);
+	TestSongDirector(failures);
 
 	if (failures == 0) {
 		std::cout << "music_core_tests: all checks passed.\n";

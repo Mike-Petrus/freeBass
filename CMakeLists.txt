@@ -26,6 +26,7 @@ add_library(music_core STATIC
 	src/music_core/rhythm.cpp
 	src/music_core/clock.cpp
 	src/music_core/genre_library.cpp
+	src/music_core/song_director.cpp
 )
 target_include_directories(music_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_compile_features(music_core PUBLIC cxx_std_20)

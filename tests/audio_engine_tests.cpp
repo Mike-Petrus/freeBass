@@ -519,7 +519,8 @@ namespace {
 			music::GenreId::DarkTechno,
 			music::GenreId::MelodicHouse,
 			music::GenreId::Dubstep,
-			music::GenreId::GrooveMetal
+			music::GenreId::GrooveMetal,
+			music::GenreId::SymphonicMetal
 		};
 
 		const std::array<music::SongSection, 3> targetSections = {
@@ -542,7 +543,8 @@ namespace {
 				synth.SetIntensityLayer(3u, true);
 				synth.SetSectionFilterOpenness(sec.filterOpenness);
 				synth.SetDoubleBassKickMode(
-					genre == music::GenreId::GrooveMetal && secId == music::SongSection::BreakdownDrop);
+					(genre == music::GenreId::GrooveMetal || genre == music::GenreId::SymphonicMetal) &&
+					secId == music::SongSection::BreakdownDrop);
 
 				if (secId == music::SongSection::BreakdownTension ||
 					secId == music::SongSection::BreakdownDrop) {
@@ -672,6 +674,98 @@ namespace {
 		CHECK(engine->ReadTelemetry().intensityLayer == 0u);
 	}
 
+	void TestMetalLeadGuitarAndExpressiveHooks(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+
+		// 1. GrooveMetal amp-modeled lead guitar voice (bend + delayed vibrato) renders finite non-zero audio
+		{
+			audio::DspSynth synth(44100);
+			synth.ApplyGenreProfile(music::GenreId::GrooveMetal);
+			synth.SetIntensityLayer(3u, true);
+			synth.NoteOnLeadEx(69u, 118u, true); // A4 accented bend + vibrato
+
+			double sumSq = 0.0;
+			constexpr uint32_t kChunks = 80; // ~0.46s (past 120ms vibrato onset)
+			for (uint32_t c = 0; c < kChunks; ++c) {
+				synth.Render(stereoBuf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = stereoBuf[i * 2u];
+					const float r = stereoBuf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					sumSq += static_cast<double>(mono * mono);
+				}
+			}
+			const float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(kChunks * kChunkFrames)));
+			CHECK(rms > 0.02f);
+		}
+
+		// 2. SymphonicMetal offline fallback + Expressive Hooks
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::SymphonicMetal);
+		engine->SetIntensityLayer(3u);
+
+		const uint8_t initialRoot = engine->ReadTelemetry().activeKeyRoot;
+		CHECK(initialRoot == static_cast<uint8_t>(music::PitchClass::D));
+		CHECK(engine->ReadTelemetry().activeKeyScale == static_cast<uint8_t>(music::ScaleType::HarmonicMinor));
+
+		// Staggered gate sequence steps -> completion triggers Key Shift cleanly
+		engine->TriggerStaggeredGateStep(0, 0, 3);
+		engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+		engine->TriggerStaggeredGateStep(4, 1, 3);
+		engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+		engine->TriggerStaggeredGateStep(5, 2, 3);
+		for (int c = 0; c < 12; ++c) {
+			engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+			for (float s : stereoBuf) {
+				CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+			}
+		}
+		CHECK(engine->ReadTelemetry().activeKeyRoot != initialRoot);
+
+		// Rail Modulation sweep + release chime
+		engine->SetRailModulation(true, 0.25f);
+		for (int c = 0; c < 10; ++c) {
+			engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+			for (float s : stereoBuf) {
+				CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+			}
+		}
+		engine->SetRailModulation(true, 0.95f);
+		for (int c = 0; c < 10; ++c) {
+			engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+		}
+		engine->SetRailModulation(false, 0.95f);
+		for (int c = 0; c < 10; ++c) {
+			engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+			for (float s : stereoBuf) {
+				CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+			}
+		}
+
+		// Barrier Choice (dash & weave) + Heavy Destroy Fill (drum & melodic)
+		engine->TriggerBarrierChoice(true);
+		engine->TriggerHeavyDestroyFill(false);
+		for (int c = 0; c < 20; ++c) {
+			engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+			for (float s : stereoBuf) {
+				CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+			}
+		}
+
+		engine->TriggerBarrierChoice(false);
+		engine->TriggerHeavyDestroyFill(true);
+		for (int c = 0; c < 40; ++c) {
+			engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+			for (float s : stereoBuf) {
+				CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+			}
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -689,6 +783,7 @@ int main() {
 	TestTelemetryBreakdownAndSectionFields(failures);
 	TestAllGenresRenderSections(failures);
 	TestAudioEngineBreakdownProtection(failures);
+	TestMetalLeadGuitarAndExpressiveHooks(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

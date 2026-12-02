@@ -31,6 +31,7 @@ namespace audio {
 		BassSynthMode bassMode = BassSynthMode::AcidSub;
 		bool doubleBassKickMode = false;
 		bool metalBreakdownMode = false;
+		bool metalLeadGuitarMode = false;
 
 		// Kick voice
 		float kickStartHz = 165.0f;
@@ -108,6 +109,7 @@ namespace audio {
 	public:
 		static constexpr size_t kMaxPolyVoices = 12;
 		static constexpr size_t kMaxDelaySamples = 66150; // 1.5s @ 44.1 kHz
+		static constexpr size_t kFlangerBufSize = 512;
 
 		explicit DspSynth(int sampleRate = 44100);
 		~DspSynth() = default;
@@ -135,9 +137,14 @@ namespace audio {
 						  bool accent,
 						  bool palmMute,
 						  music::WobbleRate wobbleRate) noexcept;
+		void NoteOnLeadEx(uint8_t midiNote, uint8_t velocity, bool accent) noexcept;
+		void NoteOnForegroundStab(uint8_t midiNote, uint8_t velocity) noexcept;
 		void NoteOff(uint8_t channel, uint8_t midiNote) noexcept;
 		void AllNotesOff() noexcept;
 		void TriggerDashWhoosh(bool onBeat) noexcept;
+		void TriggerForegroundDuck(float durationSec = 0.18f, float depth = 0.52f) noexcept;
+		void SetRailModulation(bool active, float progress01) noexcept;
+		void TriggerBarrierChoiceFx(bool dashedThrough) noexcept;
 
 		// Continuous stereo drone pad voice for Drone Tunnel gameplay
 		void SetDroneChord(bool active, music::Key key, int chordDegree, float swellTarget) noexcept;
@@ -149,7 +156,10 @@ namespace audio {
 		uint8_t BreakdownPhase() const noexcept { return breakdown_.phase; }
 		float BreakdownProgress() const noexcept;
 
-		void Render(float* outStereo, uint32_t frameCount) noexcept;
+		void Render(float* outStereo,
+					uint32_t frameCount,
+					const float* externalOrchStereo = nullptr,
+					float externalOrchGain = 0.0f) noexcept;
 		float KickPulse() const noexcept { return kickPulse_; }
 
 	private:
@@ -249,6 +259,7 @@ namespace audio {
 			Stage stage = Stage::Idle;
 			uint8_t channel = 1;
 			uint8_t note = 0;
+			bool isForeground = false;
 			uint64_t ageOrder = 0;
 			float baseFreqHz = 220.0f;
 			std::array<float, 3> phases{};
@@ -258,9 +269,31 @@ namespace audio {
 			float pan = 0.0f;
 		};
 
+		struct MetalLeadVoice {
+			enum class Stage : uint8_t { Idle = 0, Attack, Sustain, Release };
+			Stage stage = Stage::Idle;
+			uint8_t currentNote = 0;
+			float currentFreqHz = 293.66f;
+			float targetFreqHz = 293.66f;
+			float bendSemitones = 0.0f;
+			float sustainTimeSec = 0.0f;
+			float vibratoPhase = 0.0f;
+			float oscPhase = 0.0f;
+			float subPhase = 0.0f;
+			float pluckEnv = 0.0f;
+			float ampEnv = 0.0f;
+			float velocity = 1.0f;
+			bool accented = false;
+			SvfFilter midPreFilter{};
+			SvfFilter cabHpf{};
+			SvfFilter cabLpf{};
+		};
+
 		struct DelayBuffer {
 			std::array<float, kMaxDelaySamples> left{};
 			std::array<float, kMaxDelaySamples> right{};
+			std::array<float, kFlangerBufSize> flangerL{};
+			std::array<float, kFlangerBufSize> flangerR{};
 		};
 
 		struct DroneVoice {
@@ -299,8 +332,16 @@ namespace audio {
 		void RenderWobbleBass(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz, float& outL, float& outR) noexcept;
 		void RenderMetalGuitar(float layerNorm, bool updateFilterCoeffs, float& outL, float& outR) noexcept;
 		void RenderBassOrRiff(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz, float& outL, float& outR) noexcept;
-		void RenderPolyVoices(float& outDryL, float& outDryR, float& outSendL, float& outSendR, float& outPeakEnv) noexcept;
+		void RenderMetalLead(bool updateFilterCoeffs, float& outL, float& outR, float& outSendL, float& outSendR) noexcept;
+		void RenderPolyVoices(float& outDryL,
+							  float& outDryR,
+							  float& outFgL,
+							  float& outFgR,
+							  float& outSendL,
+							  float& outSendR,
+							  float& outPeakEnv) noexcept;
 		void RenderDroneVoice(float& outDryL, float& outDryR, float& outSendL, float& outSendR, bool updateFilterCoeffs) noexcept;
+		float RenderWeaveWhoosh(bool updateFilterCoeffs) noexcept;
 		float RenderBreakdownRiser(bool updateFilterCoeffs) noexcept;
 		void UpdateBreakdownState() noexcept;
 		void UpdateBusFilters(float layerNorm, float peakPolyEnv) noexcept;
@@ -329,17 +370,42 @@ namespace audio {
 		CymbalVoice cymbal_{};
 		DashWhooshVoice whoosh_{};
 		AcidBassVoice bass_{};
+		MetalLeadVoice metalLead_{};
 		std::array<PolyVoice, kMaxPolyVoices> polyVoices_{};
 		DroneVoice drone_{};
 		BreakdownState breakdown_{};
 
 		SvfFilter polyBusFilterL_{};
 		SvfFilter polyBusFilterR_{};
+		SvfFilter orchHpfL_{};
+		SvfFilter orchHpfR_{};
+		SvfFilter railShimmerL_{};
+		SvfFilter railShimmerR_{};
+		SvfFilter weaveWhooshHp_{};
 
 		float sidechainEnv_ = 0.0f;
 		float sidechainDecayCoeff_ = 0.999f;
 		float kickPulse_ = 0.0f;
 		float kickPulseDecayCoeff_ = 0.999f;
+
+		float fgDuckEnv_ = 0.0f;
+		float fgDuckDepth_ = 0.52f;
+		float fgDuckDecayCoeff_ = 0.999f;
+
+		bool railActive_ = false;
+		float railProgressTarget_ = 0.0f;
+		float railProgressSmoothed_ = 0.0f;
+		float railEnv_ = 0.0f;
+		float railLfoPhase_ = 0.0f;
+		float railShimmerPhase_ = 0.0f;
+		float railReleaseEnv_ = 0.0f;
+		float railReleasePhase_ = 0.0f;
+		size_t flangerWriteIdx_ = 0;
+
+		float driveSurgeEnv_ = 0.0f;
+		float driveSurgeDecayCoeff_ = 0.999f;
+		bool weaveWhooshActive_ = false;
+		float weaveWhooshTimeSec_ = 0.0f;
 
 		std::unique_ptr<DelayBuffer> delayBuffer_;
 		size_t delayWriteIdx_ = 0;

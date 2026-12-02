@@ -1,6 +1,7 @@
 #include "music_core/pitch.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace music {
 	namespace {
@@ -19,7 +20,7 @@ namespace music {
 			return spec;
 		}
 
-		inline constexpr std::array<ScaleSpec, 9> kScaleSpecs = {
+		inline constexpr std::array<ScaleSpec, 10> kScaleSpecs = {
 			MakeScaleSpec(std::array<uint8_t, 7>{ 0, 2, 4, 5, 7, 9, 11 }), // Major
 			MakeScaleSpec(std::array<uint8_t, 7>{ 0, 2, 3, 5, 7, 8, 10 }), // NaturalMinor
 			MakeScaleSpec(std::array<uint8_t, 7>{ 0, 2, 3, 5, 7, 9, 10 }), // Dorian
@@ -28,7 +29,8 @@ namespace music {
 			MakeScaleSpec(std::array<uint8_t, 7>{ 0, 2, 4, 5, 7, 9, 10 }), // Mixolydian
 			MakeScaleSpec(std::array<uint8_t, 5>{ 0, 3, 5, 7, 10 }),     // MinorPentatonic
 			MakeScaleSpec(std::array<uint8_t, 5>{ 0, 2, 4, 7, 9 }),      // MajorPentatonic
-			MakeScaleSpec(std::array<uint8_t, 7>{ 0, 2, 3, 5, 7, 8, 11 })  // HarmonicMinor
+			MakeScaleSpec(std::array<uint8_t, 7>{ 0, 2, 3, 5, 7, 8, 11 }), // HarmonicMinor
+			MakeScaleSpec(std::array<uint8_t, 7>{ 0, 1, 4, 5, 7, 8, 10 })  // PhrygianDominant
 		};
 
 	} // namespace
@@ -119,6 +121,37 @@ namespace music {
 		const int interval = static_cast<int>(spec.intervals[static_cast<size_t>(rem)]);
 		const int raw = (baseOctave + octOffset + 1) * 12 + rootPc + interval;
 		return ClampMidiNote(raw);
+	}
+
+	const char* PitchClassName(PitchClass pc) noexcept {
+		static constexpr std::array<const char*, 12> kNames = {
+			"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+		};
+		return kNames[static_cast<size_t>(pc) % 12u];
+	}
+
+	const char* ScaleShortName(ScaleType scale) noexcept {
+		static constexpr std::array<const char*, 10> kScaleNames = {
+			"MAJOR",
+			"NATURAL MIN",
+			"DORIAN",
+			"PHRYGIAN",
+			"LYDIAN",
+			"MIXOLYDIAN",
+			"MIN PENT",
+			"MAJ PENT",
+			"HARMONIC MIN",
+			"PHRYG DOM"
+		};
+		const size_t idx = static_cast<size_t>(scale);
+		return (idx < kScaleNames.size()) ? kScaleNames[idx] : kScaleNames[0];
+	}
+
+	void FormatKeyName(Key key, char* outBuf, size_t outSize) noexcept {
+		if (outBuf == nullptr || outSize == 0u) {
+			return;
+		}
+		std::snprintf(outBuf, outSize, "%s %s", PitchClassName(key.root), ScaleShortName(key.scale));
 	}
 
 } // namespace music

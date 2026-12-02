@@ -34,7 +34,11 @@ namespace audio {
 		TriggerBreakdown,
 		SetGenre,
 		SetArpMotif,
-		TriggerGenreFill
+		TriggerGenreFill,
+		TriggerStaggeredGateStep,
+		SetRailModulation,
+		TriggerBarrierChoice,
+		TriggerHeavyDestroyFill
 	};
 
 	struct AudioCommand {
@@ -63,12 +67,17 @@ namespace audio {
 		static constexpr int kChannels = 2;
 		static constexpr uint32_t kRenderChunkFrames = 256;
 		static constexpr size_t kCommandQueueCapacity = 256;
-		static constexpr size_t kMaxActiveNotes = 64;
+		static constexpr size_t kMaxActiveNotes = 96;
 		static constexpr size_t kMaxPendingEvents = 64;
 
 		static constexpr uint8_t kBassChannel = 0;
 		static constexpr uint8_t kLeadChannel = 1;
 		static constexpr uint8_t kPadChannel = 2;
+		static constexpr uint8_t kOrchStringsChannel = 3;        // GM 48: String Ensemble 1
+		static constexpr uint8_t kOrchTremoloStringsChannel = 4; // GM 44: Tremolo Strings
+		static constexpr uint8_t kOrchChoirChannel = 5;          // GM 52: Choir Aahs
+		static constexpr uint8_t kOrchBrassChannel = 6;          // GM 61: Brass Section
+		static constexpr uint8_t kOrchTimpaniChannel = 7;        // GM 47: Timpani
 		static constexpr size_t kDrumPresetCount = 4;
 
 		AudioEngine() noexcept = default;
@@ -109,6 +118,12 @@ namespace audio {
 		void SetArpMotif(uint8_t motifIndex) noexcept;
 		void TriggerGenreFill() noexcept;
 		void SetTsfMixGain(float gain) noexcept;
+
+		// Phase 5C Expressive Gameplay Audio Hooks (lock-free, breakdown-safe)
+		void TriggerStaggeredGateStep(int chordDegree, uint8_t stepIndex, uint8_t totalSteps) noexcept;
+		void SetRailModulation(bool active, float progress01) noexcept;
+		void TriggerBarrierChoice(bool dashedThrough) noexcept;
+		void TriggerHeavyDestroyFill(bool melodicFill) noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,
 								  uint8_t midiNote,
@@ -164,6 +179,10 @@ namespace audio {
 							 bool accent,
 							 bool palmMute,
 							 music::WobbleRate wobbleRate) noexcept;
+		void TriggerOrchestralNote(uint8_t orchChannel,
+								   uint8_t midiNote,
+								   uint8_t velocity,
+								   uint32_t durationSamples) noexcept;
 		void StopAllActiveNotes() noexcept;
 		void RebuildArpChord() noexcept;
 		const music::ChordProgression& ActiveProgression() const noexcept;
@@ -186,6 +205,7 @@ namespace audio {
 		int activeChordDegree_ = 0;
 		music::Arpeggiator arpeggiator_{};
 		music::Arpeggiator autoArp_{};
+		music::SongDirector songDirector_{};
 		music::DrumKitPattern drumPattern_{};
 		bool playing_ = true;
 		bool failMode_ = false;
@@ -202,7 +222,9 @@ namespace audio {
 		bool customDrumPresetOverride_ = false;
 		bool fillPendingOnNextBar_ = false;
 		bool fillActiveThisBar_ = false;
+		bool fillMelodicHint_ = false;
 		uint32_t sectionBarStep_ = 0;
+		uint32_t staggeredPayoffCounter_ = 0;
 
 		std::array<ActiveNote, kMaxActiveNotes> activeNotes_{};
 		std::array<PendingEvent, kMaxPendingEvents> pendingEvents_{};

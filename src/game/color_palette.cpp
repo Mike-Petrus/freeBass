@@ -165,11 +165,12 @@ namespace game {
 
 	PaletteId DefaultPaletteForGenre(music::GenreId genre) noexcept {
 		switch (genre) {
-		case music::GenreId::DarkTechno:   return PaletteId::CyberNeon;
-		case music::GenreId::MelodicHouse: return PaletteId::GlacialGold;
-		case music::GenreId::Dubstep:      return PaletteId::AcidEmerald;
-		case music::GenreId::GrooveMetal:  return PaletteId::BloodMoonMetal;
-		default:                           return PaletteId::CyberNeon;
+		case music::GenreId::DarkTechno:     return PaletteId::CyberNeon;
+		case music::GenreId::MelodicHouse:   return PaletteId::GlacialGold;
+		case music::GenreId::Dubstep:        return PaletteId::AcidEmerald;
+		case music::GenreId::GrooveMetal:    return PaletteId::BloodMoonMetal;
+		case music::GenreId::SymphonicMetal: return PaletteId::SymphonicCrimson;
+		default:                             return PaletteId::CyberNeon;
 		}
 	}
 
