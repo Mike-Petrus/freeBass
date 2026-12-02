@@ -41,7 +41,9 @@ add_test(NAME music_core_tests COMMAND music_core_tests)
 
 add_executable(audio_engine_tests
 	tests/audio_engine_tests.cpp
+	src/audio_engine/dsp_synth.cpp
 )
+target_link_libraries(audio_engine_tests PRIVATE music_core)
 target_include_directories(audio_engine_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 freebass_apply_warnings(audio_engine_tests)
 
@@ -62,6 +64,7 @@ add_test(NAME game_tests COMMAND game_tests)
 add_executable(freebass
 	src/main.cpp
 	src/audio_engine/audio_engine.cpp
+	src/audio_engine/dsp_synth.cpp
 	src/audio_engine/tsf_impl.cpp
 	src/game/arena_game.cpp
 	src/game/demo_sandbox_scene.cpp

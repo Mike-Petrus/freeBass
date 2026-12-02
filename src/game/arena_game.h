@@ -117,16 +117,16 @@ namespace game {
 		void SpawnCore(float x, float y, bool octahedron, int hp) noexcept;
 		void SpawnAfterimage(float x, float y, float angle, bool beatSynced) noexcept;
 
-		void RenderHud(Framebuffer& fb, const audio::AudioTelemetry& telemetry, float elapsedSeconds) const noexcept;
+		void RenderHud(Framebuffer& fb, const VfxRenderer& vfx, const audio::AudioTelemetry& telemetry, float elapsedSeconds) const noexcept;
 
 		audio::AudioEngine& audio_;
-		music::Key activeKey_{ music::PitchClass::D, music::ScaleType::NaturalMinor };
+		music::Key activeKey_{ music::PitchClass::D, music::ScaleType::Phrygian };
 		int chordDegree_ = 0;
-		double bpm_ = music::BpmClock::kDefaultBpm;
+		double bpm_ = 132.0;
 
 		// Player state
 		float playerX_ = 0.0f;
-		float playerY_ = -3.6f;
+		float playerY_ = -4.8f;
 		float playerVx_ = 0.0f;
 		float playerVy_ = 0.0f;
 		float aimX_ = 0.0f;
@@ -161,6 +161,9 @@ namespace game {
 		uint64_t fallbackStepCounter_ = 0;
 		uint32_t rngState_ = 0xCAFEBABEu;
 		int orbWavePhase_ = 0;
+		float phraseCenterX_ = 0.0f;
+		float phraseDir_ = 1.0f;
+		uint32_t coreHitMelodyStep_ = 0;
 
 		std::array<Projectile, 64> projectiles_{};
 		std::array<MelodicOrb, 64> orbs_{};

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "audio_engine/dsp_synth.h"
+#include "audio_engine/fft.h"
 #include "audio_engine/spsc_queue.h"
 #include "audio_engine/telemetry.h"
 #include "music_core/music_core.h"
@@ -23,6 +25,7 @@ namespace audio {
 		SetDrumPreset,
 		SetIntensityLayer,
 		TriggerFailPulse,
+		TriggerDashWhoosh,
 		TriggerQuantizedNote,
 		TriggerQuantizedChordStab,
 		TriggerQuantizedArpBurst
@@ -87,6 +90,8 @@ namespace audio {
 		void SetDrumPreset(size_t index) noexcept;
 		void SetIntensityLayer(uint8_t layer) noexcept;
 		void TriggerFailPulse() noexcept;
+		void TriggerDashWhoosh(bool onBeat) noexcept;
+		void SetTsfMixGain(float gain) noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,
 								  uint8_t midiNote,
@@ -143,13 +148,16 @@ namespace audio {
 		tsf* synth_ = nullptr;
 		SDL_AudioStream* stream_ = nullptr;
 		bool audioReady_ = false;
+		float tsfMixGain_ = 0.0f;
 
 		SpscQueue<AudioCommand, kCommandQueueCapacity> commandQueue_{};
 		TripleBuffer<AudioTelemetry> telemetryBuffer_{};
 
 		// Audio-thread-owned sequencer & DSP state
-		music::BpmClock clock_{ static_cast<double>(kSampleRate), music::BpmClock::kDefaultBpm };
-		music::Key activeKey_{ music::PitchClass::D, music::ScaleType::NaturalMinor };
+		DspSynth dspSynth_{ kSampleRate };
+		Fft256 fft_{};
+		music::BpmClock clock_{ static_cast<double>(kSampleRate), 132.0 };
+		music::Key activeKey_{ music::PitchClass::D, music::ScaleType::Phrygian };
 		int activeChordDegree_ = 0;
 		music::Arpeggiator arpeggiator_{};
 		music::Arpeggiator autoArp_{};
@@ -165,6 +173,9 @@ namespace audio {
 		float bassLpfState_ = 0.0f;
 		float smoothedRms_ = 0.0f;
 		float smoothedBass_ = 0.0f;
+		float smoothedMid_ = 0.0f;
+		float smoothedHigh_ = 0.0f;
+		std::array<float, kSpectrumBands> smoothedSpectrum_{};
 		std::array<float, 256> waveformRing_{};
 		size_t waveformWritePos_ = 0;
 	};

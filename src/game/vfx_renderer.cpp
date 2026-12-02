@@ -17,6 +17,19 @@ namespace game {
 		constexpr float kPi = std::numbers::pi_v<float>;
 		constexpr float kTwoPi = 2.0f * kPi;
 
+		constexpr std::array<LayerPalette, 5> kLayerPalettes = { {
+			// Layer 0: Deep indigo / cold steel blue
+			{ 0x3A6AB4FFu, 0x1D366EFFu, 0x8AB8F4FFu, 0x040712FFu },
+			// Layer 1: Dark techno cyan / slate violet
+			{ 0x24CCE0FFu, 0x5C42A8FFu, 0x90F6FFFFu, 0x040914FFu },
+			// Layer 2: Electric teal / ultraviolet
+			{ 0x18F2BCFFu, 0x9236F4FFu, 0xA8FFE8FFu, 0x060916FFu },
+			// Layer 3: Neon magenta / acid cyan
+			{ 0xFF30C4FFu, 0x24F4FFFFu, 0xFFB8F2FFu, 0x0C0516FFu },
+			// Layer 4: High-contrast crimson / white-hot amber overdrive
+			{ 0xFF2A46FFu, 0xFFB832FFu, 0xFFF4D0FFu, 0x120508FFu }
+		} };
+
 		enum OutCode : uint8_t {
 			kInside = 0,
 			kLeft = 1 << 0,
@@ -25,14 +38,14 @@ namespace game {
 			kTop = 1 << 3
 		};
 
-		uint8_t ComputeOutCode(float x, float y, float maxX, float maxY) noexcept {
+		uint8_t ComputeOutCodeRect(float x, float y, float minX, float minY, float maxX, float maxY) noexcept {
 			uint8_t code = kInside;
-			if (x < 0.0f) {
+			if (x < minX) {
 				code |= kLeft;
 			} else if (x > maxX) {
 				code |= kRight;
 			}
-			if (y < 0.0f) {
+			if (y < minY) {
 				code |= kTop;
 			} else if (y > maxY) {
 				code |= kBottom;
@@ -40,15 +53,20 @@ namespace game {
 			return code;
 		}
 
-		bool ClipLineToBounds(float& x0, float& y0, float& x1, float& y1, int width, int height) noexcept {
-			if (width <= 0 || height <= 0) {
+		bool ClipLineToRectBounds(float& x0,
+								  float& y0,
+								  float& x1,
+								  float& y1,
+								  float minX,
+								  float minY,
+								  float maxX,
+								  float maxY) noexcept {
+			if (maxX < minX || maxY < minY) {
 				return false;
 			}
-			const float maxX = static_cast<float>(width - 1);
-			const float maxY = static_cast<float>(height - 1);
 
-			uint8_t code0 = ComputeOutCode(x0, y0, maxX, maxY);
-			uint8_t code1 = ComputeOutCode(x1, y1, maxX, maxY);
+			uint8_t code0 = ComputeOutCodeRect(x0, y0, minX, minY, maxX, maxY);
+			uint8_t code1 = ComputeOutCodeRect(x1, y1, minX, minY, maxX, maxY);
 
 			for (int iter = 0; iter < 8; ++iter) {
 				if ((code0 | code1) == 0u) {
@@ -68,24 +86,24 @@ namespace game {
 					x = (std::abs(dy) > 1e-6f) ? (x0 + dx * (maxY - y0) / dy) : x0;
 					y = maxY;
 				} else if ((codeOut & kTop) != 0u) {
-					x = (std::abs(dy) > 1e-6f) ? (x0 + dx * (0.0f - y0) / dy) : x0;
-					y = 0.0f;
+					x = (std::abs(dy) > 1e-6f) ? (x0 + dx * (minY - y0) / dy) : x0;
+					y = minY;
 				} else if ((codeOut & kRight) != 0u) {
 					y = (std::abs(dx) > 1e-6f) ? (y0 + dy * (maxX - x0) / dx) : y0;
 					x = maxX;
 				} else {
-					y = (std::abs(dx) > 1e-6f) ? (y0 + dy * (0.0f - x0) / dx) : y0;
-					x = 0.0f;
+					y = (std::abs(dx) > 1e-6f) ? (y0 + dy * (minX - x0) / dx) : y0;
+					x = minX;
 				}
 
 				if (codeOut == code0) {
 					x0 = x;
 					y0 = y;
-					code0 = ComputeOutCode(x0, y0, maxX, maxY);
+					code0 = ComputeOutCodeRect(x0, y0, minX, minY, maxX, maxY);
 				} else {
 					x1 = x;
 					y1 = y;
-					code1 = ComputeOutCode(x1, y1, maxX, maxY);
+					code1 = ComputeOutCodeRect(x1, y1, minX, minY, maxX, maxY);
 				}
 			}
 
@@ -159,14 +177,14 @@ namespace game {
 		WireMesh CreatePylonWire() {
 			WireMesh m;
 			m.vertices = {
-				{ -0.24f, -0.32f,  0.32f },
-				{  0.24f, -0.32f,  0.32f },
-				{  0.24f,  0.32f,  0.32f },
-				{ -0.24f,  0.32f,  0.32f },
-				{ -0.24f, -0.32f, -0.32f },
-				{  0.24f, -0.32f, -0.32f },
-				{  0.24f,  0.32f, -0.32f },
-				{ -0.24f,  0.32f, -0.32f }
+				{ -0.26f, -0.36f,  0.34f },
+				{  0.26f, -0.36f,  0.34f },
+				{  0.26f,  0.36f,  0.34f },
+				{ -0.26f,  0.36f,  0.34f },
+				{ -0.26f, -0.36f, -0.34f },
+				{  0.26f, -0.36f, -0.34f },
+				{  0.26f,  0.36f, -0.34f },
+				{ -0.26f,  0.36f, -0.34f }
 			};
 			m.edges = {
 				{ 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 },
@@ -178,13 +196,12 @@ namespace game {
 
 		WireMesh CreateShardWire() {
 			WireMesh m;
-			// Sharp spiky tetra-bipyramid hazard
 			m.vertices = {
-				{  0.0f,   0.58f,  0.0f },
-				{  0.48f, -0.36f,  0.28f },
-				{ -0.48f, -0.36f,  0.28f },
-				{  0.0f,  -0.36f, -0.48f },
-				{  0.0f,  -0.68f,  0.0f }
+				{  0.0f,   0.62f,  0.0f },
+				{  0.50f, -0.36f,  0.28f },
+				{ -0.50f, -0.36f,  0.28f },
+				{  0.0f,  -0.36f, -0.50f },
+				{  0.0f,  -0.72f,  0.0f }
 			};
 			m.edges = {
 				{ 0, 1 }, { 0, 2 }, { 0, 3 },
@@ -225,6 +242,22 @@ namespace game {
 		}
 
 	} // namespace
+
+	LayerPalette SampleLayerPalette(float layerFloat) noexcept {
+		const float clamped = std::clamp(layerFloat, 0.0f, 4.0f);
+		const size_t i0 = static_cast<size_t>(std::floor(clamped));
+		const size_t i1 = std::min<size_t>(i0 + 1u, 4u);
+		const float t = clamped - static_cast<float>(i0);
+
+		const LayerPalette& a = kLayerPalettes[i0];
+		const LayerPalette& b = kLayerPalettes[i1];
+		return LayerPalette{
+			LerpColor(a.primary, b.primary, t),
+			LerpColor(a.secondary, b.secondary, t),
+			LerpColor(a.peak, b.peak, t),
+			LerpColor(a.trailTint, b.trailTint, t)
+		};
+	}
 
 	uint32_t PackRgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) noexcept {
 		return (static_cast<uint32_t>(r) << 24) |
@@ -272,7 +305,45 @@ namespace game {
 	}
 
 	void DrawLineClipped(Framebuffer& fb, float x0, float y0, float x1, float y1, uint32_t color, bool additive) noexcept {
-		if (!ClipLineToBounds(x0, y0, x1, y1, fb.Width(), fb.Height())) {
+		if (fb.Width() <= 0 || fb.Height() <= 0) {
+			return;
+		}
+		DrawLineClippedRect(fb,
+							x0,
+							y0,
+							x1,
+							y1,
+							0,
+							0,
+							fb.Width() - 1,
+							fb.Height() - 1,
+							color,
+							additive);
+	}
+
+	void DrawLineClippedRect(Framebuffer& fb,
+							 float x0,
+							 float y0,
+							 float x1,
+							 float y1,
+							 int minX,
+							 int minY,
+							 int maxX,
+							 int maxY,
+							 uint32_t color,
+							 bool additive) noexcept {
+		const int cMinX = std::max(0, minX);
+		const int cMinY = std::max(0, minY);
+		const int cMaxX = std::min(fb.Width() - 1, maxX);
+		const int cMaxY = std::min(fb.Height() - 1, maxY);
+		if (!ClipLineToRectBounds(x0,
+								  y0,
+								  x1,
+								  y1,
+								  static_cast<float>(cMinX),
+								  static_cast<float>(cMinY),
+								  static_cast<float>(cMaxX),
+								  static_cast<float>(cMaxY))) {
 			return;
 		}
 		const int ix0 = static_cast<int>(std::lround(x0));
@@ -328,6 +399,24 @@ namespace game {
 		}
 	}
 
+	void FillRectAdditive2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept {
+		if (w <= 0 || h <= 0) {
+			return;
+		}
+		const uint8_t r = static_cast<uint8_t>((color >> 24) & 0xFFu);
+		const uint8_t g = static_cast<uint8_t>((color >> 16) & 0xFFu);
+		const uint8_t b = static_cast<uint8_t>((color >> 8) & 0xFFu);
+		const int x0 = std::max(0, x);
+		const int y0 = std::max(0, y);
+		const int x1 = std::min(fb.Width(), x + w);
+		const int y1 = std::min(fb.Height(), y + h);
+		for (int py = y0; py < y1; ++py) {
+			for (int px = x0; px < x1; ++px) {
+				BlendPixelAdditive(fb, px, py, r, g, b);
+			}
+		}
+	}
+
 	void DrawRectOutline2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept {
 		if (w <= 1 || h <= 1) {
 			return;
@@ -352,7 +441,6 @@ namespace game {
 			const size_t rowOffset = static_cast<size_t>(y) * static_cast<size_t>(width);
 			for (int x = 0; x < width; ++x) {
 				const uint32_t c = pixels[rowOffset + static_cast<size_t>(x)];
-				// Fast skip for pure background pixels
 				if ((c & 0xFFFFFF00u) == 0u) {
 					continue;
 				}
@@ -505,6 +593,12 @@ namespace game {
 		: screenWidth_(screenWidth),
 		  screenHeight_(screenHeight),
 		  aspect_(static_cast<float>(std::max(1, screenWidth)) / static_cast<float>(std::max(1, screenHeight))) {
+		constexpr float kFovRad = 48.0f * kPi / 180.0f;
+		const math::Mat4f baseView = math::LookAt(math::Vec3f{ 0.0f, 0.0f, 20.0f },
+												  math::Vec3f{ 0.0f, 0.0f, 0.0f },
+												  math::Vec3f{ 0.0f, 1.0f, 0.0f });
+		const math::Mat4f baseProj = math::Perspective(kFovRad, aspect_, 0.5f, 60.0f);
+		baseViewProj_ = mul(baseProj, baseView);
 		UpdateMatrices();
 	}
 
@@ -536,6 +630,28 @@ namespace game {
 		return true;
 	}
 
+	LaneRect ArenaCamera::ComputeLaneRect() const noexcept {
+		const auto projectUnshaken = [this](float wx, float wy) -> math::Vec3f {
+			const math::Vec4f clip = mul(baseViewProj_, math::Vec4f{ wx, wy, 0.0f, 1.0f });
+			const float invW = (clip.w > 1e-4f) ? (1.0f / clip.w) : 1.0f;
+			const math::Vec3f ndc{ clip.x * invW, clip.y * invW, clip.z * invW };
+			return math::NDCToScreen(ndc, screenWidth_, screenHeight_);
+		};
+
+		const math::Vec3f topLeft = projectUnshaken(-kArenaHalfW, kArenaHalfH);
+		const math::Vec3f bottomRight = projectUnshaken(kArenaHalfW, -kArenaHalfH);
+
+		LaneRect rect{};
+		rect.top = std::max(12, static_cast<int>(std::lround(topLeft.y)));
+		rect.bottom = std::min(screenHeight_ - 12, static_cast<int>(std::lround(bottomRight.y)));
+		rect.height = std::max(64, rect.bottom - rect.top);
+		// Enforce exact 3:4 width-to-height framing centered on screen
+		rect.width = (rect.height * 3) / 4;
+		rect.left = (screenWidth_ - rect.width) / 2;
+		rect.right = rect.left + rect.width;
+		return rect;
+	}
+
 	VfxRenderer::VfxRenderer(int screenWidth, int screenHeight)
 		: camera_(screenWidth, screenHeight),
 		  diamondWire_(CreateDiamondWire()),
@@ -547,7 +663,6 @@ namespace game {
 		  playerSolidMesh_(CreatePlayerCraftMesh()),
 		  coreCubeMesh_(CreateCube()),
 		  coreOctahedronMesh_(CreateOctahedronMesh()) {
-		// Initialize deterministic downward-drifting tempo speed streaks across the arena
 		uint32_t seed = 0x13579BDFu;
 		auto nextRand = [&seed]() -> float {
 			seed ^= seed << 13;
@@ -556,12 +671,16 @@ namespace game {
 			return static_cast<float>(seed & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
 		};
 
-		for (SpeedStreak& s : streaks_) {
-			s.x = (nextRand() * 2.0f - 1.0f) * kArenaHalfW;
+		// Hug the inner left and right corridor edges for fast tempo light-streaks
+		for (size_t i = 0; i < streaks_.size(); ++i) {
+			SpeedStreak& s = streaks_[i];
+			const bool leftSide = (i % 2u) == 0u;
+			const float edgeInset = 0.22f + nextRand() * 1.15f;
+			s.x = leftSide ? (-kArenaHalfW + edgeInset) : (kArenaHalfW - edgeInset);
 			s.y = (nextRand() * 2.0f - 1.0f) * kArenaHalfH;
-			s.length = 0.35f + nextRand() * 0.85f;
-			s.speedMul = 0.75f + nextRand() * 0.75f;
-			s.brightness = static_cast<uint8_t>(26 + static_cast<int>(nextRand() * 34.0f));
+			s.length = 0.45f + nextRand() * 1.10f;
+			s.speedMul = 0.85f + nextRand() * 0.85f;
+			s.brightness = static_cast<uint8_t>(38 + static_cast<int>(nextRand() * 44.0f));
 		}
 	}
 
@@ -570,81 +689,319 @@ namespace game {
 		db.Clear(1.0f);
 	}
 
-	void VfxRenderer::UpdateBackdrop(float dt, double bpm) noexcept {
-		const float baseSpeed = 4.6f * static_cast<float>(std::clamp(bpm, 40.0, 240.0) / 128.0);
+	void VfxRenderer::TriggerRailFlash(uint32_t color, float intensity) noexcept {
+		railFlashColor_ = color;
+		railFlashTimer_ = std::max(railFlashTimer_, std::clamp(intensity, 0.0f, 1.0f));
+	}
+
+	void VfxRenderer::TriggerWingFlashWave(uint32_t color) noexcept {
+		wingWaveColor_ = color;
+		wingWaveTimer_ = 1.0f;
+	}
+
+	void VfxRenderer::SpawnShockwave(float worldX, float worldY, uint32_t color) noexcept {
+		for (ShockwaveRing& ring : shockwaves_) {
+			if (!ring.active) {
+				ring.x = worldX;
+				ring.y = worldY;
+				ring.age = 0.0f;
+				ring.lifetime = 0.58f;
+				ring.color = color;
+				ring.active = true;
+				return;
+			}
+		}
+		shockwaves_[0] = ShockwaveRing{ worldX, worldY, 0.0f, 0.58f, color, true };
+	}
+
+	LayerPalette VfxRenderer::CurrentPalette() const noexcept {
+		return SampleLayerPalette(smoothedLayer_);
+	}
+
+	void VfxRenderer::UpdateBackdrop(float dt, double bpm, const audio::AudioTelemetry& telemetry) noexcept {
+		const float clampedDt = std::clamp(dt, 0.0f, 0.05f);
+		const float baseSpeed = 5.4f * static_cast<float>(std::clamp(bpm, 40.0, 240.0) / 132.0);
+
+		// Smooth intensity palette transitions
+		const float targetLayer = static_cast<float>(telemetry.intensityLayer);
+		smoothedLayer_ += std::min(1.0f, clampedDt * 5.0f) * (targetLayer - smoothedLayer_);
+
+		// Scrolling tempo edge-streaks
 		for (SpeedStreak& s : streaks_) {
-			s.y -= baseSpeed * s.speedMul * dt;
+			s.y -= baseSpeed * s.speedMul * clampedDt;
 			if (s.y < -kArenaHalfH - s.length) {
 				s.y = kArenaHalfH + s.length;
 			}
 		}
+
+		// Update FFT spectrum peak-hold caps
+		for (size_t b = 0; b < 32; ++b) {
+			const float val = std::clamp(telemetry.spectrum[b], 0.0f, 1.0f);
+			if (val >= peakHold_[b]) {
+				peakHold_[b] = val;
+				peakHoldTimers_[b] = 0.24f;
+			} else if (peakHoldTimers_[b] > 0.0f) {
+				peakHoldTimers_[b] = std::max(0.0f, peakHoldTimers_[b] - clampedDt);
+			} else {
+				peakHold_[b] = std::max(val, peakHold_[b] - clampedDt * 0.62f);
+			}
+		}
+
+		// Launch reactive depth pulse on every kick transient (or beat wrap when offline)
+		const bool kickRising = (telemetry.kickPulse > 0.35f) && ((telemetry.kickPulse - prevKickPulse_) > 0.14f);
+		const bool beatWrap = (telemetry.kickPulse < 0.05f) && (telemetry.beatPhase < prevBeatPhase_);
+		if (kickRising || beatWrap) {
+			for (DepthPulse& p : depthPulses_) {
+				if (!p.active) {
+					p.progress = 0.0f;
+					p.duration = 0.78f;
+					p.chevron = (pulseSpawnCount_ % 2u) == 1u;
+					p.active = true;
+					++pulseSpawnCount_;
+					break;
+				}
+			}
+		}
+		prevKickPulse_ = telemetry.kickPulse;
+		prevBeatPhase_ = telemetry.beatPhase;
+
+		for (DepthPulse& p : depthPulses_) {
+			if (!p.active) {
+				continue;
+			}
+			p.progress += clampedDt / p.duration;
+			if (p.progress >= 1.0f) {
+				p.active = false;
+			}
+		}
+
+		for (ShockwaveRing& ring : shockwaves_) {
+			if (!ring.active) {
+				continue;
+			}
+			ring.age += clampedDt;
+			if (ring.age >= ring.lifetime) {
+				ring.active = false;
+			}
+		}
+
+		railFlashTimer_ = std::max(0.0f, railFlashTimer_ - clampedDt * 3.2f);
+		wingWaveTimer_ = std::max(0.0f, wingWaveTimer_ - clampedDt * 1.9f);
 	}
 
 	void VfxRenderer::RenderBackdrop(Framebuffer& fb,
 									 const audio::AudioTelemetry& telemetry,
 									 float damageFlash,
 									 float beatDashFlash) const noexcept {
-		// 1. Subtle downward-drifting tempo speed-streaks
+		const LaneRect lane = camera_.ComputeLaneRect();
+		const LayerPalette pal = SampleLayerPalette(smoothedLayer_);
+		const float kickSig = std::max(telemetry.kickPulse, std::pow(1.0f - std::clamp(telemetry.beatPhase, 0.0f, 1.0f), 4.0f) * 0.55f);
+
+		// 1. Left & Right Full-Height Visualizer Wings (outside the 3:4 rails)
+		const int leftWingMaxW = std::max(24, lane.left - 22);
+		const int rightWingMaxW = std::max(24, (fb.Width() - lane.right) - 22);
+		const float bandStepY = static_cast<float>(lane.height) / 32.0f;
+		const int barH = std::max(4, static_cast<int>(bandStepY) - 4);
+		const float waveProgress = 1.0f - wingWaveTimer_;
+
+		for (size_t b = 0; b < 32; ++b) {
+			// Band 0 (bass) at bottom, Band 31 (highs) at top
+			const float bandFrac = static_cast<float>(b) / 31.0f;
+			const int by = lane.bottom - static_cast<int>(static_cast<float>(b + 1u) * bandStepY) + 2;
+
+			float waveBoost = 0.0f;
+			if (wingWaveTimer_ > 0.0f) {
+				const float dist = std::abs(bandFrac - waveProgress);
+				if (dist < 0.22f) {
+					waveBoost = (1.0f - dist / 0.22f) * wingWaveTimer_;
+				}
+			}
+
+			const float energy = std::clamp(telemetry.spectrum[b] + waveBoost * 0.35f, 0.0f, 1.0f);
+			const float peak = std::clamp(std::max(energy, peakHold_[b]), 0.0f, 1.0f);
+
+			const int lenL = static_cast<int>(energy * static_cast<float>(leftWingMaxW) * 0.88f);
+			const int lenR = static_cast<int>(energy * static_cast<float>(rightWingMaxW) * 0.88f);
+			const int peakOffL = static_cast<int>(peak * static_cast<float>(leftWingMaxW) * 0.88f);
+			const int peakOffR = static_cast<int>(peak * static_cast<float>(rightWingMaxW) * 0.88f);
+
+			uint32_t barCol = LerpColor(pal.secondary, pal.primary, bandFrac * 0.85f + energy * 0.15f);
+			barCol = ScaleColor(barCol, 0.42f + 0.58f * energy);
+			if (waveBoost > 0.0f) {
+				barCol = LerpColor(barCol, wingWaveColor_, waveBoost * 0.7f);
+			}
+			const uint32_t capCol = ScaleColor(pal.peak, 0.45f + 0.55f * peak);
+
+			// Left wing bars radiate leftward from (lane.left - 10)
+			if (lenL > 0) {
+				FillRectAdditive2D(fb, lane.left - 10 - lenL, by, lenL, barH, barCol);
+			}
+			FillRectAdditive2D(fb, lane.left - 13 - peakOffL, by, 3, barH, capCol);
+
+			// Right wing bars radiate rightward from (lane.right + 10)
+			if (lenR > 0) {
+				FillRectAdditive2D(fb, lane.right + 10, by, lenR, barH, barCol);
+			}
+			FillRectAdditive2D(fb, lane.right + 10 + peakOffR, by, 3, barH, capCol);
+		}
+
+		// Vertical stereo waveform ribbons down the center of each wing
+		const float leftRibbonCx = static_cast<float>(lane.left) * 0.48f;
+		const float rightRibbonCx = static_cast<float>(lane.right) + static_cast<float>(fb.Width() - lane.right) * 0.52f;
+		const float ribbonAmp = 16.0f + telemetry.highEnergy * 52.0f + telemetry.rmsEnergy * 24.0f;
+		const uint32_t ribbonCol = ScaleColor(pal.peak, 0.30f + 0.55f * std::max(telemetry.highEnergy, telemetry.rmsEnergy));
+
+		const float yStep = static_cast<float>(lane.height) / 255.0f;
+		float prevLX = leftRibbonCx + telemetry.waveform[0] * ribbonAmp;
+		float prevRX = rightRibbonCx - telemetry.waveform[0] * ribbonAmp;
+		float prevY = static_cast<float>(lane.top);
+
+		for (size_t i = 1; i < 256; ++i) {
+			const float sample = telemetry.waveform[i];
+			const float ny = static_cast<float>(lane.top) + static_cast<float>(i) * yStep;
+			const float nlx = leftRibbonCx + sample * ribbonAmp;
+			const float nrx = rightRibbonCx - sample * ribbonAmp;
+
+			DrawLineClippedRect(fb, prevLX, prevY, nlx, ny, 4, lane.top, lane.left - 8, lane.bottom, ribbonCol, true);
+			DrawLineClippedRect(fb, prevRX, prevY, nrx, ny, lane.right + 8, lane.top, fb.Width() - 5, lane.bottom, ribbonCol, true);
+
+			prevLX = nlx;
+			prevRX = nrx;
+			prevY = ny;
+		}
+
+		// 2. Dynamic Playfield Atmosphere (Inside the 3:4 Corridor, clipped cleanly to lane rect)
 		for (const SpeedStreak& s : streaks_) {
 			math::Vec3f p0{};
 			math::Vec3f p1{};
 			if (camera_.WorldToScreen(math::Vec3f{ s.x, s.y, -0.3f }, p0) &&
 				camera_.WorldToScreen(math::Vec3f{ s.x, s.y - s.length, -0.3f }, p1)) {
-				const uint8_t b = s.brightness;
-				const uint32_t col = PackRgba(static_cast<uint8_t>(b / 3u), static_cast<uint8_t>(b / 2u), b, 255u);
-				DrawLineClipped(fb, p0.x, p0.y, p1.x, p1.y, col, true);
+				const float bright = (static_cast<float>(s.brightness) / 255.0f) * (0.65f + 0.65f * kickSig);
+				const uint32_t col = ScaleColor(pal.secondary, bright);
+				DrawLineClippedRect(fb, p0.x, p0.y, p1.x, p1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, col, true);
 			}
 		}
 
-		// 2. Centered radial oscilloscope ring warped by 256 waveform samples + bassEnergy
-		math::Vec3f centerScreen{};
-		if (camera_.WorldToScreen(math::Vec3f{ 0.0f, 0.0f, -0.4f }, centerScreen)) {
-			const float beatDecay = std::pow(1.0f - std::clamp(telemetry.beatPhase, 0.0f, 1.0f), 3.0f);
-			const float baseRadius = 118.0f + telemetry.bassEnergy * 42.0f + beatDecay * 14.0f;
-			const float warpAmp = 24.0f + telemetry.rmsEnergy * 38.0f;
-			const uint32_t ringColor = LerpColor(0x164460FFu, 0x2E84A8FFu, std::clamp(telemetry.bassEnergy + beatDecay * 0.35f, 0.0f, 1.0f));
+		// Expanding kick-launched geometric rings and chevrons inside the 3:4 lane
+		const float laneCx = 0.5f * static_cast<float>(lane.left + lane.right);
+		const float laneCy = 0.5f * static_cast<float>(lane.top + lane.bottom);
+		const float maxRingW = static_cast<float>(lane.width) * 0.48f;
+		const float maxRingH = static_cast<float>(lane.height) * 0.46f;
 
-			constexpr int kRingSamples = 256;
-			const float angleStep = kTwoPi / static_cast<float>(kRingSamples);
-			const float r0 = baseRadius + telemetry.waveform[0] * warpAmp;
-			float prevX = centerScreen.x + r0;
-			float prevY = centerScreen.y;
+		for (const DepthPulse& dp : depthPulses_) {
+			if (!dp.active) {
+				continue;
+			}
+			const float ease = 1.0f - (1.0f - dp.progress) * (1.0f - dp.progress);
+			const float fade = (1.0f - dp.progress) * (1.0f - dp.progress) * (0.45f + 0.12f * smoothedLayer_);
+			const uint32_t col = ScaleColor(LerpColor(pal.secondary, pal.primary, 1.0f - dp.progress), fade);
 
-			for (int i = 1; i <= kRingSamples; ++i) {
-				const size_t idx = static_cast<size_t>(i & 255);
-				const float r = baseRadius + telemetry.waveform[idx] * warpAmp;
-				const float theta = angleStep * static_cast<float>(i);
-				const float nextX = centerScreen.x + std::cos(theta) * r;
-				const float nextY = centerScreen.y + std::sin(theta) * r;
-				DrawLineClipped(fb, prevX, prevY, nextX, nextY, ringColor, true);
-				prevX = nextX;
-				prevY = nextY;
+			if (dp.chevron) {
+				const float hw = 36.0f + ease * maxRingW;
+				const float hh = 46.0f + ease * maxRingH;
+				const float tipY = laneCy - hh * 0.85f;
+				const float wingY = laneCy + hh * 0.55f;
+				DrawLineClippedRect(fb, laneCx - hw, wingY, laneCx, tipY, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, col, true);
+				DrawLineClippedRect(fb, laneCx, tipY, laneCx + hw, wingY, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, col, true);
+			} else {
+				const float rx = 28.0f + ease * maxRingW;
+				const float ry = 36.0f + ease * maxRingH;
+				constexpr int kOctSegs = 8;
+				const float stepA = kTwoPi / static_cast<float>(kOctSegs);
+				float px = laneCx + rx;
+				float py = laneCy;
+				for (int s = 1; s <= kOctSegs; ++s) {
+					const float a = stepA * static_cast<float>(s);
+					const float nx = laneCx + std::cos(a) * rx;
+					const float ny = laneCy + std::sin(a) * ry;
+					DrawLineClippedRect(fb, px, py, nx, ny, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, col, true);
+					px = nx;
+					py = ny;
+				}
 			}
 		}
 
-		// 3. Thin perimeter arena border pulsing gently on quarter notes & flashing on damage/dash
-		const float quarterPulse = std::pow(1.0f - std::clamp(telemetry.beatPhase, 0.0f, 1.0f), 4.0f);
-		uint32_t borderCol = LerpColor(0x1E3A5CFFu, 0x4CA8E0FFu, quarterPulse * 0.7f);
+		// Centered unobtrusive oscilloscope core scaling with intensityLayer
+		const float layerRadiusBoost = smoothedLayer_ * 12.0f;
+		const float baseRadius = 46.0f + layerRadiusBoost + telemetry.bassEnergy * 24.0f + kickSig * 14.0f;
+		const float warpAmp = 10.0f + telemetry.rmsEnergy * 28.0f + smoothedLayer_ * 3.5f;
+		const uint32_t coreCol = ScaleColor(LerpColor(pal.secondary, pal.primary, 0.5f + 0.5f * kickSig), 0.38f + 0.10f * smoothedLayer_);
+		constexpr int kCoreSamples = 128;
+		const float coreAngleStep = kTwoPi / static_cast<float>(kCoreSamples);
+		float prevCx = laneCx + (baseRadius + telemetry.waveform[0] * warpAmp);
+		float prevCy = laneCy;
+		for (int i = 1; i <= kCoreSamples; ++i) {
+			const size_t idx = static_cast<size_t>((i * 2) & 255);
+			const float r = baseRadius + telemetry.waveform[idx] * warpAmp;
+			const float theta = coreAngleStep * static_cast<float>(i);
+			const float nx = laneCx + std::cos(theta) * r;
+			const float ny = laneCy + std::sin(theta) * r;
+			DrawLineClippedRect(fb, prevCx, prevCy, nx, ny, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, coreCol, true);
+			prevCx = nx;
+			prevCy = ny;
+		}
+
+		// Harmonic Core shatter shockwaves
+		for (const ShockwaveRing& ring : shockwaves_) {
+			if (!ring.active) {
+				continue;
+			}
+			math::Vec3f centerScreen{};
+			if (!camera_.WorldToScreen(math::Vec3f{ ring.x, ring.y, 0.0f }, centerScreen)) {
+				continue;
+			}
+			const float t = ring.age / ring.lifetime;
+			const float radius = 16.0f + t * 185.0f;
+			const float fade = (1.0f - t) * (1.0f - t);
+			const uint32_t col = ScaleColor(ring.color, fade);
+			DrawCircle2D(fb, centerScreen.x, centerScreen.y, radius, 28, col, true);
+		}
+
+		// 3. Glowing 3:4 Side Energy Rails (bowing subtly with kickPulse + event flashes)
+		uint32_t railCol = LerpColor(pal.primary, pal.peak, kickSig * 0.72f);
+		if (railFlashTimer_ > 0.0f) {
+			railCol = LerpColor(railCol, railFlashColor_, std::clamp(railFlashTimer_, 0.0f, 1.0f));
+		}
 		if (beatDashFlash > 0.0f) {
-			borderCol = LerpColor(borderCol, 0xA8FFFFFFu, std::clamp(beatDashFlash, 0.0f, 1.0f));
+			railCol = LerpColor(railCol, 0xD8FFFFFFu, std::clamp(beatDashFlash, 0.0f, 1.0f));
 		}
 		if (damageFlash > 0.0f) {
-			borderCol = LerpColor(borderCol, 0xFF2E5EFFu, std::clamp(damageFlash, 0.0f, 1.0f));
+			railCol = LerpColor(railCol, 0xFF2848FFu, std::clamp(damageFlash, 0.0f, 1.0f));
+		}
+		const uint32_t railGlowCol = ScaleColor(railCol, 0.45f);
+
+		constexpr int kRailSegments = 16;
+		const float bowAmp = kickSig * 8.5f + beatDashFlash * 6.0f;
+		const float railTop = static_cast<float>(lane.top);
+		const float railHeight = static_cast<float>(lane.height);
+
+		float prevLx = static_cast<float>(lane.left);
+		float prevRx = static_cast<float>(lane.right);
+		float prevRy = railTop;
+
+		for (int seg = 1; seg <= kRailSegments; ++seg) {
+			const float u = static_cast<float>(seg) / static_cast<float>(kRailSegments);
+			const float bow = std::sin(kPi * u) * bowAmp;
+			const float ny = railTop + u * railHeight;
+			const float nlx = static_cast<float>(lane.left) - bow;
+			const float nrx = static_cast<float>(lane.right) + bow;
+
+			DrawLineClipped(fb, prevLx, prevRy, nlx, ny, railCol, true);
+			DrawLineClipped(fb, prevLx - 1.0f, prevRy, nlx - 1.0f, ny, railGlowCol, true);
+			DrawLineClipped(fb, prevRx, prevRy, nrx, ny, railCol, true);
+			DrawLineClipped(fb, prevRx + 1.0f, prevRy, nrx + 1.0f, ny, railGlowCol, true);
+
+			prevLx = nlx;
+			prevRx = nrx;
+			prevRy = ny;
 		}
 
-		math::Vec3f tl{};
-		math::Vec3f tr{};
-		math::Vec3f br{};
-		math::Vec3f bl{};
-		if (camera_.WorldToScreen(math::Vec3f{ -kArenaHalfW,  kArenaHalfH, 0.0f }, tl) &&
-			camera_.WorldToScreen(math::Vec3f{  kArenaHalfW,  kArenaHalfH, 0.0f }, tr) &&
-			camera_.WorldToScreen(math::Vec3f{  kArenaHalfW, -kArenaHalfH, 0.0f }, br) &&
-			camera_.WorldToScreen(math::Vec3f{ -kArenaHalfW, -kArenaHalfH, 0.0f }, bl)) {
-			DrawLineClipped(fb, tl.x, tl.y, tr.x, tr.y, borderCol, true);
-			DrawLineClipped(fb, tr.x, tr.y, br.x, br.y, borderCol, true);
-			DrawLineClipped(fb, br.x, br.y, bl.x, bl.y, borderCol, true);
-			DrawLineClipped(fb, bl.x, bl.y, tl.x, tl.y, borderCol, true);
-		}
+		// Crisp top/bottom corridor framing caps
+		const float capLen = 36.0f;
+		DrawLineClipped(fb, static_cast<float>(lane.left), railTop, static_cast<float>(lane.left) + capLen, railTop, railCol, true);
+		DrawLineClipped(fb, static_cast<float>(lane.right) - capLen, railTop, static_cast<float>(lane.right), railTop, railCol, true);
+		DrawLineClipped(fb, static_cast<float>(lane.left), static_cast<float>(lane.bottom), static_cast<float>(lane.left) + capLen, static_cast<float>(lane.bottom), railCol, true);
+		DrawLineClipped(fb, static_cast<float>(lane.right) - capLen, static_cast<float>(lane.bottom), static_cast<float>(lane.right), static_cast<float>(lane.bottom), railCol, true);
 	}
 
 	void VfxRenderer::DrawWireframe(Framebuffer& fb,

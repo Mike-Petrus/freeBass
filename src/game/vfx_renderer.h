@@ -17,8 +17,28 @@
 
 namespace game {
 
-	inline constexpr float kArenaHalfW = 14.2f;
-	inline constexpr float kArenaHalfH = 7.6f;
+	// 3:4 width-to-height vertical corridor in world units (6.15 / 8.20 = 0.75).
+	inline constexpr float kArenaHalfH = 8.2f;
+	inline constexpr float kArenaHalfW = 6.15f;
+
+	struct LaneRect {
+		int left = 390;
+		int top = 28;
+		int right = 890;
+		int bottom = 692;
+		int width = 500;
+		int height = 664;
+	};
+
+	struct LayerPalette {
+		uint32_t primary = 0x3A6AB4FFu;
+		uint32_t secondary = 0x1D366EFFu;
+		uint32_t peak = 0x8AB8F4FFu;
+		uint32_t trailTint = 0x040712FFu;
+	};
+
+	// Smoothly interpolates scene neon palette across intensity layers [0.0, 4.0].
+	LayerPalette SampleLayerPalette(float layerFloat) noexcept;
 
 	// Color & pixel utilities for 0xRRGGBBAA framebuffer manipulation
 	uint32_t PackRgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255u) noexcept;
@@ -27,9 +47,11 @@ namespace game {
 
 	void BlendPixelAdditive(Framebuffer& fb, int x, int y, uint8_t r, uint8_t g, uint8_t b) noexcept;
 	void DrawLineClipped(Framebuffer& fb, float x0, float y0, float x1, float y1, uint32_t color, bool additive = false) noexcept;
+	void DrawLineClippedRect(Framebuffer& fb, float x0, float y0, float x1, float y1, int minX, int minY, int maxX, int maxY, uint32_t color, bool additive = true) noexcept;
 	void DrawCircle2D(Framebuffer& fb, float cx, float cy, float radius, int segments, uint32_t color, bool additive = true) noexcept;
 	void DrawDiamond2D(Framebuffer& fb, int cx, int cy, int radius, uint32_t color, bool additive = false) noexcept;
 	void FillRect2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept;
+	void FillRectAdditive2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept;
 	void DrawRectOutline2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept;
 
 	// Phosphor trail pass: multiplies all framebuffer RGB channels by decayFactor, preserving alpha.
@@ -88,6 +110,7 @@ namespace game {
 		int ScreenHeight() const noexcept { return screenHeight_; }
 
 		bool WorldToScreen(const math::Vec3f& worldPos, math::Vec3f& outScreen) const noexcept;
+		LaneRect ComputeLaneRect() const noexcept;
 
 	private:
 		int screenWidth_ = 1280;
@@ -99,6 +122,7 @@ namespace game {
 		math::Mat4f view_{};
 		math::Mat4f projection_{};
 		math::Mat4f viewProj_{};
+		math::Mat4f baseViewProj_{};
 	};
 
 	struct WireMesh {
@@ -106,13 +130,20 @@ namespace game {
 		std::vector<std::pair<int, int>> edges;
 	};
 
-	// Owns prebuilt 3D wireframe/solid meshes, backdrop state, and particle VFX.
+	// Owns prebuilt 3D wireframe/solid meshes, 3:4 lane framing, FFT wing state, and particle VFX.
 	class VfxRenderer {
 	public:
 		VfxRenderer(int screenWidth, int screenHeight);
 
 		void BeginFrame(Framebuffer& fb, Depthbuffer& db, float decayFactor = 0.84f) noexcept;
-		void UpdateBackdrop(float dt, double bpm) noexcept;
+		void UpdateBackdrop(float dt, double bpm, const audio::AudioTelemetry& telemetry) noexcept;
+
+		void TriggerRailFlash(uint32_t color, float intensity = 0.85f) noexcept;
+		void TriggerWingFlashWave(uint32_t color) noexcept;
+		void SpawnShockwave(float worldX, float worldY, uint32_t color) noexcept;
+
+		LayerPalette CurrentPalette() const noexcept;
+		LaneRect CurrentLaneRect() const noexcept { return camera_.ComputeLaneRect(); }
 
 		void RenderBackdrop(Framebuffer& fb,
 							const audio::AudioTelemetry& telemetry,
@@ -157,9 +188,39 @@ namespace game {
 			uint8_t brightness = 80;
 		};
 
+		struct DepthPulse {
+			float progress = 0.0f;
+			float duration = 0.85f;
+			bool chevron = false;
+			bool active = false;
+		};
+
+		struct ShockwaveRing {
+			float x = 0.0f;
+			float y = 0.0f;
+			float age = 0.0f;
+			float lifetime = 0.55f;
+			uint32_t color = 0xFFFFFFFFu;
+			bool active = false;
+		};
+
 		ArenaCamera camera_;
 		ParticlePool particles_{};
-		std::array<SpeedStreak, 48> streaks_{};
+		std::array<SpeedStreak, 36> streaks_{};
+		std::array<DepthPulse, 8> depthPulses_{};
+		std::array<ShockwaveRing, 8> shockwaves_{};
+		std::array<float, 32> peakHold_{};
+		std::array<float, 32> peakHoldTimers_{};
+
+		float smoothedLayer_ = 0.0f;
+		float prevKickPulse_ = 0.0f;
+		float prevBeatPhase_ = 0.0f;
+		uint32_t pulseSpawnCount_ = 0;
+
+		float railFlashTimer_ = 0.0f;
+		uint32_t railFlashColor_ = 0xFFFFFFFFu;
+		float wingWaveTimer_ = 0.0f;
+		uint32_t wingWaveColor_ = 0xFF48D4FFu;
 
 		WireMesh diamondWire_{};
 		WireMesh octahedronWire_{};

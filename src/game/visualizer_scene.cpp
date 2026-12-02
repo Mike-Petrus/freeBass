@@ -104,7 +104,7 @@ namespace game {
 
 		const InputState input = input_.Poll(keyState, playerScreen.x, playerScreen.y);
 		const double activeBpm = (telemetry.bpm >= 40.0) ? telemetry.bpm : bpm_;
-		vfx_.UpdateBackdrop(std::clamp(deltaTime, 0.0f, 0.05f), activeBpm);
+		vfx_.UpdateBackdrop(std::clamp(deltaTime, 0.0f, 0.05f), activeBpm, telemetry);
 		arena_.Update(deltaTime, input, telemetry, vfx_);
 	}
 

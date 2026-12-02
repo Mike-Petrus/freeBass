@@ -29,10 +29,10 @@ namespace game {
 		ArenaGame arena_;
 
 		bool playing_ = true;
-		double bpm_ = music::BpmClock::kDefaultBpm;
+		double bpm_ = 132.0;
 		int chordDegree_ = 0;
-		size_t drumPresetIndex_ = 0;
-		size_t scaleIndex_ = 0;
+		size_t drumPresetIndex_ = 3; // EuclideanTechno
+		size_t scaleIndex_ = 2;      // Phrygian
 	};
 
 } // namespace game

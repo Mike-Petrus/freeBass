@@ -24,14 +24,18 @@ namespace audio {
 	struct AudioTelemetry {
 		float rmsEnergy = 0.0f;
 		float bassEnergy = 0.0f;
+		float midEnergy = 0.0f;
+		float highEnergy = 0.0f;
+		float kickPulse = 0.0f;
 		float beatPhase = 0.0f;
 		float sixteenthPhase = 0.0f;
 		uint64_t globalStep = 0;
 		uint32_t bar = 0;
 		uint8_t stepInBar = 0;
 		uint8_t intensityLayer = 0;
-		double bpm = 128.0;
+		double bpm = 132.0;
 		std::array<float, 256> waveform{};
+		std::array<float, 32> spectrum{};
 	};
 
 	static_assert(std::is_trivially_copyable_v<AudioTelemetry>,

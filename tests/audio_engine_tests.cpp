@@ -1,9 +1,15 @@
+#include "audio_engine/dsp_synth.h"
+#include "audio_engine/fft.h"
 #include "audio_engine/spsc_queue.h"
 #include "audio_engine/telemetry.h"
+#include "music_core/music_core.h"
 
+#include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <numbers>
 #include <thread>
 
 namespace {
@@ -216,6 +222,147 @@ namespace {
 		CHECK(readBack.globalStep == 64u);
 	}
 
+	void TestFft256SineAccuracy(int& failures) {
+		audio::Fft256 fft;
+		std::array<float, audio::kFftSize> samples{};
+		constexpr size_t kTargetBin = 16;
+		constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
+
+		for (size_t i = 0; i < audio::kFftSize; ++i) {
+			const float phase = kTwoPi * static_cast<float>(kTargetBin * i) / static_cast<float>(audio::kFftSize);
+			samples[i] = std::sin(phase);
+		}
+
+		std::array<float, audio::kFftBins> magnitudes{};
+		fft.ComputeMagnitudes(samples, magnitudes);
+
+		size_t peakBin = 0;
+		float peakVal = -1.0f;
+		for (size_t k = 0; k < audio::kFftBins; ++k) {
+			CHECK(std::isfinite(magnitudes[k]));
+			CHECK(magnitudes[k] >= 0.0f);
+			if (magnitudes[k] > peakVal) {
+				peakVal = magnitudes[k];
+				peakBin = k;
+			}
+		}
+
+		CHECK(peakBin == kTargetBin);
+		CHECK(peakVal > 0.85f);
+		CHECK(magnitudes[0] < 0.05f);
+		CHECK(magnitudes[40] < 0.05f);
+
+		std::array<float, audio::kSpectrumBands> bands{};
+		fft.ComputeLogSpectrumBands(magnitudes, 44100.0f, bands);
+		float maxBand = 0.0f;
+		for (float b : bands) {
+			CHECK(std::isfinite(b));
+			CHECK(b >= 0.0f && b <= 1.0f);
+			if (b > maxBand) {
+				maxBand = b;
+			}
+		}
+		CHECK(maxBand > 0.5f);
+	}
+
+	float RenderGrooveAndMeasureHighEnergy(uint8_t intensityLayer, int& failures) {
+		constexpr int kSampleRate = 44100;
+		constexpr uint32_t kChunkFrames = 256;
+		constexpr uint32_t kTotalFrames = 44100;
+
+		const audio::StyleSoundProfile profile = audio::MakeDarkTechnoProfile();
+		audio::DspSynth synth(kSampleRate);
+		synth.SetProfile(profile);
+		synth.SetBpm(profile.defaultBpm);
+		synth.SetIntensityLayer(intensityLayer, true);
+
+		music::BpmClock clock(static_cast<double>(kSampleRate), profile.defaultBpm);
+		const music::DrumKitPattern drums = music::MakeDrumPreset(profile.defaultDrumPreset);
+		const music::Chord chord = music::BuildDiatonicChord(profile.defaultKey, 0, 4, true);
+		const music::Chord voiced = music::SpreadVoicing(chord);
+		music::Arpeggiator arp;
+		arp.SetChord(chord);
+
+		audio::Fft256 fft;
+		std::array<float, audio::kFftSize> monoBuf{};
+		std::array<float, audio::kFftBins> mags{};
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+		std::array<music::StepEvent, 16> stepEvents{};
+
+		double sumSq = 0.0;
+		float highBinAccum = 0.0f;
+		uint32_t chunkCount = 0;
+		float maxKickPulse = 0.0f;
+
+		for (uint32_t rendered = 0; rendered < kTotalFrames; rendered += kChunkFrames) {
+			const uint32_t frames = std::min(kChunkFrames, kTotalFrames - rendered);
+			const size_t stepCount = clock.Advance(frames, stepEvents);
+			for (size_t s = 0; s < stepCount; ++s) {
+				const uint8_t step = stepEvents[s].stepInBar;
+				if (intensityLayer == 0u) {
+					if (step == 0u || step == 4u || step == 8u || step == 12u) {
+						synth.TriggerDrum(music::kKick, 110u);
+					}
+					if (step == 0u || step == 8u) {
+						synth.NoteOn(0u, music::DegreeToMidi(profile.defaultKey, 0, 2), 92u);
+					}
+				} else {
+					std::array<music::DrumHit, music::kMaxDrumTracks> hits{};
+					const size_t hitCount = drums.CollectStepHits(step, hits);
+					for (size_t h = 0; h < hitCount; ++h) {
+						synth.TriggerDrum(hits[h].note, hits[h].velocity);
+					}
+					synth.NoteOn(0u, music::DegreeToMidi(profile.defaultKey, (step % 4u == 2u) ? 7 : 0, 2), 110u);
+					if (step == 0u || step == 8u) {
+						for (uint8_t c = 0; c < voiced.count; ++c) {
+							synth.NoteOn(2u, voiced.notes[c], 96u);
+						}
+					}
+					if ((step % 2u) == 0u) {
+						synth.NoteOn(1u, arp.NextNote(), 98u);
+					}
+				}
+			}
+
+			synth.Render(stereoBuf.data(), frames);
+			if (synth.KickPulse() > maxKickPulse) {
+				maxKickPulse = synth.KickPulse();
+			}
+
+			for (uint32_t i = 0; i < frames; ++i) {
+				const float l = stereoBuf[i * 2u];
+				const float r = stereoBuf[i * 2u + 1u];
+				CHECK(std::isfinite(l) && std::isfinite(r));
+				CHECK(l >= -1.0f && l <= 1.0f);
+				CHECK(r >= -1.0f && r <= 1.0f);
+				const float mono = 0.5f * (l + r);
+				sumSq += static_cast<double>(mono * mono);
+				if (i < audio::kFftSize) {
+					monoBuf[i] = mono;
+				}
+			}
+
+			if (frames == audio::kFftSize) {
+				fft.ComputeMagnitudes(monoBuf, mags);
+				for (size_t k = 14; k < audio::kFftBins; ++k) {
+					highBinAccum += mags[k];
+				}
+				++chunkCount;
+			}
+		}
+
+		const float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(kTotalFrames)));
+		CHECK(rms > 0.05f);
+		CHECK(maxKickPulse > 0.5f);
+		return (chunkCount > 0u) ? (highBinAccum / static_cast<float>(chunkCount)) : 0.0f;
+	}
+
+	void TestDspSynthDarkTechnoSanityAndBrightness(int& failures) {
+		const float highLayer0 = RenderGrooveAndMeasureHighEnergy(0u, failures);
+		const float highLayer4 = RenderGrooveAndMeasureHighEnergy(4u, failures);
+		CHECK(highLayer4 > highLayer0 * 1.5f);
+	}
+
 } // namespace
 
 int main() {
@@ -226,6 +373,8 @@ int main() {
 	TestSpscQueueConcurrent(failures);
 	TestTripleBufferTelemetry(failures);
 	TestIntensityLayerClampingAndTelemetry(failures);
+	TestFft256SineAccuracy(failures);
+	TestDspSynthDarkTechnoSanityAndBrightness(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

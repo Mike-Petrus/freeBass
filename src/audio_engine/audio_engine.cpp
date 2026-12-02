@@ -102,46 +102,39 @@ namespace audio {
 	bool AudioEngine::Init(const std::string& soundFontPath) {
 		Shutdown();
 
+		// Optionally load SoundFont for legacy GM layering (default tsfMixGain_ == 0.0f).
 		const std::string resolvedPath = ResolveSoundFontPath(soundFontPath);
-		if (resolvedPath.empty()) {
-			std::cerr << "[AudioEngine] SoundFont '" << kSoundFontFilename
-					  << "' not found (checked explicit path, ./assets/, SDL_GetBasePath(), and FREEBASS_ASSETS_DIR). "
-					  << "Continuing without audio.\n";
-			return false;
+		if (!resolvedPath.empty()) {
+			synth_ = tsf_load_filename(resolvedPath.c_str());
+			if (synth_ != nullptr) {
+				tsf_set_output(synth_, TSF_STEREO_INTERLEAVED, kSampleRate, kGlobalGainDb);
+				tsf_set_max_voices(synth_, kMaxSynthVoices);
+
+				// Pre-initialize all 16 GM channels up front so the audio thread never allocates channels.
+				for (int ch = 0; ch < 16; ++ch) {
+					tsf_channel_set_presetnumber(synth_, ch, 0, 0);
+				}
+				tsf_channel_set_presetnumber(synth_, kBassChannel, 38, 0);
+				tsf_channel_set_volume(synth_, kBassChannel, 0.95f);
+
+				tsf_channel_set_presetnumber(synth_, kLeadChannel, 81, 0);
+				tsf_channel_set_volume(synth_, kLeadChannel, 0.75f);
+
+				tsf_channel_set_presetnumber(synth_, kPadChannel, 62, 0);
+				tsf_channel_set_volume(synth_, kPadChannel, 0.75f);
+
+				tsf_channel_set_presetnumber(synth_, music::kDrumChannel, 0, 1);
+				tsf_channel_set_volume(synth_, music::kDrumChannel, 1.0f);
+			}
 		}
 
-		synth_ = tsf_load_filename(resolvedPath.c_str());
-		if (synth_ == nullptr) {
-			std::cerr << "[AudioEngine] Failed to load SoundFont from '" << resolvedPath
-					  << "'. Continuing without audio.\n";
-			return false;
-		}
-
-		tsf_set_output(synth_, TSF_STEREO_INTERLEAVED, kSampleRate, kGlobalGainDb);
-		tsf_set_max_voices(synth_, kMaxSynthVoices);
-
-		// Pre-initialize all 16 GM channels up front so the audio thread never allocates channels.
-		for (int ch = 0; ch < 16; ++ch) {
-			tsf_channel_set_presetnumber(synth_, ch, 0, 0);
-		}
-		tsf_channel_set_presetnumber(synth_, kBassChannel, 38, 0); // Synth Bass 1
-		tsf_channel_set_volume(synth_, kBassChannel, 0.95f);
-
-		tsf_channel_set_presetnumber(synth_, kLeadChannel, 81, 0); // Sawtooth Lead
-		tsf_channel_set_volume(synth_, kLeadChannel, 0.75f);
-
-		tsf_channel_set_presetnumber(synth_, kPadChannel, 62, 0); // Synth Brass 1
-		tsf_channel_set_volume(synth_, kPadChannel, 0.75f);
-
-		tsf_channel_set_presetnumber(synth_, music::kDrumChannel, 0, 1); // GM Percussion (Bank 128)
-		tsf_channel_set_volume(synth_, music::kDrumChannel, 1.0f);
-
-		// Initialize sequencer and DSP state before spawning the audio callback thread.
+		// Initialize sequencer and native Dark Techno DSP state before starting audio callback.
+		const StyleSoundProfile profile = MakeDarkTechnoProfile();
 		commandQueue_.Reset();
-		clock_ = music::BpmClock(static_cast<double>(kSampleRate), music::BpmClock::kDefaultBpm);
-		activeKey_ = music::Key{ music::PitchClass::D, music::ScaleType::NaturalMinor };
+		clock_ = music::BpmClock(static_cast<double>(kSampleRate), profile.defaultBpm);
+		activeKey_ = profile.defaultKey;
 		activeChordDegree_ = 0;
-		drumPattern_ = music::MakeDrumPreset(kDrumPresets[0]);
+		drumPattern_ = music::MakeDrumPreset(profile.defaultDrumPreset);
 		arpeggiator_.SetMode(music::ArpMode::UpDown);
 		arpeggiator_.SetOctaveSpan(2);
 		autoArp_.SetMode(music::ArpMode::UpDown);
@@ -152,11 +145,19 @@ namespace audio {
 		intensityLayer_ = 0;
 		arpRemainingSteps_ = 0;
 
+		dspSynth_.SetProfile(profile);
+		dspSynth_.SetBpm(profile.defaultBpm);
+		dspSynth_.SetIntensityLayer(0, true);
+		dspSynth_.Reset();
+
 		activeNotes_.fill(ActiveNote{});
 		pendingEvents_.fill(PendingEvent{});
 		bassLpfState_ = 0.0f;
 		smoothedRms_ = 0.0f;
 		smoothedBass_ = 0.0f;
+		smoothedMid_ = 0.0f;
+		smoothedHigh_ = 0.0f;
+		smoothedSpectrum_.fill(0.0f);
 		waveformRing_.fill(0.0f);
 		waveformWritePos_ = 0;
 
@@ -173,8 +174,10 @@ namespace audio {
 		if (stream_ == nullptr) {
 			std::cerr << "[AudioEngine] SDL_OpenAudioDeviceStream failed: " << SDL_GetError()
 					  << ". Continuing without audio.\n";
-			tsf_close(synth_);
-			synth_ = nullptr;
+			if (synth_ != nullptr) {
+				tsf_close(synth_);
+				synth_ = nullptr;
+			}
 			return false;
 		}
 
@@ -183,8 +186,10 @@ namespace audio {
 					  << ". Continuing without audio.\n";
 			SDL_DestroyAudioStream(stream_);
 			stream_ = nullptr;
-			tsf_close(synth_);
-			synth_ = nullptr;
+			if (synth_ != nullptr) {
+				tsf_close(synth_);
+				synth_ = nullptr;
+			}
 			return false;
 		}
 
@@ -253,6 +258,17 @@ namespace audio {
 		commandQueue_.Push(cmd);
 	}
 
+	void AudioEngine::TriggerDashWhoosh(bool onBeat) noexcept {
+		AudioCommand cmd{};
+		cmd.type = AudioCommandType::TriggerDashWhoosh;
+		cmd.flag = onBeat;
+		commandQueue_.Push(cmd);
+	}
+
+	void AudioEngine::SetTsfMixGain(float gain) noexcept {
+		tsfMixGain_ = std::clamp(gain, 0.0f, 1.0f);
+	}
+
 	void AudioEngine::TriggerQuantizedNote(uint8_t channel,
 										   uint8_t midiNote,
 										   uint8_t velocity,
@@ -289,7 +305,7 @@ namespace audio {
 	}
 
 	void AudioEngine::RenderChunk(float* outStereo, uint32_t chunkFrames) noexcept {
-		if (synth_ == nullptr || outStereo == nullptr || chunkFrames == 0u) {
+		if (outStereo == nullptr || chunkFrames == 0u) {
 			return;
 		}
 
@@ -303,6 +319,7 @@ namespace audio {
 
 		uint32_t cursor = 0;
 		size_t nextStepIdx = 0;
+		const bool mixTsf = (synth_ != nullptr && tsfMixGain_ > 0.0001f);
 
 		while (cursor < chunkFrames) {
 			// Advance step index past any already-processed events
@@ -329,7 +346,12 @@ namespace audio {
 			// 3. Turn off any active notes whose sample duration just expired
 			for (ActiveNote& note : activeNotes_) {
 				if (note.active && note.remainingSamples == 0u) {
-					tsf_channel_note_off(synth_, static_cast<int>(note.channel), static_cast<int>(note.note));
+					if (note.channel != music::kDrumChannel) {
+						dspSynth_.NoteOff(note.channel, note.note);
+					}
+					if (synth_ != nullptr) {
+						tsf_channel_note_off(synth_, static_cast<int>(note.channel), static_cast<int>(note.note));
+					}
 					note.active = false;
 				}
 			}
@@ -356,8 +378,18 @@ namespace audio {
 				}
 			}
 
-			// 5. Render exact sub-slice via TinySoundFont
-			tsf_render_float(synth_, outStereo + (cursor * kChannels), static_cast<int>(nextSplit), 0);
+			// 5. Render exact sub-slice via primary Dark Techno DSP synth (+ optional TSF mix)
+			float* sliceOut = outStereo + (cursor * kChannels);
+			dspSynth_.Render(sliceOut, nextSplit);
+
+			if (mixTsf) {
+				float tsfBuf[kRenderChunkFrames * kChannels];
+				const uint32_t capped = (nextSplit <= kRenderChunkFrames) ? nextSplit : kRenderChunkFrames;
+				tsf_render_float(synth_, tsfBuf, static_cast<int>(capped), 0);
+				for (uint32_t i = 0; i < capped * kChannels; ++i) {
+					sliceOut[i] = std::clamp(sliceOut[i] + tsfMixGain_ * tsfBuf[i], -1.0f, 1.0f);
+				}
+			}
 
 			cursor += nextSplit;
 			for (PendingEvent& ev : pendingEvents_) {
@@ -390,6 +422,7 @@ namespace audio {
 
 			case AudioCommandType::SetBpm:
 				clock_.SetBpm(cmd.doubleValue);
+				dspSynth_.SetBpm(clock_.Bpm());
 				break;
 
 			case AudioCommandType::SetKey:
@@ -411,11 +444,13 @@ namespace audio {
 			case AudioCommandType::SetIntensityLayer:
 				intensityLayer_ = ClampIntensityLayer(cmd.intValue);
 				failMode_ = false;
+				dspSynth_.SetIntensityLayer(intensityLayer_);
 				break;
 
 			case AudioCommandType::TriggerFailPulse: {
 				failMode_ = true;
 				intensityLayer_ = 0;
+				dspSynth_.SetIntensityLayer(0);
 				arpRemainingSteps_ = 0;
 				for (PendingEvent& ev : pendingEvents_) {
 					if (ev.active && ev.type == PendingEventType::ArpBurst) {
@@ -427,6 +462,10 @@ namespace audio {
 				TriggerNote(music::kDrumChannel, music::kKick, 112u, DurationFromSixteenths(2.0));
 				break;
 			}
+
+			case AudioCommandType::TriggerDashWhoosh:
+				dspSynth_.TriggerDashWhoosh(cmd.flag);
+				break;
 
 			case AudioCommandType::TriggerQuantizedNote: {
 				PendingEvent ev{};
@@ -527,12 +566,15 @@ namespace audio {
 				TriggerNote(music::kDrumChannel, music::kKick, 70u, drumGate);
 			}
 		} else if (intensityLayer_ == 0u) {
-			// Layer 0 (Calm / Recovery): Sparse kick + subtle low root pulse
-			if (step.stepInBar == 0u || step.stepInBar == 8u) {
-				TriggerNote(music::kDrumChannel, music::kKick, (step.stepInBar == 0u) ? 96u : 90u, drumGate);
-				TriggerNote(kBassChannel, bassRoot, 82u, DurationFromSixteenths(2.0));
-			} else if (step.stepInBar == 4u || step.stepInBar == 12u) {
-				TriggerNote(music::kDrumChannel, music::kKick, 72u, drumGate);
+			// Layer 0 (Calm / Dark Techno Intro): 4-on-the-floor kick + moody sub pulse under dark LP filter
+			if (step.stepInBar == 0u || step.stepInBar == 4u ||
+				step.stepInBar == 8u || step.stepInBar == 12u) {
+				const uint8_t kickVel = (step.stepInBar == 0u || step.stepInBar == 8u) ? 112u : 96u;
+				TriggerNote(music::kDrumChannel, music::kKick, kickVel, drumGate);
+			}
+			if (step.stepInBar == 0u || step.stepInBar == 8u || step.stepInBar == 14u) {
+				const uint8_t subVel = (step.stepInBar == 14u) ? 74u : 92u;
+				TriggerNote(kBassChannel, bassRoot, subVel, DurationFromSixteenths(1.75));
 			}
 		} else {
 			// Layers 1..4: Full active drum pattern
@@ -546,38 +588,40 @@ namespace audio {
 			if (intensityLayer_ >= 4u) {
 				if (step.stepInBar == 2u || step.stepInBar == 6u ||
 					step.stepInBar == 10u || step.stepInBar == 14u) {
-					TriggerNote(music::kDrumChannel, music::kOpenHat, 70u, drumGate);
+					TriggerNote(music::kDrumChannel, music::kOpenHat, 74u, drumGate);
 				}
 				if (step.stepInBar == 4u || step.stepInBar == 12u) {
-					TriggerNote(music::kDrumChannel, music::kClap, 92u, drumGate);
+					TriggerNote(music::kDrumChannel, music::kClap, 96u, drumGate);
 				}
 				if (step.stepInBar == 0u && (step.bar % 2u == 0u)) {
-					TriggerNote(music::kDrumChannel, music::kCrash, 76u, DurationFromSixteenths(4.0));
+					TriggerNote(music::kDrumChannel, music::kCrash, 78u, DurationFromSixteenths(4.0));
 				}
 			}
 
-			// Driving electronic bassline (Layer 1 base + Layer 2+ octave syncopation)
+			// Driving dark techno rolling bassline (offbeat drive + Layer 2+ octave/fifth acid accents)
 			switch (step.stepInBar) {
 			case 0:
 			case 4:
 			case 8:
 			case 12:
-				TriggerNote(kBassChannel, bassRoot, 112u, DurationFromSixteenths(1.35));
+				TriggerNote(kBassChannel, bassRoot, 110u, DurationFromSixteenths(1.1));
 				break;
 			case 2:
 			case 6:
 			case 10:
 			case 14:
 				if (intensityLayer_ >= 2u) {
-					TriggerNote(kBassChannel, bassOct, 96u, DurationFromSixteenths(0.8));
+					TriggerNote(kBassChannel, bassOct, 106u, DurationFromSixteenths(0.85));
+				} else {
+					TriggerNote(kBassChannel, bassRoot, 86u, DurationFromSixteenths(0.75));
 				}
 				break;
 			case 3:
 			case 11:
-				TriggerNote(kBassChannel, bassRoot, 82u, DurationFromSixteenths(0.65));
+				TriggerNote(kBassChannel, bassRoot, 88u, DurationFromSixteenths(0.65));
 				break;
 			case 15:
-				TriggerNote(kBassChannel, bassFifth, 88u, DurationFromSixteenths(0.75));
+				TriggerNote(kBassChannel, bassFifth, 96u, DurationFromSixteenths(0.75));
 				break;
 			default:
 				break;
@@ -636,12 +680,22 @@ namespace audio {
 								  uint8_t midiNote,
 								  uint8_t velocity,
 								  uint32_t durationSamples) noexcept {
-		if (synth_ == nullptr || velocity == 0u) {
+		if (velocity == 0u) {
 			return;
 		}
 
 		const uint8_t clampedNote = music::ClampMidiNote(midiNote);
 		const uint8_t clampedVel = (velocity > 127u) ? 127u : velocity;
+
+		if (channel == music::kDrumChannel) {
+			dspSynth_.TriggerDrum(clampedNote, clampedVel);
+			if (synth_ != nullptr && tsfMixGain_ > 0.0001f) {
+				const float velNorm = static_cast<float>(clampedVel) / 127.0f;
+				tsf_channel_note_on(synth_, static_cast<int>(channel), static_cast<int>(clampedNote), velNorm);
+			}
+			return;
+		}
+
 		const float velNorm = static_cast<float>(clampedVel) / 127.0f;
 		const uint32_t safeDuration = (durationSamples > 0u) ? durationSamples : 1u;
 
@@ -649,7 +703,10 @@ namespace audio {
 		ActiveNote* freeSlot = nullptr;
 		for (ActiveNote& slot : activeNotes_) {
 			if (slot.active && slot.channel == channel && slot.note == clampedNote) {
-				tsf_channel_note_off(synth_, static_cast<int>(channel), static_cast<int>(clampedNote));
+				dspSynth_.NoteOff(channel, clampedNote);
+				if (synth_ != nullptr && tsfMixGain_ > 0.0001f) {
+					tsf_channel_note_off(synth_, static_cast<int>(channel), static_cast<int>(clampedNote));
+				}
 				freeSlot = &slot;
 				break;
 			}
@@ -660,13 +717,19 @@ namespace audio {
 
 		if (freeSlot == nullptr) {
 			// Pool full: steal slot 0 cleanly without allocating
-			tsf_channel_note_off(synth_,
-								 static_cast<int>(activeNotes_[0].channel),
-								 static_cast<int>(activeNotes_[0].note));
+			dspSynth_.NoteOff(activeNotes_[0].channel, activeNotes_[0].note);
+			if (synth_ != nullptr && tsfMixGain_ > 0.0001f) {
+				tsf_channel_note_off(synth_,
+									 static_cast<int>(activeNotes_[0].channel),
+									 static_cast<int>(activeNotes_[0].note));
+			}
 			freeSlot = &activeNotes_[0];
 		}
 
-		tsf_channel_note_on(synth_, static_cast<int>(channel), static_cast<int>(clampedNote), velNorm);
+		dspSynth_.NoteOn(channel, clampedNote, clampedVel);
+		if (synth_ != nullptr && tsfMixGain_ > 0.0001f) {
+			tsf_channel_note_on(synth_, static_cast<int>(channel), static_cast<int>(clampedNote), velNorm);
+		}
 		freeSlot->channel = channel;
 		freeSlot->note = clampedNote;
 		freeSlot->remainingSamples = safeDuration;
@@ -674,12 +737,12 @@ namespace audio {
 	}
 
 	void AudioEngine::StopAllActiveNotes() noexcept {
-		if (synth_ == nullptr) {
-			return;
-		}
+		dspSynth_.AllNotesOff();
 		for (ActiveNote& slot : activeNotes_) {
 			if (slot.active) {
-				tsf_channel_note_off(synth_, static_cast<int>(slot.channel), static_cast<int>(slot.note));
+				if (synth_ != nullptr) {
+					tsf_channel_note_off(synth_, static_cast<int>(slot.channel), static_cast<int>(slot.note));
+				}
 				slot.active = false;
 				slot.remainingSamples = 0;
 			}
@@ -729,6 +792,7 @@ namespace audio {
 		AudioTelemetry snapshot{};
 		snapshot.rmsEnergy = smoothedRms_;
 		snapshot.bassEnergy = smoothedBass_;
+		snapshot.kickPulse = dspSynth_.KickPulse();
 		snapshot.beatPhase = static_cast<float>(clock_.BeatPhase());
 		snapshot.sixteenthPhase = static_cast<float>(clock_.SixteenthPhase());
 		snapshot.globalStep = clock_.CurrentGlobalStep();
@@ -740,6 +804,40 @@ namespace audio {
 		for (size_t i = 0; i < snapshot.waveform.size(); ++i) {
 			snapshot.waveform[i] = waveformRing_[(waveformWritePos_ + i) & 255u];
 		}
+
+		// Real-time 256-point Hann-windowed FFT & 32-band log spectrum
+		std::array<float, kFftBins> mags{};
+		std::array<float, kSpectrumBands> rawBands{};
+		fft_.ComputeMagnitudes(snapshot.waveform, mags);
+		fft_.ComputeLogSpectrumBands(mags, static_cast<float>(kSampleRate), rawBands);
+
+		// Sub-kick coupling on lowest band so 46 Hz fundamentals cleanly drive the bottom wing bar
+		rawBands[0] = std::clamp(rawBands[0] + 0.35f * smoothedBass_, 0.0f, 1.0f);
+
+		constexpr float kSpecAttack = 0.65f;
+		constexpr float kSpecRelease = 0.18f;
+		for (size_t b = 0; b < kSpectrumBands; ++b) {
+			const float target = rawBands[b];
+			const float coeff = (target > smoothedSpectrum_[b]) ? kSpecAttack : kSpecRelease;
+			smoothedSpectrum_[b] += coeff * (target - smoothedSpectrum_[b]);
+			snapshot.spectrum[b] = smoothedSpectrum_[b];
+		}
+
+		// Mid (~340 Hz .. 2.6 kHz, bins 2..15) and High (~2.7 kHz .. 14 kHz, bins 16..82) energy
+		float midSum = 0.0f;
+		for (size_t k = 2; k <= 15; ++k) {
+			midSum += mags[k];
+		}
+		float highSum = 0.0f;
+		for (size_t k = 16; k <= 82; ++k) {
+			highSum += mags[k];
+		}
+		const float chunkMid = std::clamp(midSum * 1.15f, 0.0f, 1.0f);
+		const float chunkHigh = std::clamp(highSum * 0.95f, 0.0f, 1.0f);
+		smoothedMid_ += ((chunkMid > smoothedMid_) ? kAttackCoeff : kReleaseCoeff) * (chunkMid - smoothedMid_);
+		smoothedHigh_ += ((chunkHigh > smoothedHigh_) ? kAttackCoeff : kReleaseCoeff) * (chunkHigh - smoothedHigh_);
+		snapshot.midEnergy = smoothedMid_;
+		snapshot.highEnergy = smoothedHigh_;
 
 		telemetryBuffer_.Publish(snapshot);
 	}
