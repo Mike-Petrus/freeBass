@@ -1,5 +1,7 @@
 #include "music_core/song_director.h"
 
+#include <algorithm>
+
 namespace music {
 
 	namespace {
@@ -8,7 +10,65 @@ namespace music {
 			return (seed == 0u) ? 0x9E3779B9u : seed;
 		}
 
+		ArrangementMix ComputeMixForPhase(ArrangementPhase phase, uint8_t phaseBarIdx, uint8_t energyHint) noexcept {
+			const float energyBoost = std::clamp(static_cast<float>(energyHint) / 4.0f, 0.0f, 1.0f);
+			ArrangementMix mix{};
+
+			switch (phase) {
+			case ArrangementPhase::Verse:
+				mix.drumsGain = 0.90f + 0.06f * energyBoost;
+				mix.bassGain = 0.90f + 0.06f * energyBoost;
+				mix.chordGain = 0.56f + 0.08f * energyBoost;
+				mix.leadGain = 0.70f + 0.08f * energyBoost;
+				mix.orchestraGain = 0.66f + 0.10f * energyBoost;
+				mix.filterBias = -0.06f + 0.04f * energyBoost;
+				break;
+
+			case ArrangementPhase::PreHook: {
+				const float lift = (phaseBarIdx > 0u) ? 0.08f : 0.0f;
+				mix.drumsGain = 0.98f;
+				mix.bassGain = 0.95f + 0.03f * energyBoost;
+				mix.chordGain = 0.78f + lift;
+				mix.leadGain = 0.84f + lift * 0.5f;
+				mix.orchestraGain = 0.86f + lift;
+				mix.filterBias = 0.06f + lift;
+				break;
+			}
+
+			case ArrangementPhase::Hook:
+				mix.drumsGain = 1.0f;
+				mix.bassGain = 1.0f;
+				mix.chordGain = 1.0f;
+				mix.leadGain = 1.0f;
+				mix.orchestraGain = 1.0f;
+				mix.filterBias = 0.16f + 0.04f * energyBoost;
+				break;
+
+			case ArrangementPhase::StripBack:
+				// Clean breathing space: pull back bass & dense lead so the next Hook/Verse hits hard
+				mix.drumsGain = (phaseBarIdx == 0u) ? 0.68f : 0.76f;
+				mix.bassGain = 0.50f + 0.06f * energyBoost;
+				mix.chordGain = 0.86f;
+				mix.leadGain = 0.36f + 0.06f * energyBoost;
+				mix.orchestraGain = 0.94f;
+				mix.filterBias = -0.14f;
+				break;
+			}
+
+			return mix;
+		}
+
 	} // namespace
+
+	const char* ArrangementPhaseName(ArrangementPhase phase) noexcept {
+		switch (phase) {
+		case ArrangementPhase::Verse: return "VERSE";
+		case ArrangementPhase::PreHook: return "PRE-HOOK";
+		case ArrangementPhase::Hook: return "HOOK";
+		case ArrangementPhase::StripBack: return "STRIP BACK";
+		default: return "VERSE";
+		}
+	}
 
 	SongDirector::SongDirector(uint32_t seed) noexcept
 		: initialSeed_(SanitizeSeed(seed)),
@@ -22,11 +82,13 @@ namespace music {
 		}
 		rngState_ = initialSeed_;
 		hasSelectedBreakdown_ = false;
+		hasSelectedBreak_ = false;
 
 		const GenrePack& pack = GetGenrePack(genre);
 		state_ = SongDirectorState{};
 		state_.genre = pack.id;
 		state_.activeKey = pack.defaultKey;
+		RefreshArrangementState(2u);
 	}
 
 	void SongDirector::SetSeed(uint32_t seed) noexcept {
@@ -44,21 +106,55 @@ namespace music {
 		state_.progIdx = 0u;
 		state_.breakdownIdx = 0u;
 		state_.fillIdx = 0u;
+		state_.signatureBreakIdx = 0u;
 		state_.autoOctaveShift = 0;
 		state_.barCounter = 0u;
+		state_.arcBarCounter = 0u;
 		state_.pendingTurnaroundFill = false;
 		state_.melodicTurnaroundHint = false;
+		state_.pendingSignatureBreak = false;
 		hasSelectedBreakdown_ = false;
+		hasSelectedBreak_ = false;
+		RefreshArrangementState(2u);
 	}
 
 	void SongDirector::SetKey(Key key) noexcept {
 		state_.activeKey = key;
 	}
 
-	void SongDirector::OnBarStart([[maybe_unused]] uint32_t barNumber, bool inBreakdown) noexcept {
+	void SongDirector::RefreshArrangementState(uint8_t energyHint) noexcept {
+		const uint8_t arcStep = static_cast<uint8_t>(state_.arcBarCounter % 12u);
+		if (arcStep < 4u) {
+			state_.arrangementPhase = ArrangementPhase::Verse;
+			state_.phaseBarIndex = arcStep;
+		} else if (arcStep < 6u) {
+			state_.arrangementPhase = ArrangementPhase::PreHook;
+			state_.phaseBarIndex = static_cast<uint8_t>(arcStep - 4u);
+		} else if (arcStep < 10u) {
+			state_.arrangementPhase = ArrangementPhase::Hook;
+			state_.phaseBarIndex = static_cast<uint8_t>(arcStep - 6u);
+		} else {
+			state_.arrangementPhase = ArrangementPhase::StripBack;
+			state_.phaseBarIndex = static_cast<uint8_t>(arcStep - 10u);
+		}
+		state_.arrangementMix = ComputeMixForPhase(state_.arrangementPhase, state_.phaseBarIndex, energyHint);
+	}
+
+	void SongDirector::OnBarStart([[maybe_unused]] uint32_t barNumber, bool inBreakdown, uint8_t energyHint) noexcept {
 		++state_.barCounter;
 		if (inBreakdown) {
 			return;
+		}
+
+		// Advance 12-bar organic arrangement arc (4 Verse -> 2 PreHook -> 4 Hook -> 2 StripBack)
+		state_.arcBarCounter = static_cast<uint8_t>((state_.arcBarCounter + 1u) % 12u);
+		RefreshArrangementState(energyHint);
+
+		// Entering Hook from PreHook: subtly refresh lead/drum energy when on bar 6
+		if (state_.arrangementPhase == ArrangementPhase::PreHook && state_.phaseBarIndex == 1u && !state_.pendingTurnaroundFill) {
+			state_.fillIdx = PickDistinctIndex(state_.fillIdx, kGenreFillCount);
+			state_.pendingTurnaroundFill = true;
+			state_.melodicTurnaroundHint = true;
 		}
 
 		// Every 4 bars: subtle octave lift/drop variation so repeating riffs breathe naturally
@@ -173,6 +269,31 @@ namespace music {
 		return state_.breakdownIdx;
 	}
 
+	uint8_t SongDirector::TriggerSignatureBreak() noexcept {
+		if (!hasSelectedBreak_) {
+			hasSelectedBreak_ = true;
+			state_.signatureBreakIdx = 0u;
+		} else {
+			state_.signatureBreakIdx = PickDistinctIndex(state_.signatureBreakIdx, kSignatureBreakCount);
+		}
+		state_.pendingSignatureBreak = true;
+		return state_.signatureBreakIdx;
+	}
+
+	bool SongDirector::ConsumeSignatureBreak(uint8_t& outBreakIdx) noexcept {
+		if (!state_.pendingSignatureBreak) {
+			return false;
+		}
+		state_.pendingSignatureBreak = false;
+		outBreakIdx = state_.signatureBreakIdx;
+		return true;
+	}
+
+	void SongDirector::ForceHookSurge() noexcept {
+		state_.arcBarCounter = 6u; // Start of 4-bar Hook
+		RefreshArrangementState(4u);
+	}
+
 	void SongDirector::QueueTurnaroundFill(bool melodicHint) noexcept {
 		state_.fillIdx = PickDistinctIndex(state_.fillIdx, kGenreFillCount);
 		state_.pendingTurnaroundFill = true;
@@ -215,6 +336,10 @@ namespace music {
 
 	const GenreFillPattern& SongDirector::ActiveFill() const noexcept {
 		return ActivePack().fills[state_.fillIdx % kGenreFillCount];
+	}
+
+	const SignatureBreak& SongDirector::ActiveSignatureBreak() const noexcept {
+		return ActivePack().Break(state_.signatureBreakIdx);
 	}
 
 	uint32_t SongDirector::NextRand() noexcept {

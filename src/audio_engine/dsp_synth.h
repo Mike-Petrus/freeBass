@@ -5,6 +5,7 @@
 #include "music_core/genre_library.h"
 #include "music_core/pitch.h"
 #include "music_core/rhythm.h"
+#include "music_core/song_director.h"
 
 #include <array>
 #include <cstddef>
@@ -127,6 +128,8 @@ namespace audio {
 		void SetBpm(double bpm) noexcept;
 		void SetIntensityLayer(uint8_t layer, bool snapSmoothing = false) noexcept;
 		void SetSectionFilterOpenness(float openness) noexcept;
+		void SetArrangementMix(const music::ArrangementMix& mix) noexcept;
+		void ChokeSustainForStopTime() noexcept;
 		void SetDoubleBassKickMode(bool enabled) noexcept;
 		void SetBreakdownBars(uint8_t tensionBars, uint8_t dropBars) noexcept;
 
@@ -159,7 +162,9 @@ namespace audio {
 		void Render(float* outStereo,
 					uint32_t frameCount,
 					const float* externalOrchStereo = nullptr,
-					float externalOrchGain = 0.0f) noexcept;
+					float externalOrchGain = 0.0f,
+					const float* externalGuitarStereo = nullptr,
+					float externalGuitarGain = 0.0f) noexcept;
 		float KickPulse() const noexcept { return kickPulse_; }
 
 	private:
@@ -260,6 +265,7 @@ namespace audio {
 			uint8_t channel = 1;
 			uint8_t note = 0;
 			bool isForeground = false;
+			music::GenreId fgGenre = music::GenreId::DarkTechno;
 			uint64_t ageOrder = 0;
 			float baseFreqHz = 220.0f;
 			std::array<float, 3> phases{};
@@ -333,10 +339,14 @@ namespace audio {
 		void RenderMetalGuitar(float layerNorm, bool updateFilterCoeffs, float& outL, float& outR) noexcept;
 		void RenderBassOrRiff(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz, float& outL, float& outR) noexcept;
 		void RenderMetalLead(bool updateFilterCoeffs, float& outL, float& outR, float& outSendL, float& outSendR) noexcept;
-		void RenderPolyVoices(float& outDryL,
-							  float& outDryR,
+		void RenderPolyVoices(float& outChordDryL,
+							  float& outChordDryR,
+							  float& outLeadDryL,
+							  float& outLeadDryR,
 							  float& outFgL,
 							  float& outFgR,
+							  float& outFgDuckableL,
+							  float& outFgDuckableR,
 							  float& outSendL,
 							  float& outSendR,
 							  float& outPeakEnv) noexcept;
@@ -354,6 +364,9 @@ namespace audio {
 		float layerSmoothCoeff_ = 0.0002f;
 		float targetFilterOpenness_ = 0.5f;
 		float smoothedFilterOpenness_ = 0.5f;
+		music::ArrangementMix targetMix_{};
+		music::ArrangementMix smoothedMix_{};
+		float mixSmoothCoeff_ = 0.0003f;
 		bool doubleBassKickOverride_ = false;
 		uint8_t breakdownTensionBars_ = 2;
 		uint8_t breakdownDropBars_ = 6;
@@ -379,6 +392,11 @@ namespace audio {
 		SvfFilter polyBusFilterR_{};
 		SvfFilter orchHpfL_{};
 		SvfFilter orchHpfR_{};
+		SvfFilter orchPresenceL_{};
+		SvfFilter orchPresenceR_{};
+		SvfFilter extGtrBiteFilter_{};
+		SvfFilter extGtrCabHpf_{};
+		SvfFilter extGtrCabLpf_{};
 		SvfFilter railShimmerL_{};
 		SvfFilter railShimmerR_{};
 		SvfFilter weaveWhooshHp_{};

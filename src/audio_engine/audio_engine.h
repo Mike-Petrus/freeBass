@@ -38,7 +38,8 @@ namespace audio {
 		TriggerStaggeredGateStep,
 		SetRailModulation,
 		TriggerBarrierChoice,
-		TriggerHeavyDestroyFill
+		TriggerHeavyDestroyFill,
+		TriggerSignatureBreak
 	};
 
 	struct AudioCommand {
@@ -78,6 +79,10 @@ namespace audio {
 		static constexpr uint8_t kOrchChoirChannel = 5;          // GM 52: Choir Aahs
 		static constexpr uint8_t kOrchBrassChannel = 6;          // GM 61: Brass Section
 		static constexpr uint8_t kOrchTimpaniChannel = 7;        // GM 47: Timpani
+		static constexpr uint8_t kGuitarOverdriveChannel = 8;    // GM 29: Overdriven Guitar
+		static constexpr uint8_t kGuitarDistortionChannel = 10;  // GM 30: Distortion Guitar
+		static constexpr uint8_t kOrchMarcatoStringsChannel = 11;// GM 45: Pizzicato Strings
+		static constexpr uint8_t kOrchSynthStringsChannel = 12;  // GM 50: Synth Strings 1
 		static constexpr size_t kDrumPresetCount = 4;
 
 		AudioEngine() noexcept = default;
@@ -117,6 +122,7 @@ namespace audio {
 		void SetGenre(music::GenreId genre) noexcept;
 		void SetArpMotif(uint8_t motifIndex) noexcept;
 		void TriggerGenreFill() noexcept;
+		void TriggerSignatureBreak() noexcept;
 		void SetTsfMixGain(float gain) noexcept;
 
 		// Phase 5C Expressive Gameplay Audio Hooks (lock-free, breakdown-safe)
@@ -146,7 +152,16 @@ namespace audio {
 			uint8_t channel = 0;
 			uint8_t note = 0;
 			uint32_t remainingSamples = 0;
+			bool isGuitarSynth = false;
 			bool active = false;
+		};
+
+		struct TsfGuitarExpr {
+			bool active = false;
+			uint8_t channel = kGuitarOverdriveChannel;
+			float bendSemitones = 0.0f;
+			float sustainTimeSec = 0.0f;
+			float vibratoPhase = 0.0f;
 		};
 
 		enum class PendingEventType : uint8_t {
@@ -183,6 +198,13 @@ namespace audio {
 								   uint8_t midiNote,
 								   uint8_t velocity,
 								   uint32_t durationSamples) noexcept;
+		void TriggerGuitarLeadNote(uint8_t midiNote,
+								   uint8_t velocity,
+								   uint32_t durationSamples,
+								   bool accent,
+								   bool useDistortion) noexcept;
+		void ChokeTsfGuitarNotes() noexcept;
+		void UpdateGuitarPitchWheel(uint32_t sliceFrames) noexcept;
 		void StopAllActiveNotes() noexcept;
 		void RebuildArpChord() noexcept;
 		const music::ChordProgression& ActiveProgression() const noexcept;
@@ -190,6 +212,7 @@ namespace audio {
 		void PublishTelemetry(const float* stereoSamples, uint32_t frameCount) noexcept;
 
 		tsf* synth_ = nullptr;
+		tsf* guitarSynth_ = nullptr;
 		SDL_AudioStream* stream_ = nullptr;
 		bool audioReady_ = false;
 		float tsfMixGain_ = 0.0f;
@@ -223,8 +246,13 @@ namespace audio {
 		bool fillPendingOnNextBar_ = false;
 		bool fillActiveThisBar_ = false;
 		bool fillMelodicHint_ = false;
+		bool sigBreakPending_ = false;
+		bool sigBreakActive_ = false;
+		uint8_t sigBreakIdx_ = 0;
+		uint8_t sigBreakBar_ = 0;
 		uint32_t sectionBarStep_ = 0;
 		uint32_t staggeredPayoffCounter_ = 0;
+		TsfGuitarExpr guitarExpr_{};
 
 		std::array<ActiveNote, kMaxActiveNotes> activeNotes_{};
 		std::array<PendingEvent, kMaxPendingEvents> pendingEvents_{};

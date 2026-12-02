@@ -9,6 +9,27 @@
 
 namespace music {
 
+	enum class ArrangementPhase : uint8_t {
+		Verse = 0,
+		PreHook,
+		Hook,
+		StripBack
+	};
+
+	const char* ArrangementPhaseName(ArrangementPhase phase) noexcept;
+
+	struct ArrangementMix {
+		float drumsGain = 1.0f;
+		float bassGain = 1.0f;
+		float chordGain = 0.85f;
+		float leadGain = 0.75f;
+		float orchestraGain = 0.80f;
+		float filterBias = 0.0f;
+	};
+
+	static_assert(std::is_trivially_copyable_v<ArrangementMix>,
+				  "ArrangementMix must be trivially copyable");
+
 	struct SongDirectorState {
 		GenreId genre = GenreId::DarkTechno;
 		Key activeKey{ PitchClass::D, ScaleType::Phrygian };
@@ -18,18 +39,25 @@ namespace music {
 		uint8_t progIdx = 0;
 		uint8_t breakdownIdx = 0;
 		uint8_t fillIdx = 0;
+		uint8_t signatureBreakIdx = 0;
 		int8_t autoOctaveShift = 0;
 		uint32_t barCounter = 0;
+		ArrangementPhase arrangementPhase = ArrangementPhase::Verse;
+		ArrangementMix arrangementMix{};
+		uint8_t phaseBarIndex = 0;
+		uint8_t arcBarCounter = 0;
 		bool pendingTurnaroundFill = false;
 		bool melodicTurnaroundHint = false;
+		bool pendingSignatureBreak = false;
 	};
 
 	static_assert(std::is_trivially_copyable_v<SongDirectorState>,
 				  "SongDirectorState must be trivially copyable");
 
 	// Deterministic, zero-allocation combinatorial song director that mixes and matches
-	// genre drum/bass/lead/progression pools, injects 4/8-bar breathing variations,
-	// rotates layers cleanly on player evolution, and rotates non-repeating breakdowns.
+	// genre drum/bass/lead/progression pools, drives organic multi-bar arrangement arcs,
+	// injects 4/8-bar breathing variations, rotates layers cleanly on player evolution,
+	// and rotates non-repeating breakdowns and signature breaks.
 	class SongDirector {
 	public:
 		static constexpr uint32_t kDefaultSeed = 0x506D1234u;
@@ -41,8 +69,8 @@ namespace music {
 		void SetGenre(GenreId genre) noexcept;
 		void SetKey(Key key) noexcept;
 
-		// Advances bar state and injects automatic 4-bar octave/accent & 8-bar turnaround fills.
-		void OnBarStart(uint32_t barNumber, bool inBreakdown) noexcept;
+		// Advances bar state, organic 12-bar arrangement arc, and injects automatic 4/8-bar variations.
+		void OnBarStart(uint32_t barNumber, bool inBreakdown, uint8_t energyHint = 2u) noexcept;
 
 		// Rotates 1-2 active layers cleanly (never repeating the exact same 4-tuple)
 		// and queues a 1-bar turnaround fill.
@@ -57,6 +85,11 @@ namespace music {
 		// Selects a non-repeating Breakdown Template from the genre's 3 templates.
 		uint8_t SelectNextBreakdown() noexcept;
 
+		// Selects a non-repeating 2-bar Signature Break from the genre's 3 breaks, queued for next bar.
+		uint8_t TriggerSignatureBreak() noexcept;
+		bool ConsumeSignatureBreak(uint8_t& outBreakIdx) noexcept;
+		void ForceHookSurge() noexcept;
+
 		void QueueTurnaroundFill(bool melodicHint = false) noexcept;
 		bool ConsumeTurnaroundFill(uint8_t& outFillIdx, bool& outMelodicHint) noexcept;
 
@@ -68,21 +101,27 @@ namespace music {
 		const ChordProgression& ActiveProgression() const noexcept;
 		const BreakdownTemplate& ActiveBreakdown() const noexcept;
 		const GenreFillPattern& ActiveFill() const noexcept;
+		const SignatureBreak& ActiveSignatureBreak() const noexcept;
 
 		const SongDirectorState& State() const noexcept { return state_; }
 		GenreId ActiveGenre() const noexcept { return state_.genre; }
 		Key ActiveKey() const noexcept { return state_.activeKey; }
+		ArrangementPhase CurrentPhase() const noexcept { return state_.arrangementPhase; }
+		const ArrangementMix& CurrentMix() const noexcept { return state_.arrangementMix; }
 		uint8_t DrumIndex() const noexcept { return state_.drumIdx; }
 		uint8_t BassIndex() const noexcept { return state_.bassIdx; }
 		uint8_t LeadIndex() const noexcept { return state_.leadIdx; }
 		uint8_t ProgIndex() const noexcept { return state_.progIdx; }
 		uint8_t BreakdownIndex() const noexcept { return state_.breakdownIdx; }
 		uint8_t FillIndex() const noexcept { return state_.fillIdx; }
+		uint8_t SignatureBreakIndex() const noexcept { return state_.signatureBreakIdx; }
 		bool HasPendingFill() const noexcept { return state_.pendingTurnaroundFill; }
+		bool HasPendingSignatureBreak() const noexcept { return state_.pendingSignatureBreak; }
 		int8_t AutoOctaveShift() const noexcept { return state_.autoOctaveShift; }
 		bool AccentBoostActive() const noexcept { return (state_.barCounter % 4u) == 3u; }
 
 	private:
+		void RefreshArrangementState(uint8_t energyHint) noexcept;
 		uint32_t NextRand() noexcept;
 		uint8_t PickDistinctIndex(uint8_t currentIdx, size_t poolCount) noexcept;
 
@@ -90,6 +129,7 @@ namespace music {
 		uint32_t initialSeed_ = kDefaultSeed;
 		uint32_t rngState_ = kDefaultSeed;
 		bool hasSelectedBreakdown_ = false;
+		bool hasSelectedBreak_ = false;
 	};
 
 } // namespace music

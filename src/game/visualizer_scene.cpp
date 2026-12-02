@@ -118,6 +118,12 @@ namespace game {
 			}
 			break;
 
+		case SDLK_N:
+			if (!isRepeat) {
+				arena_.TriggerSignatureBreak(vfx_);
+			}
+			break;
+
 		default:
 			break;
 		}

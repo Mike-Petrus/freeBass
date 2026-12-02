@@ -31,11 +31,14 @@ namespace music {
 	inline constexpr size_t kSectionCount = 5;
 	inline constexpr size_t kArpMotifCount = 4;
 	inline constexpr size_t kGenreFillCount = 3;
-	inline constexpr size_t kDrumPoolCount = 4;
-	inline constexpr size_t kBassPoolCount = 4;
-	inline constexpr size_t kLeadPoolCount = 4;
-	inline constexpr size_t kProgPoolCount = 4;
+	inline constexpr size_t kPoolSize = 6;
+	inline constexpr size_t kDrumPoolCount = kPoolSize;
+	inline constexpr size_t kBassPoolCount = kPoolSize;
+	inline constexpr size_t kLeadPoolCount = kPoolSize;
+	inline constexpr size_t kProgPoolCount = kPoolSize;
 	inline constexpr size_t kBreakdownTemplateCount = 3;
+	inline constexpr size_t kSignatureBreakCount = 3;
+	inline constexpr uint8_t kMaxMelodicSteps = 64;
 
 	enum class WobbleRate : uint8_t {
 		None = 0,
@@ -67,7 +70,7 @@ namespace music {
 	};
 
 	struct MelodicPattern {
-		std::array<NoteStep, 32> steps{};
+		std::array<NoteStep, kMaxMelodicSteps> steps{};
 		uint8_t length = 16;
 
 		uint8_t EffectiveLength() const noexcept;
@@ -97,6 +100,18 @@ namespace music {
 		bool doubleBassDrop = false;
 	};
 
+	struct SignatureBreak {
+		const char* name = "SIGNATURE BREAK";
+		DrumKitPattern drums{}; // 2 bars = 32 steps
+		MelodicPattern riff{};  // 2 bars = 32 steps (bass/guitar chug)
+		MelodicPattern lead{};  // 2 bars = 32 steps (lead/orchestral accent)
+		bool stopTimeHits = false;
+		bool doubleBassBar1 = false;
+		bool orchestralSurge = false;
+		float filterSweepStart = 0.55f;
+		float filterSweepEnd = 1.0f;
+	};
+
 	struct GenrePack {
 		GenreId id = GenreId::DarkTechno;
 		const char* name = "DARK TECHNO";
@@ -113,9 +128,11 @@ namespace music {
 		std::array<MelodicPattern, kLeadPoolCount> leadPool{};
 		std::array<ChordProgression, kProgPoolCount> progPool{};
 		std::array<BreakdownTemplate, kBreakdownTemplateCount> breakdowns{};
+		std::array<SignatureBreak, kSignatureBreakCount> signatureBreaks{};
 
 		const SectionArrangement& Section(SongSection s) const noexcept;
 		const BreakdownTemplate& Breakdown(size_t index) const noexcept;
+		const SignatureBreak& Break(size_t index) const noexcept;
 	};
 
 	static_assert(std::is_trivially_copyable_v<ChordProgression>, "ChordProgression must be trivially copyable");
@@ -124,6 +141,7 @@ namespace music {
 	static_assert(std::is_trivially_copyable_v<SectionArrangement>, "SectionArrangement must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<GenreFillPattern>, "GenreFillPattern must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<BreakdownTemplate>, "BreakdownTemplate must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<SignatureBreak>, "SignatureBreak must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<GenrePack>, "GenrePack must be trivially copyable");
 
 	constexpr GenreId GenreFromIndex(size_t index) noexcept {

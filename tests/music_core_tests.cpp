@@ -617,11 +617,13 @@ namespace {
 		CHECK(kSectionCount == 5u);
 		CHECK(kArpMotifCount == 4u);
 		CHECK(kGenreFillCount == 3u);
-		CHECK(kDrumPoolCount == 4u);
-		CHECK(kBassPoolCount == 4u);
-		CHECK(kLeadPoolCount == 4u);
-		CHECK(kProgPoolCount == 4u);
+		CHECK(kPoolSize == 6u);
+		CHECK(kDrumPoolCount == 6u);
+		CHECK(kBassPoolCount == 6u);
+		CHECK(kLeadPoolCount == 6u);
+		CHECK(kProgPoolCount == 6u);
 		CHECK(kBreakdownTemplateCount == 3u);
+		CHECK(kSignatureBreakCount == 3u);
 
 		const std::array<GenreId, kGenreCount> genres = {
 			GenreId::DarkTechno,
@@ -640,7 +642,7 @@ namespace {
 		};
 
 		auto checkMelodic = [&](const MelodicPattern& pat) {
-			CHECK(pat.length == 16u || pat.length == 32u);
+			CHECK(pat.length == 16u || pat.length == 32u || pat.length == 64u);
 			CHECK(pat.EffectiveLength() == pat.length);
 			CHECK(pat.ActiveNoteCount() > 0u);
 			for (uint8_t i = 0; i < pat.length; ++i) {
@@ -656,7 +658,7 @@ namespace {
 			CHECK(kit.trackCount > 0u && kit.trackCount <= kMaxDrumTracks);
 			uint32_t totalDrumHits = 0u;
 			std::array<DrumHit, kMaxDrumTracks> hits{};
-			for (uint32_t s = 0; s < 16u; ++s) {
+			for (uint32_t s = 0; s < 32u; ++s) {
 				const size_t n = kit.CollectStepHits(s, hits);
 				for (size_t i = 0; i < n; ++i) {
 					CHECK(hits[i].velocity >= 1u && hits[i].velocity <= 127u);
@@ -717,7 +719,7 @@ namespace {
 				}
 			}
 
-			// Verify combinatorial pools: 4 drums, 4 bass, 4 leads, 4 progressions, 3 breakdowns
+			// Verify combinatorial pools: 6 drums, 6 bass, 6 leads (with multi-bar rests), 6 progressions, 3 breakdowns, 3 breaks
 			for (size_t i = 0; i < kDrumPoolCount; ++i) {
 				checkDrumKit(pack.drumPool[i]);
 				for (size_t j = i + 1; j < kDrumPoolCount; ++j) {
@@ -732,6 +734,8 @@ namespace {
 			}
 			for (size_t i = 0; i < kLeadPoolCount; ++i) {
 				checkMelodic(pack.leadPool[i]);
+				CHECK(pack.leadPool[i].length >= 32u);
+				CHECK(pack.leadPool[i].ActiveNoteCount() < pack.leadPool[i].length);
 				for (size_t j = i + 1; j < kLeadPoolCount; ++j) {
 					CHECK(!MelodicPatternsEqual(pack.leadPool[i], pack.leadPool[j]));
 				}
@@ -751,6 +755,19 @@ namespace {
 				checkDrumKit(bd.drop.drums);
 				checkMelodic(bd.drop.bass);
 				checkMelodic(bd.drop.lead);
+			}
+			for (size_t i = 0; i < kSignatureBreakCount; ++i) {
+				const SignatureBreak& sb = pack.Break(i);
+				CHECK(sb.name != nullptr && sb.name[0] != '\0');
+				checkDrumKit(sb.drums);
+				CHECK(sb.riff.length == 32u);
+				CHECK(sb.lead.length == 32u);
+				checkMelodic(sb.riff);
+				checkMelodic(sb.lead);
+				for (size_t j = i + 1; j < kSignatureBreakCount; ++j) {
+					const SignatureBreak& sb2 = pack.Break(j);
+					CHECK(!DrumKitsEqual(sb.drums, sb2.drums) || !MelodicPatternsEqual(sb.riff, sb2.riff));
+				}
 			}
 		}
 
@@ -795,6 +812,19 @@ namespace {
 		CHECK(symph.breakdowns[0].orchestralFocus);
 		CHECK(symph.breakdowns[0].doubleBassDrop);
 		CHECK(CountDrumNoteHits(symph.breakdowns[0].drop.drums, kKick) == 16u);
+
+		// SymphonicMetal must have ZERO shared lead melodies with GrooveMetal
+		for (size_t i = 0; i < kLeadPoolCount; ++i) {
+			for (size_t j = 0; j < kLeadPoolCount; ++j) {
+				CHECK(!MelodicPatternsEqual(symph.leadPool[i], metal.leadPool[j]));
+			}
+		}
+
+		// GrooveMetal Break 0 Bar 2 must have stop-time hits with silent gaps between them
+		CHECK(metal.Break(0).stopTimeHits);
+		CHECK(metal.Break(0).doubleBassBar1);
+		CHECK(metal.Break(0).riff.StepAt(17).velocity == 0u);
+		CHECK(metal.Break(0).riff.StepAt(16).velocity > 0u);
 	}
 
 	void TestSongDirector(int& failures) {
@@ -871,6 +901,52 @@ namespace {
 		CHECK(dirA.ActiveKey().root == PitchClass::D);
 		dirA.ShiftKey(-3);
 		CHECK(dirA.ActiveKey().root == PitchClass::B);
+
+		// 5. Organic 12-bar ArrangementPhase arc (Verse -> PreHook -> Hook -> StripBack) & varying ArrangementMix
+		dirA.Reset(GenreId::MelodicHouse, 0x11223344u);
+		CHECK(dirA.CurrentPhase() == ArrangementPhase::Verse);
+		const ArrangementMix verseMix = dirA.CurrentMix();
+		bool sawPreHook = false;
+		bool sawHook = false;
+		bool sawStripBack = false;
+		ArrangementMix hookMix{};
+		ArrangementMix stripMix{};
+		for (uint32_t bar = 1u; bar <= 12u; ++bar) {
+			dirA.OnBarStart(bar, false, 2u);
+			if (dirA.CurrentPhase() == ArrangementPhase::PreHook) {
+				sawPreHook = true;
+			} else if (dirA.CurrentPhase() == ArrangementPhase::Hook) {
+				sawHook = true;
+				hookMix = dirA.CurrentMix();
+			} else if (dirA.CurrentPhase() == ArrangementPhase::StripBack) {
+				sawStripBack = true;
+				stripMix = dirA.CurrentMix();
+			}
+		}
+		CHECK(sawPreHook);
+		CHECK(sawHook);
+		CHECK(sawStripBack);
+		CHECK(hookMix.leadGain > verseMix.leadGain);
+		CHECK(stripMix.bassGain < hookMix.bassGain);
+		CHECK(stripMix.leadGain < hookMix.leadGain);
+		CHECK(dirA.CurrentPhase() == ArrangementPhase::Verse);
+
+		// 6. Non-repeating SignatureBreak selection & consumption
+		dirA.Reset(GenreId::GrooveMetal, 0x55667788u);
+		uint8_t prevSb = dirA.TriggerSignatureBreak();
+		CHECK(dirA.HasPendingSignatureBreak());
+		uint8_t consumedSb = 255u;
+		CHECK(dirA.ConsumeSignatureBreak(consumedSb));
+		CHECK(consumedSb == prevSb);
+		CHECK(!dirA.HasPendingSignatureBreak());
+		for (int i = 0; i < 8; ++i) {
+			const uint8_t nextSb = dirA.TriggerSignatureBreak();
+			CHECK(nextSb < kSignatureBreakCount);
+			CHECK(nextSb != prevSb);
+			CHECK(dirA.ConsumeSignatureBreak(consumedSb));
+			CHECK(consumedSb == nextSb);
+			prevSb = nextSb;
+		}
 	}
 
 } // namespace

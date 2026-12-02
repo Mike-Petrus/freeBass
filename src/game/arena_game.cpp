@@ -91,6 +91,8 @@ namespace game {
 		progression_.inBreakdown = false;
 		breakdownSeenInTelemetry_ = false;
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
+		lastArrangementPhase_ = 0u;
+		lastSigBreakActive_ = 0u;
 		breakdownFallbackBeats_ = 0.0;
 		breakdownProgressDisplay_ = 0.0f;
 		vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
@@ -118,6 +120,14 @@ namespace game {
 			vfx.TriggerRailFlash(cpal.primaryRail, 0.9f);
 			ShowBanner("20X BREAKDOWN!", cpal.accentFlash, 2.0f);
 		}
+	}
+
+	void ArenaGame::TriggerSignatureBreak(VfxRenderer& vfx) noexcept {
+		audio_.TriggerSignatureBreak();
+		const ColorPalette cpal = vfx.CurrentColorPalette();
+		vfx.TriggerRailFlash(cpal.accentFlash, 0.90f);
+		vfx.TriggerWingFlashWave(cpal.primaryRail);
+		ShowBanner("SIGNATURE BREAK", cpal.accentFlash, 1.5f);
 	}
 
 	void ArenaGame::OnPaletteChanged(VfxRenderer& vfx) noexcept {
@@ -193,6 +203,8 @@ namespace game {
 		breakdownRoundActive_ = false;
 		breakdownSeenInTelemetry_ = false;
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
+		lastArrangementPhase_ = 0u;
+		lastSigBreakActive_ = 0u;
 		breakdownFallbackBeats_ = 0.0;
 		breakdownProgressDisplay_ = 0.0f;
 
@@ -458,6 +470,8 @@ namespace game {
 		progression_.FinishBreakdown(250);
 		breakdownSeenInTelemetry_ = false;
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
+		lastArrangementPhase_ = 0u;
+		lastSigBreakActive_ = 0u;
 		breakdownFallbackBeats_ = 0.0;
 		breakdownProgressDisplay_ = 0.0f;
 
@@ -650,6 +664,28 @@ namespace game {
 				static_cast<music::PitchClass>(telemetry.activeKeyRoot % 12u),
 				static_cast<music::ScaleType>(telemetry.activeKeyScale % 10u)
 			};
+
+			if (telemetry.signatureBreakActive == 2u && lastSigBreakActive_ != 2u) {
+				const music::GenrePack& curPack = music::GetGenrePack(music::GenreFromIndex(telemetry.activeGenre));
+				const music::SignatureBreak& sb = curPack.Break(telemetry.signatureBreakIndex);
+				const ColorPalette cpal = vfx.CurrentColorPalette();
+				vfx.TriggerRailFlash(cpal.accentFlash, 0.92f);
+				vfx.TriggerWingFlashWave(cpal.primaryRail);
+				ShowBanner(sb.name, cpal.accentFlash, 1.6f);
+			} else if (!progression_.inBreakdown &&
+					   telemetry.signatureBreakActive == 0u &&
+					   telemetry.arrangementPhase != lastArrangementPhase_ &&
+					   bannerTimer_ <= 0.1f) {
+				const music::ArrangementPhase ph = static_cast<music::ArrangementPhase>(telemetry.arrangementPhase % 4u);
+				if (ph == music::ArrangementPhase::Hook || ph == music::ArrangementPhase::StripBack) {
+					const ColorPalette cpal = vfx.CurrentColorPalette();
+					ShowBanner(music::ArrangementPhaseName(ph),
+							   (ph == music::ArrangementPhase::Hook) ? cpal.accentFlash : cpal.secondaryGlow,
+							   1.25f);
+				}
+			}
+			lastArrangementPhase_ = telemetry.arrangementPhase;
+			lastSigBreakActive_ = telemetry.signatureBreakActive;
 		}
 
 		damageFlash_ = std::max(0.0f, damageFlash_ - clampedDt * 2.8f);
@@ -2501,7 +2537,7 @@ namespace game {
 			}
 		}
 
-		// Subtle active Genre | Key readout in bottom-left margin & Palette/Wing Mode badges in bottom-right margin
+		// Subtle active Arrangement/Break status + Genre | Key readout in bottom-left margin
 		const music::GenreId displayGenre = audio_.IsAudioReady()
 			? music::GenreFromIndex(telemetry.activeGenre)
 			: activeGenre_;
@@ -2509,6 +2545,17 @@ namespace game {
 			? music::Key{ static_cast<music::PitchClass>(telemetry.activeKeyRoot % 12u),
 						  static_cast<music::ScaleType>(telemetry.activeKeyScale % 10u) }
 			: activeKey_;
+		if (telemetry.signatureBreakActive == 2u) {
+			const music::SignatureBreak& sb = music::GetGenrePack(displayGenre).Break(telemetry.signatureBreakIndex);
+			std::snprintf(buf.data(), buf.size(), "BREAK: %s", sb.name);
+			DrawPixelTextShadowed(fb, 14, fb.Height() - 30, buf.data(), 1, 0xFFD850FFu, true);
+		} else if (telemetry.signatureBreakActive == 1u) {
+			DrawPixelTextShadowed(fb, 14, fb.Height() - 30, "N:BREAK QUEUED", 1, 0xFFD850FFu, false);
+		} else {
+			const music::ArrangementPhase arrPhase = static_cast<music::ArrangementPhase>(telemetry.arrangementPhase % 4u);
+			std::snprintf(buf.data(), buf.size(), "N:BREAK | %s", music::ArrangementPhaseName(arrPhase));
+			DrawPixelTextShadowed(fb, 14, fb.Height() - 30, buf.data(), 1, pal.primary, false);
+		}
 		std::array<char, 24> keyNameBuf{};
 		music::FormatKeyName(displayKey, keyNameBuf.data(), keyNameBuf.size());
 		std::array<char, 56> genreKeyBuf{};

@@ -766,6 +766,158 @@ namespace {
 		}
 	}
 
+	void TestSignatureBreaksAndGenreVoicedStaggeredGates(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+
+		const std::array<music::GenreId, music::kGenreCount> genres = {
+			music::GenreId::DarkTechno,
+			music::GenreId::MelodicHouse,
+			music::GenreId::Dubstep,
+			music::GenreId::GrooveMetal,
+			music::GenreId::SymphonicMetal
+		};
+
+		// 1. TriggerSignatureBreak across all 5 genres + verify telemetry lifecycle & non-zero bounded audio
+		for (music::GenreId g : genres) {
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(g);
+			engine->SetIntensityLayer(3u);
+
+			engine->TriggerSignatureBreak();
+			bool sawActiveBreak = false;
+			bool sawBreakReturn = false;
+			double sumSq = 0.0;
+
+			// Render ~4.2 seconds (~720 chunks): covers next bar boundary + full 2-bar break + return
+			for (int c = 0; c < 720; ++c) {
+				engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = stereoBuf[i * 2u];
+					const float r = stereoBuf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					sumSq += static_cast<double>(mono * mono);
+				}
+				const audio::AudioTelemetry t = engine->ReadTelemetry();
+				if (t.signatureBreakActive == 2u) {
+					sawActiveBreak = true;
+				} else if (sawActiveBreak && t.signatureBreakActive == 0u) {
+					sawBreakReturn = true;
+				}
+			}
+
+			const float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(720u * kChunkFrames)));
+			CHECK(rms > 0.02f);
+			CHECK(sawActiveBreak);
+			CHECK(sawBreakReturn);
+		}
+
+		// 2. Genre-voiced TriggerStaggeredGateStep + alternating payoffs (1st = Key Shift + Hook, 2nd = Signature Break)
+		for (music::GenreId g : genres) {
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(g);
+			engine->SetIntensityLayer(2u);
+
+			const uint8_t initialRoot = engine->ReadTelemetry().activeKeyRoot;
+			double stabSumSq = 0.0;
+
+			// Sequence 1 (3 steps -> Key Shift + Hook Surge)
+			for (uint8_t step = 0; step < 3u; ++step) {
+				engine->TriggerStaggeredGateStep(static_cast<int>(step), step, 3u);
+				for (int c = 0; c < 8; ++c) {
+					engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+					for (uint32_t i = 0; i < kChunkFrames; ++i) {
+						const float l = stereoBuf[i * 2u];
+						const float r = stereoBuf[i * 2u + 1u];
+						CHECK(std::isfinite(l) && std::isfinite(r));
+						CHECK(l >= -1.0f && l <= 1.0f);
+						CHECK(r >= -1.0f && r <= 1.0f);
+						const float mono = 0.5f * (l + r);
+						stabSumSq += static_cast<double>(mono * mono);
+					}
+				}
+			}
+			const float stabRms = static_cast<float>(std::sqrt(stabSumSq / static_cast<double>(24u * kChunkFrames)));
+			CHECK(stabRms > 0.02f);
+			CHECK(engine->ReadTelemetry().activeKeyRoot != initialRoot);
+			CHECK(engine->ReadTelemetry().arrangementPhase == static_cast<uint8_t>(music::ArrangementPhase::Hook));
+
+			// Sequence 2 (3 steps -> Genre Signature Break)
+			for (uint8_t step = 0; step < 3u; ++step) {
+				engine->TriggerStaggeredGateStep(static_cast<int>(step + 2), step, 3u);
+				engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+			}
+			CHECK(engine->ReadTelemetry().signatureBreakActive != 0u);
+		}
+
+		// 3. SymphonicMetal offline orchestral bus fallback & DspSynth external guitar/orch DSP bus
+		{
+			auto symphEngine = std::make_unique<audio::AudioEngine>();
+			symphEngine->InitOffline(music::GenreId::SymphonicMetal);
+			symphEngine->SetIntensityLayer(3u);
+
+			double symphSumSq = 0.0;
+			for (int c = 0; c < 180; ++c) {
+				symphEngine->RenderChunk(stereoBuf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = stereoBuf[i * 2u];
+					const float r = stereoBuf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					symphSumSq += static_cast<double>(mono * mono);
+				}
+			}
+			const float symphRms = static_cast<float>(std::sqrt(symphSumSq / static_cast<double>(180u * kChunkFrames)));
+			CHECK(symphRms > 0.025f);
+		}
+
+		{
+			audio::DspSynth synth(44100);
+			synth.ApplyGenreProfile(music::GenreId::SymphonicMetal);
+			synth.SetIntensityLayer(3u, true);
+			music::ArrangementMix stripMix{};
+			stripMix.drumsGain = 0.72f;
+			stripMix.bassGain = 0.54f;
+			stripMix.chordGain = 0.86f;
+			stripMix.leadGain = 0.40f;
+			stripMix.orchestraGain = 0.96f;
+			synth.SetArrangementMix(stripMix);
+
+			std::array<float, kChunkFrames * 2u> extOrch{};
+			std::array<float, kChunkFrames * 2u> extGuitar{};
+			for (uint32_t i = 0; i < kChunkFrames; ++i) {
+				const float phase = static_cast<float>(i) / 44100.0f;
+				const float sOrch = 0.30f * std::sin(2.0f * std::numbers::pi_v<float> * 293.66f * phase);
+				const float sGtr = 0.25f * std::sin(2.0f * std::numbers::pi_v<float> * 440.0f * phase);
+				extOrch[i * 2u] = sOrch;
+				extOrch[i * 2u + 1u] = sOrch * 0.9f;
+				extGuitar[i * 2u] = sGtr;
+				extGuitar[i * 2u + 1u] = sGtr;
+			}
+
+			double extSumSq = 0.0;
+			for (int c = 0; c < 12; ++c) {
+				synth.Render(stereoBuf.data(), kChunkFrames, extOrch.data(), 1.8f, extGuitar.data(), 1.1f);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = stereoBuf[i * 2u];
+					const float r = stereoBuf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					extSumSq += static_cast<double>(mono * mono);
+				}
+			}
+			const float extRms = static_cast<float>(std::sqrt(extSumSq / static_cast<double>(12u * kChunkFrames)));
+			CHECK(extRms > 0.03f);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -784,6 +936,7 @@ int main() {
 	TestAllGenresRenderSections(failures);
 	TestAudioEngineBreakdownProtection(failures);
 	TestMetalLeadGuitarAndExpressiveHooks(failures);
+	TestSignatureBreaksAndGenreVoicedStaggeredGates(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";
