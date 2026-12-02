@@ -181,6 +181,18 @@ namespace audio {
 					tsf_channel_set_volume(guitarSynth_, kGuitarDistortionChannel, 1.0f);
 					tsf_channel_set_pitchrange(guitarSynth_, kGuitarDistortionChannel, 2.0f);
 				}
+
+				// Dedicated Sampled Electric Bass instance for GrooveMetal & SymphonicMetal (GM 34: Picked Bass)
+				bassSynth_ = tsf_copy(synth_);
+				if (bassSynth_ != nullptr) {
+					tsf_set_output(bassSynth_, TSF_STEREO_INTERLEAVED, kSampleRate, kGlobalGainDb);
+					tsf_set_max_voices(bassSynth_, 12);
+					for (int ch = 0; ch < 16; ++ch) {
+						tsf_channel_set_presetnumber(bassSynth_, ch, 0, 0);
+					}
+					tsf_channel_set_presetnumber(bassSynth_, kMetalBassChannel, 34, 0); // Electric Bass (pick)
+					tsf_channel_set_volume(bassSynth_, kMetalBassChannel, 1.0f);
+				}
 			}
 		}
 
@@ -196,6 +208,10 @@ namespace audio {
 		if (stream_ == nullptr) {
 			std::cerr << "[AudioEngine] SDL_OpenAudioDeviceStream failed: " << SDL_GetError()
 					  << ". Continuing without audio.\n";
+			if (bassSynth_ != nullptr) {
+				tsf_close(bassSynth_);
+				bassSynth_ = nullptr;
+			}
 			if (guitarSynth_ != nullptr) {
 				tsf_close(guitarSynth_);
 				guitarSynth_ = nullptr;
@@ -212,6 +228,10 @@ namespace audio {
 					  << ". Continuing without audio.\n";
 			SDL_DestroyAudioStream(stream_);
 			stream_ = nullptr;
+			if (bassSynth_ != nullptr) {
+				tsf_close(bassSynth_);
+				bassSynth_ = nullptr;
+			}
 			if (guitarSynth_ != nullptr) {
 				tsf_close(guitarSynth_);
 				guitarSynth_ = nullptr;
@@ -269,6 +289,11 @@ namespace audio {
 		sigBreakBar_ = 0;
 		sectionBarStep_ = 0;
 		staggeredPayoffCounter_ = 0;
+		spotlightFillStepsRemaining_ = 0;
+		spotlightFillStepIdx_ = 0;
+		spotlightFillPatternIdx_ = 0;
+		spotlightFillType_ = FillSpotlightType::Drum;
+		spotlightFillBrief_ = false;
 		guitarExpr_ = TsfGuitarExpr{};
 
 		dspSynth_.ApplyGenreProfile(activeGenre_);
@@ -303,6 +328,10 @@ namespace audio {
 		if (stream_ != nullptr) {
 			SDL_DestroyAudioStream(stream_);
 			stream_ = nullptr;
+		}
+		if (bassSynth_ != nullptr) {
+			tsf_close(bassSynth_);
+			bassSynth_ = nullptr;
 		}
 		if (guitarSynth_ != nullptr) {
 			tsf_close(guitarSynth_);
@@ -453,6 +482,13 @@ namespace audio {
 		commandQueue_.Push(cmd);
 	}
 
+	void AudioEngine::TriggerSpotlightFill(FillSpotlightType type) noexcept {
+		AudioCommand cmd{};
+		cmd.type = AudioCommandType::TriggerSpotlightFill;
+		cmd.intValue = static_cast<int>(type);
+		commandQueue_.Push(cmd);
+	}
+
 	void AudioEngine::TriggerQuantizedNote(uint8_t channel,
 										   uint8_t midiNote,
 										   uint8_t velocity,
@@ -505,6 +541,7 @@ namespace audio {
 		size_t nextStepIdx = 0;
 		float tsfChunk[kRenderChunkFrames * kChannels];
 		float tsfGuitarChunk[kRenderChunkFrames * kChannels];
+		float tsfBassChunk[kRenderChunkFrames * kChannels];
 
 		while (cursor < chunkFrames) {
 			// Advance step index past any already-processed events
@@ -535,6 +572,11 @@ namespace audio {
 						if (guitarSynth_ != nullptr) {
 							tsf_channel_note_off(guitarSynth_, static_cast<int>(note.channel), static_cast<int>(note.note));
 						}
+					} else if (note.isBassSynth) {
+						dspSynth_.NoteOffMetalBass(note.note);
+						if (bassSynth_ != nullptr) {
+							tsf_channel_note_off(bassSynth_, static_cast<int>(note.channel), static_cast<int>(note.note));
+						}
 					} else {
 						if (note.channel <= kPadChannel) {
 							dspSynth_.NoteOff(note.channel, note.note);
@@ -544,6 +586,8 @@ namespace audio {
 						}
 					}
 					note.active = false;
+					note.isGuitarSynth = false;
+					note.isBassSynth = false;
 				}
 			}
 
@@ -569,8 +613,7 @@ namespace audio {
 				}
 			}
 
-			// 5. Render optional Hybrid Orchestral Bus & Sampled TSF Guitar Bus ONLY when voices are active,
-			// then route them directly through our DSP amp/cab, sidechain, delay, and master bus.
+			// 5. Render optional Hybrid Orchestral Bus, Sampled TSF Guitar Bus & Metal Bass Bus ONLY when active
 			float* sliceOut = outStereo + (cursor * kChannels);
 			const uint32_t capped = (nextSplit <= kRenderChunkFrames) ? nextSplit : kRenderChunkFrames;
 			const bool hasActiveTsf = (synth_ != nullptr && tsf_active_voice_count(synth_) > 0);
@@ -593,7 +636,16 @@ namespace audio {
 				guitarGain = (activeGenre_ == music::GenreId::GrooveMetal) ? 1.15f : 1.05f;
 			}
 
-			dspSynth_.Render(sliceOut, nextSplit, orchPtr, orchGain, guitarPtr, guitarGain);
+			const bool hasActiveBass = (bassSynth_ != nullptr && tsf_active_voice_count(bassSynth_) > 0);
+			const float* bassPtr = nullptr;
+			float bassGain = 0.0f;
+			if (hasActiveBass) {
+				tsf_render_float(bassSynth_, tsfBassChunk, static_cast<int>(capped), 0);
+				bassPtr = tsfBassChunk;
+				bassGain = (activeGenre_ == music::GenreId::GrooveMetal) ? 1.25f : 1.15f;
+			}
+
+			dspSynth_.Render(sliceOut, nextSplit, orchPtr, orchGain, guitarPtr, guitarGain, bassPtr, bassGain);
 
 			cursor += nextSplit;
 			for (PendingEvent& ev : pendingEvents_) {
@@ -661,6 +713,8 @@ namespace audio {
 			case AudioCommandType::TriggerFailPulse: {
 				failMode_ = true;
 				intensityLayer_ = 0;
+				spotlightFillStepsRemaining_ = 0;
+				dspSynth_.ClearSpotlightMode();
 				dspSynth_.SetIntensityLayer(0);
 				dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
 				dspSynth_.CancelBreakdown();
@@ -714,6 +768,8 @@ namespace audio {
 				fillActiveThisBar_ = false;
 				sigBreakPending_ = false;
 				sigBreakActive_ = false;
+				spotlightFillStepsRemaining_ = 0;
+				dspSynth_.ClearSpotlightMode();
 				prevBreakdownPhase_ = kBreakdownPhaseNone;
 				songDirector_.SelectNextBreakdown();
 				dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
@@ -740,8 +796,13 @@ namespace audio {
 				sigBreakActive_ = false;
 				sigBreakIdx_ = 0u;
 				sigBreakBar_ = 0u;
+				spotlightFillStepsRemaining_ = 0u;
+				spotlightFillStepIdx_ = 0u;
+				spotlightFillPatternIdx_ = 0u;
+				spotlightFillBrief_ = false;
 				failMode_ = false;
 				prevBreakdownPhase_ = kBreakdownPhaseNone;
+				dspSynth_.ClearSpotlightMode();
 				dspSynth_.CancelBreakdown();
 				StopAllActiveNotes();
 
@@ -781,7 +842,9 @@ namespace audio {
 				break;
 
 			case AudioCommandType::TriggerStaggeredGateStep: {
-				dspSynth_.TriggerForegroundDuck(0.18f, 0.54f);
+				if (!IsBreakdownActive()) {
+					dspSynth_.SetSpotlightMode(SpotlightMode::ChordCut, 0.45f);
+				}
 				const music::Chord baseChord = music::BuildDiatonicChord(activeKey_, cmd.intValue, 4, true);
 				const music::Chord voiced = music::SpreadVoicing(baseChord);
 				const uint8_t stepIdx = cmd.stepCount;
@@ -792,17 +855,15 @@ namespace audio {
 
 				switch (activeGenre_) {
 				case music::GenreId::GrooveMetal: {
-					// Tight palm-muted -> open ringing power-chord accent + crisp crash accent
-					const music::MidiNote riffRoot = music::DegreeToMidi(activeKey_, cmd.intValue, 2);
-					const bool palmMuteHit = (stepIdx == 0u && !isFinalStep);
-					TriggerBassNote(riffRoot, stabVel, fgDur, true, palmMuteHit, music::WobbleRate::None);
-					const music::MidiNote gtrRoot = music::DegreeToMidi(activeKey_, cmd.intValue, 3);
-					TriggerGuitarLeadNote(gtrRoot, stabVel, fgDur, true, true);
+					// Genre-voiced crunchy power-chord stab (spotlighted at 1.35x while backing chugs drop to 0.12x)
+					const music::MidiNote stabRoot = music::DegreeToMidi(activeKey_, cmd.intValue, 3);
+					const music::MidiNote stabFifth = music::DegreeToMidi(activeKey_, cmd.intValue + 4, 3);
+					const music::MidiNote stabOct = music::DegreeToMidi(activeKey_, cmd.intValue, 4);
+					dspSynth_.NoteOnForegroundStab(stabRoot, stabVel);
+					dspSynth_.NoteOnForegroundStab(stabFifth, static_cast<uint8_t>(std::max<int>(70, stabVel - 8)));
 					if (isFinalStep) {
-						const music::MidiNote gtrFifth = music::DegreeToMidi(activeKey_, cmd.intValue + 4, 3);
-						TriggerGuitarLeadNote(gtrFifth, 118u, fgDur, true, true);
+						dspSynth_.NoteOnForegroundStab(stabOct, stabVel);
 					}
-					dspSynth_.NoteOnForegroundStab(gtrRoot, static_cast<uint8_t>(stabVel * 3 / 4));
 					TriggerNote(music::kDrumChannel, music::kCrash, static_cast<uint8_t>(isFinalStep ? 120u : 96u), DurationFromSixteenths(4.0));
 					break;
 				}
@@ -919,10 +980,8 @@ namespace audio {
 					evCrash.durationSixteenths = 4u;
 					SchedulePendingEvent(evCrash);
 
-					if (!IsBreakdownActive()) {
-						songDirector_.QueueTurnaroundFill(false);
-						fillPendingOnNextBar_ = true;
-						activeFillIndex_ = songDirector_.FillIndex();
+					if (!IsBreakdownActive() && !sigBreakActive_) {
+						StartSpotlightFillInternal(FillSpotlightType::Drum, true);
 					}
 				} else {
 					// Weaved cleanly through gap: sparkly harmonic hi-hat + bright ping
@@ -957,19 +1016,13 @@ namespace audio {
 					TriggerNote(music::kDrumChannel, music::kCrash, 116u, DurationFromSixteenths(4.0));
 					TriggerNote(music::kDrumChannel, music::kSnare, 120u, DurationFromSixteenths(1.5));
 				}
-				if (!IsBreakdownActive()) {
-					songDirector_.QueueTurnaroundFill(cmd.flag);
-					fillPendingOnNextBar_ = true;
-					activeFillIndex_ = songDirector_.FillIndex();
-					if (cmd.flag) {
-						PendingEvent evArp{};
-						evArp.type = PendingEventType::ArpBurst;
-						evArp.delaySamples = playing_ ? clock_.QuantizeNext(music::GridDivision::Sixteenth) : 0ull;
-						evArp.stepCount = 8u;
-						evArp.active = true;
-						SchedulePendingEvent(evArp);
-					}
-				}
+				StartSpotlightFillInternal(cmd.flag ? FillSpotlightType::GuitarLead : FillSpotlightType::Drum, false);
+				break;
+			}
+
+			case AudioCommandType::TriggerSpotlightFill: {
+				const int raw = (cmd.intValue >= 0) ? (cmd.intValue % 3) : 0;
+				StartSpotlightFillInternal(static_cast<FillSpotlightType>(raw), false);
 				break;
 			}
 
@@ -1070,10 +1123,23 @@ namespace audio {
 				customDrumPresetOverride_ = false;
 				activeChordIndex_ = 0u;
 				chordBarCounter_ = 0u;
+				songDirector_.ReturnToVerseAfterBreakdown(intensityLayer_);
 				drumPattern_ = songDirector_.ActiveDrums();
 				activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
+				dspSynth_.BeginBreakdownExitRamp();
+				dspSynth_.SetArrangementMix(songDirector_.CurrentMix());
 				dspSynth_.SetIntensityLayer(intensityLayer_);
 				RebuildArpChord();
+
+				// Ringing crash + orchestral/chord resolution tail on beat 1 of returning MainGroove
+				TriggerNote(music::kDrumChannel, music::kCrash, 122u, DurationFromSixteenths(6.0));
+				const music::Chord resChord = music::SpreadVoicing(music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true));
+				for (uint8_t c = 0; c < resChord.count; ++c) {
+					TriggerNote(kPadChannel, resChord.notes[c], 84u, DurationFromSixteenths(8.0));
+					if (activeGenre_ == music::GenreId::SymphonicMetal || activeGenre_ == music::GenreId::MelodicHouse) {
+						TriggerOrchestralNote(kOrchStringsChannel, resChord.notes[c], 88u, DurationFromSixteenths(10.0));
+					}
+				}
 			} else if (bdPhase == kBreakdownPhaseTension || bdPhase == kBreakdownPhaseDrop) {
 				const music::SectionArrangement& bdSec = (bdPhase == kBreakdownPhaseTension)
 					? activeBd.tension
@@ -1175,9 +1241,16 @@ namespace audio {
 			sectionFilterOpen = activeBreak.filterSweepStart + (activeBreak.filterSweepEnd - activeBreak.filterSweepStart) * frac;
 		}
 		dspSynth_.SetSectionFilterOpenness(sectionFilterOpen);
+		const bool spotlightActive = (spotlightFillStepsRemaining_ > 0u) && !inBreakdown && !failMode_ && !sigBreakActive_;
+		const bool spotlightDrum = spotlightActive && (spotlightFillType_ == FillSpotlightType::Drum);
+		const bool spotlightBass = spotlightActive && (spotlightFillType_ == FillSpotlightType::Bass);
+		const bool spotlightLead = spotlightActive && (spotlightFillType_ == FillSpotlightType::GuitarLead);
+		const bool isMetalGenre = (activeGenre_ == music::GenreId::GrooveMetal || activeGenre_ == music::GenreId::SymphonicMetal);
+
 		dspSynth_.SetDoubleBassKickMode(
 			(bdPhase == kBreakdownPhaseDrop && activeBd.doubleBassDrop) ||
 			(sigBreakActive_ && activeBreak.doubleBassBar1 && sigBreakBar_ == 0u) ||
+			(spotlightDrum && isMetalGenre) ||
 			(activeGenre_ == music::GenreId::SymphonicMetal && intensityLayer_ >= 3u && !inBreakdown));
 
 		const uint32_t patStep = static_cast<uint32_t>((step.bar & 3u) * 16u + step.stepInBar);
@@ -1258,9 +1331,13 @@ namespace audio {
 				triggerNoteStep(kLeadChannel, leadStep, 4, 0.90);
 			}
 		} else if (bdPhase == kBreakdownPhaseDrop) {
-			// Genre-authentic Breakdown Drop climax
+			// Genre-authentic Breakdown Drop climax (1-bar turnaround fill on final bar)
+			const bool inFinalBdBar = dspSynth_.IsInBreakdownFinalBar();
+			const music::DrumKitPattern& dropDrums = inFinalBdBar
+				? pack.fills[activeFillIndex_ % music::kGenreFillCount].drums
+				: bdSection.drums;
 			std::array<music::DrumHit, music::kMaxDrumTracks> hits{};
-			const size_t hitCount = bdSection.drums.CollectStepHits(step.stepInBar, hits);
+			const size_t hitCount = dropDrums.CollectStepHits(step.stepInBar, hits);
 			for (size_t i = 0; i < hitCount; ++i) {
 				TriggerNote(music::kDrumChannel, hits[i].note, hits[i].velocity, drumGate);
 			}
@@ -1355,7 +1432,7 @@ namespace audio {
 			if (arpRemainingSteps_ == 0u) {
 				triggerNoteStep(kLeadChannel, leadStep, 4, 0.88);
 			}
-		} else if (intensityLayer_ == 0u) {
+		} else if (intensityLayer_ == 0u && !spotlightActive) {
 			// Layer 0 (Calm Intro): stripped genre groove keeping authentic half-time vs 4x4 feel
 			const bool playKick = halfTimeFeel
 				? (step.stepInBar == 0u || step.stepInBar == 10u)
@@ -1371,22 +1448,34 @@ namespace audio {
 				triggerNoteStep(kBassChannel, calmStep, 2, 0.90);
 			}
 		} else {
-			// Layers 1..4: Combinatorial SongDirector drums + bass/riff + lead + orchestral bus
-			const music::GenreFillPattern& fillPat = pack.fills[activeFillIndex_ % music::kGenreFillCount];
-			const music::DrumKitPattern& activeDrums = fillActiveThisBar_
-				? fillPat.drums
-				: (customDrumPresetOverride_ ? drumPattern_ : songDirector_.ActiveDrums());
+			// Layers 1..4 (or active Spotlight Fill): Combinatorial SongDirector drums + bass/riff + lead + orchestral bus
+			if (spotlightBass) {
+				// Bass Spotlight: thin drums to a clean kick/hat pulse only so the bass solo owns the mix
+				if (step.stepInBar == 0u || step.stepInBar == 8u) {
+					TriggerNote(music::kDrumChannel, music::kKick, 108u, drumGate);
+				} else if (step.stepInBar == 2u || step.stepInBar == 6u || step.stepInBar == 10u || step.stepInBar == 14u) {
+					TriggerNote(music::kDrumChannel, music::kClosedHat, 84u, drumGate);
+				}
+			} else {
+				const music::GenreFillPattern& fillPat = pack.fills[activeFillIndex_ % music::kGenreFillCount];
+				const music::DrumKitPattern& activeDrums = spotlightDrum
+					? pack.fills[spotlightFillPatternIdx_ % music::kGenreFillCount].drums
+					: (fillActiveThisBar_
+						? fillPat.drums
+						: (customDrumPresetOverride_ ? drumPattern_ : songDirector_.ActiveDrums()));
+				const uint32_t drumStep = spotlightDrum ? static_cast<uint32_t>(spotlightFillStepIdx_) : static_cast<uint32_t>(step.stepInBar);
 
-			std::array<music::DrumHit, music::kMaxDrumTracks> hits{};
-			const size_t hitCount = activeDrums.CollectStepHits(step.stepInBar, hits);
-			const int accentBoost = songDirector_.AccentBoostActive() ? 6 : 0;
-			for (size_t i = 0; i < hitCount; ++i) {
-				const uint8_t v = static_cast<uint8_t>(std::min<int>(127, static_cast<int>(hits[i].velocity) + accentBoost));
-				TriggerNote(music::kDrumChannel, hits[i].note, v, drumGate);
+				std::array<music::DrumHit, music::kMaxDrumTracks> hits{};
+				const size_t hitCount = activeDrums.CollectStepHits(drumStep, hits);
+				const int accentBoost = songDirector_.AccentBoostActive() ? 6 : 0;
+				for (size_t i = 0; i < hitCount; ++i) {
+					const uint8_t v = static_cast<uint8_t>(std::min<int>(127, static_cast<int>(hits[i].velocity) + accentBoost));
+					TriggerNote(music::kDrumChannel, hits[i].note, v, drumGate);
+				}
 			}
 
 			// Layer 4 (Overdrive): Extra percussion punctuation when not already in a fill
-			if (intensityLayer_ >= 4u && !fillActiveThisBar_) {
+			if (intensityLayer_ >= 4u && !fillActiveThisBar_ && !spotlightActive) {
 				if (step.stepInBar == 0u && (step.bar % 2u) == 0u &&
 					activeGenre_ != music::GenreId::GrooveMetal &&
 					activeGenre_ != music::GenreId::SymphonicMetal) {
@@ -1394,15 +1483,31 @@ namespace audio {
 				}
 			}
 
-			// Active combinatorial bass / wobble / distorted guitar riff (or 1-bar fill riff)
-			const music::MelodicPattern& activeBassPat = fillActiveThisBar_ ? fillPat.riff : songDirector_.ActiveBass();
-			const music::NoteStep& bassStep = activeBassPat.StepAt(patStep);
-			triggerNoteStep(kBassChannel, bassStep, 2, 0.90);
+			// Active combinatorial bass / wobble / distorted guitar riff (or 1-bar Bass Spotlight Fill)
+			if (spotlightBass) {
+				const music::MelodicPattern& bassFillPat = pack.BassFill(spotlightFillPatternIdx_);
+				const music::NoteStep& bfStep = bassFillPat.StepAt(spotlightFillStepIdx_);
+				if (bfStep.velocity > 0u) {
+					if (isMetalGenre) {
+						const int targetOct = 2 + static_cast<int>(bfStep.octaveOffset);
+						const music::MidiNote gtrMidi = music::DegreeToMidi(activeKey_, activeChordDegree_ + static_cast<int>(bfStep.scaleDegree), targetOct);
+						const uint32_t dur = DurationFromSixteenths(static_cast<double>(std::max<uint8_t>(1u, bfStep.gateSixteenths)) * 0.92);
+						TriggerMetalBassNote(gtrMidi, bfStep.velocity, dur, bfStep.accent, bfStep.palmMute);
+					} else {
+						triggerNoteStep(kBassChannel, bfStep, 2, 0.92);
+					}
+				}
+			} else {
+				const music::GenreFillPattern& fillPat = pack.fills[activeFillIndex_ % music::kGenreFillCount];
+				const music::MelodicPattern& activeBassPat = fillActiveThisBar_ ? fillPat.riff : songDirector_.ActiveBass();
+				const music::NoteStep& bassStep = activeBassPat.StepAt(patStep);
+				triggerNoteStep(kBassChannel, bassStep, 2, 0.90);
+			}
 
 			const music::ArrangementPhase arrPhase = songDirector_.CurrentPhase();
 
 			// Layer 2+ (Momentum / Flow / Overdrive): Harmonic chord stabs & orchestral bus swells
-			if (intensityLayer_ >= 2u && step.stepInBar == 0u) {
+			if (intensityLayer_ >= 2u && step.stepInBar == 0u && !spotlightActive) {
 				const music::Chord baseChord = music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true);
 				const music::Chord voiced = music::SpreadVoicing(baseChord);
 				const uint8_t stabVel = (activeGenre_ == music::GenreId::GrooveMetal || activeGenre_ == music::GenreId::SymphonicMetal)
@@ -1431,7 +1536,7 @@ namespace audio {
 			}
 
 			// Symphonic Metal fast minor string ostinatos on Tremolo + Marcato/Synth Strings (instant attack)
-			if (activeGenre_ == music::GenreId::SymphonicMetal && intensityLayer_ >= 1u && arrPhase != music::ArrangementPhase::StripBack) {
+			if (activeGenre_ == music::GenreId::SymphonicMetal && intensityLayer_ >= 1u && arrPhase != music::ArrangementPhase::StripBack && !spotlightActive) {
 				const bool useArpOst = (intensityLayer_ >= 3u && arrPhase == music::ArrangementPhase::Hook && (step.bar & 1u) != 0u);
 				const music::MelodicPattern& ostPat = useArpOst
 					? pack.arpMotifs[activeArpMotifIndex_ % music::kArpMotifCount]
@@ -1450,7 +1555,7 @@ namespace audio {
 			}
 
 			// Layer 4 (Overdrive): Mid-bar heightened harmonic stab
-			if (intensityLayer_ >= 4u && step.stepInBar == 8u &&
+			if (intensityLayer_ >= 4u && step.stepInBar == 8u && !spotlightActive &&
 				activeGenre_ != music::GenreId::GrooveMetal &&
 				activeGenre_ != music::GenreId::SymphonicMetal) {
 				const music::Chord upperChord = music::BuildDiatonicChord(activeKey_, activeChordDegree_, 4, true);
@@ -1461,9 +1566,16 @@ namespace audio {
 				}
 			}
 
-			// Storytelling 4-Bar Call-and-Response Lead & Hook Layering (breathes in StripBack)
+			// Storytelling 4-Bar Call-and-Response Lead & Hook Layering (or 1-bar Guitar/Lead Spotlight Fill)
 			if (arpRemainingSteps_ == 0u) {
-				if (fillActiveThisBar_ && fillMelodicHint_) {
+				if (spotlightLead) {
+					const music::MelodicPattern& leadFillPat = pack.LeadFill(spotlightFillPatternIdx_);
+					const music::NoteStep& lfStep = leadFillPat.StepAt(spotlightFillStepIdx_);
+					if (lfStep.velocity > 0u) {
+						triggerNoteStep(kLeadChannel, lfStep, 4, 0.90);
+					}
+				} else if (fillActiveThisBar_ && fillMelodicHint_) {
+					const music::GenreFillPattern& fillPat = pack.fills[activeFillIndex_ % music::kGenreFillCount];
 					const music::NoteStep& fillStep = fillPat.riff.StepAt(patStep);
 					if (fillStep.velocity > 0u) {
 						triggerNoteStep(kLeadChannel, fillStep, 4, 0.85);
@@ -1504,6 +1616,14 @@ namespace audio {
 					}
 				}
 			}
+
+			if (spotlightActive) {
+				++spotlightFillStepIdx_;
+				--spotlightFillStepsRemaining_;
+				if (spotlightFillStepsRemaining_ == 0u && spotlightDrum) {
+					TriggerNote(music::kDrumChannel, music::kCrash, 118u, DurationFromSixteenths(4.0));
+				}
+			}
 		}
 
 		// Manual quantized arpeggio burst on channel 1 works seamlessly on top of any layer
@@ -1533,7 +1653,7 @@ namespace audio {
 		// Reuse existing monophonic bass slot cleanly for legato/wobble/riff transitions
 		ActiveNote* bassSlot = nullptr;
 		for (ActiveNote& slot : activeNotes_) {
-			if (slot.active && slot.channel == kBassChannel) {
+			if (slot.active && !slot.isGuitarSynth && !slot.isBassSynth && slot.channel == kBassChannel) {
 				if (synth_ != nullptr && tsfMixGain_ > 0.0001f && slot.note != clampedNote) {
 					tsf_channel_note_off(synth_, static_cast<int>(kBassChannel), static_cast<int>(slot.note));
 				}
@@ -1549,6 +1669,11 @@ namespace audio {
 			if (activeNotes_[0].isGuitarSynth) {
 				if (guitarSynth_ != nullptr) {
 					tsf_channel_note_off(guitarSynth_, static_cast<int>(activeNotes_[0].channel), static_cast<int>(activeNotes_[0].note));
+				}
+			} else if (activeNotes_[0].isBassSynth) {
+				dspSynth_.NoteOffMetalBass(activeNotes_[0].note);
+				if (bassSynth_ != nullptr) {
+					tsf_channel_note_off(bassSynth_, static_cast<int>(activeNotes_[0].channel), static_cast<int>(activeNotes_[0].note));
 				}
 			} else {
 				dspSynth_.NoteOff(activeNotes_[0].channel, activeNotes_[0].note);
@@ -1567,7 +1692,75 @@ namespace audio {
 		bassSlot->note = clampedNote;
 		bassSlot->remainingSamples = safeDuration;
 		bassSlot->isGuitarSynth = false;
+		bassSlot->isBassSynth = false;
 		bassSlot->active = true;
+
+		if (activeGenre_ == music::GenreId::GrooveMetal || activeGenre_ == music::GenreId::SymphonicMetal) {
+			TriggerMetalBassNote(clampedNote, clampedVel, safeDuration, accent, palmMute);
+		}
+	}
+
+	void AudioEngine::TriggerMetalBassNote(uint8_t midiNote,
+										   uint8_t velocity,
+										   uint32_t durationSamples,
+										   bool accent,
+										   bool palmMute) noexcept {
+		if (velocity == 0u) {
+			return;
+		}
+		// One octave below rhythm guitar chugs, clamped safely to [26, 60] (D1..C4)
+		const int shifted = static_cast<int>(midiNote) - 12;
+		const uint8_t bassNote = static_cast<uint8_t>(std::clamp(shifted, 26, 60));
+		const uint8_t clampedVel = (velocity > 127u) ? 127u : velocity;
+		const float velNorm = static_cast<float>(clampedVel) / 127.0f;
+		const uint32_t safeDuration = (durationSamples > 0u) ? durationSamples : 1u;
+
+		ActiveNote* metalBassSlot = nullptr;
+		for (ActiveNote& slot : activeNotes_) {
+			if (slot.active && slot.isBassSynth) {
+				if (bassSynth_ != nullptr && slot.note != bassNote) {
+					tsf_channel_note_off(bassSynth_, static_cast<int>(kMetalBassChannel), static_cast<int>(slot.note));
+				}
+				metalBassSlot = &slot;
+				break;
+			}
+			if (!slot.active && metalBassSlot == nullptr) {
+				metalBassSlot = &slot;
+			}
+		}
+
+		if (metalBassSlot == nullptr) {
+			if (activeNotes_[0].isGuitarSynth) {
+				if (guitarSynth_ != nullptr) {
+					tsf_channel_note_off(guitarSynth_, static_cast<int>(activeNotes_[0].channel), static_cast<int>(activeNotes_[0].note));
+				}
+			} else if (activeNotes_[0].isBassSynth) {
+				dspSynth_.NoteOffMetalBass(activeNotes_[0].note);
+				if (bassSynth_ != nullptr) {
+					tsf_channel_note_off(bassSynth_, static_cast<int>(activeNotes_[0].channel), static_cast<int>(activeNotes_[0].note));
+				}
+			} else {
+				dspSynth_.NoteOff(activeNotes_[0].channel, activeNotes_[0].note);
+				if (synth_ != nullptr && tsfMixGain_ > 0.0001f) {
+					tsf_channel_note_off(synth_, static_cast<int>(activeNotes_[0].channel), static_cast<int>(activeNotes_[0].note));
+				}
+			}
+			metalBassSlot = &activeNotes_[0];
+		}
+
+		if (bassSynth_ != nullptr) {
+			tsf_channel_note_on(bassSynth_, static_cast<int>(kMetalBassChannel), static_cast<int>(bassNote), velNorm);
+			// Add tight sub-octave weight underneath sampled picked bass
+			dspSynth_.NoteOnMetalBass(bassNote, static_cast<uint8_t>(clampedVel * 2 / 3), accent, palmMute);
+		} else {
+			dspSynth_.NoteOnMetalBass(bassNote, clampedVel, accent, palmMute);
+		}
+		metalBassSlot->channel = kMetalBassChannel;
+		metalBassSlot->note = bassNote;
+		metalBassSlot->remainingSamples = safeDuration;
+		metalBassSlot->isGuitarSynth = false;
+		metalBassSlot->isBassSynth = true;
+		metalBassSlot->active = true;
 	}
 
 	void AudioEngine::TriggerNote(uint8_t channel,
@@ -1769,10 +1962,54 @@ namespace audio {
 					tsf_channel_note_off(guitarSynth_, static_cast<int>(slot.channel), static_cast<int>(slot.note));
 				}
 				slot.active = false;
+				slot.isGuitarSynth = false;
 				slot.remainingSamples = 0u;
 			}
 		}
 		guitarExpr_.active = false;
+		ChokeTsfBassNotes();
+	}
+
+	void AudioEngine::ChokeTsfBassNotes() noexcept {
+		for (ActiveNote& slot : activeNotes_) {
+			if (slot.active && slot.isBassSynth) {
+				dspSynth_.NoteOffMetalBass(slot.note);
+				if (bassSynth_ != nullptr) {
+					tsf_channel_note_off(bassSynth_, static_cast<int>(slot.channel), static_cast<int>(slot.note));
+				}
+				slot.active = false;
+				slot.isBassSynth = false;
+				slot.remainingSamples = 0u;
+			}
+		}
+	}
+
+	void AudioEngine::StartSpotlightFillInternal(FillSpotlightType type, bool brief) noexcept {
+		if (IsBreakdownActive() || sigBreakActive_) {
+			return;
+		}
+		const float barSec = static_cast<float>(4.0 * 60.0 / std::clamp(clock_.Bpm(), 40.0, 240.0));
+		const float durSec = brief ? (barSec * 0.50f) : barSec;
+
+		spotlightFillType_ = type;
+		spotlightFillBrief_ = brief;
+		spotlightFillStepsRemaining_ = brief ? 8u : 16u;
+		spotlightFillStepIdx_ = 0u;
+
+		switch (type) {
+		case FillSpotlightType::Drum:
+			spotlightFillPatternIdx_ = songDirector_.SelectNextDrumFill();
+			dspSynth_.SetSpotlightMode(SpotlightMode::DrumFill, durSec);
+			break;
+		case FillSpotlightType::Bass:
+			spotlightFillPatternIdx_ = songDirector_.SelectNextBassFill();
+			dspSynth_.SetSpotlightMode(SpotlightMode::BassFill, durSec);
+			break;
+		case FillSpotlightType::GuitarLead:
+			spotlightFillPatternIdx_ = songDirector_.SelectNextLeadFill();
+			dspSynth_.SetSpotlightMode(SpotlightMode::GuitarLeadFill, durSec);
+			break;
+		}
 	}
 
 	void AudioEngine::UpdateGuitarPitchWheel(uint32_t sliceFrames) noexcept {
@@ -1802,11 +2039,16 @@ namespace audio {
 					if (guitarSynth_ != nullptr) {
 						tsf_channel_note_off(guitarSynth_, static_cast<int>(slot.channel), static_cast<int>(slot.note));
 					}
+				} else if (slot.isBassSynth) {
+					if (bassSynth_ != nullptr) {
+						tsf_channel_note_off(bassSynth_, static_cast<int>(slot.channel), static_cast<int>(slot.note));
+					}
 				} else if (synth_ != nullptr) {
 					tsf_channel_note_off(synth_, static_cast<int>(slot.channel), static_cast<int>(slot.note));
 				}
 				slot.active = false;
 				slot.isGuitarSynth = false;
+				slot.isBassSynth = false;
 				slot.remainingSamples = 0;
 			}
 		}
@@ -1884,6 +2126,7 @@ namespace audio {
 		snapshot.arrangementPhase = static_cast<uint8_t>(songDirector_.CurrentPhase());
 		snapshot.signatureBreakActive = sigBreakActive_ ? 2u : (sigBreakPending_ ? 1u : 0u);
 		snapshot.signatureBreakIndex = sigBreakIdx_;
+		snapshot.activeSpotlightMode = static_cast<uint8_t>(dspSynth_.ActiveSpotlightMode());
 		snapshot.bpm = clock_.Bpm();
 
 		for (size_t i = 0; i < snapshot.waveform.size(); ++i) {

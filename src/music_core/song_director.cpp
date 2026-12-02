@@ -106,6 +106,8 @@ namespace music {
 		state_.progIdx = 0u;
 		state_.breakdownIdx = 0u;
 		state_.fillIdx = 0u;
+		state_.bassFillIdx = 0u;
+		state_.leadFillIdx = 0u;
 		state_.signatureBreakIdx = 0u;
 		state_.autoOctaveShift = 0;
 		state_.barCounter = 0u;
@@ -310,6 +312,26 @@ namespace music {
 		return true;
 	}
 
+	uint8_t SongDirector::SelectNextDrumFill() noexcept {
+		state_.fillIdx = PickDistinctIndex(state_.fillIdx, kGenreFillCount);
+		return state_.fillIdx;
+	}
+
+	uint8_t SongDirector::SelectNextBassFill() noexcept {
+		state_.bassFillIdx = PickDistinctIndex(state_.bassFillIdx, kGenreFillCount);
+		return state_.bassFillIdx;
+	}
+
+	uint8_t SongDirector::SelectNextLeadFill() noexcept {
+		state_.leadFillIdx = PickDistinctIndex(state_.leadFillIdx, kGenreFillCount);
+		return state_.leadFillIdx;
+	}
+
+	void SongDirector::ReturnToVerseAfterBreakdown(uint8_t energyHint) noexcept {
+		state_.arcBarCounter = 0u;
+		RefreshArrangementState(energyHint);
+	}
+
 	const GenrePack& SongDirector::ActivePack() const noexcept {
 		return GetGenrePack(state_.genre);
 	}
@@ -336,6 +358,14 @@ namespace music {
 
 	const GenreFillPattern& SongDirector::ActiveFill() const noexcept {
 		return ActivePack().fills[state_.fillIdx % kGenreFillCount];
+	}
+
+	const MelodicPattern& SongDirector::ActiveBassFill() const noexcept {
+		return ActivePack().BassFill(state_.bassFillIdx);
+	}
+
+	const MelodicPattern& SongDirector::ActiveLeadFill() const noexcept {
+		return ActivePack().LeadFill(state_.leadFillIdx);
 	}
 
 	const SignatureBreak& SongDirector::ActiveSignatureBreak() const noexcept {

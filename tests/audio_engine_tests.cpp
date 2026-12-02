@@ -918,6 +918,147 @@ namespace {
 		}
 	}
 
+	void TestSpotlightMixMetalBassAndBreakdownExit(int& failures) {
+		constexpr uint32_t kChunkFrames = 512;
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+
+		auto renderAndCheckFinite = [&](audio::DspSynth& synth, int chunks, double& outSumSq) {
+			for (int c = 0; c < chunks; ++c) {
+				synth.Render(stereoBuf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = stereoBuf[i * 2u];
+					const float r = stereoBuf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					outSumSq += static_cast<double>(mono * mono);
+				}
+			}
+		};
+
+		// 1. DspSynth Spotlight Modes (ChordCut, DrumFill, BassFill, GuitarLeadFill) smoothly part the mix
+		{
+			audio::DspSynth synth(44100);
+			synth.ApplyGenreProfile(music::GenreId::GrooveMetal);
+			synth.SetIntensityLayer(4, true);
+
+			synth.SetSpotlightMode(audio::SpotlightMode::ChordCut, 0.45f);
+			double dummySq = 0.0;
+			renderAndCheckFinite(synth, 10, dummySq);
+			const audio::SpotlightBusGains chordGains = synth.CurrentSpotlightGains();
+			CHECK(synth.ActiveSpotlightMode() == audio::SpotlightMode::ChordCut);
+			CHECK(chordGains.drums < 0.35f);
+			CHECK(chordGains.rhythmGuitar < 0.25f);
+			CHECK(chordGains.fgStab > 1.15f);
+
+			synth.SetSpotlightMode(audio::SpotlightMode::DrumFill, 1.5f);
+			renderAndCheckFinite(synth, 10, dummySq);
+			const audio::SpotlightBusGains drumGains = synth.CurrentSpotlightGains();
+			CHECK(drumGains.drums > 1.25f);
+			CHECK(drumGains.bass < 0.35f);
+			CHECK(drumGains.rhythmGuitar < 0.25f);
+
+			synth.SetSpotlightMode(audio::SpotlightMode::BassFill, 1.5f);
+			renderAndCheckFinite(synth, 10, dummySq);
+			const audio::SpotlightBusGains bassGains = synth.CurrentSpotlightGains();
+			CHECK(bassGains.bass > 1.30f);
+			CHECK(bassGains.drums < 0.50f);
+			CHECK(bassGains.lead < 0.25f);
+
+			synth.SetSpotlightMode(audio::SpotlightMode::GuitarLeadFill, 1.5f);
+			renderAndCheckFinite(synth, 10, dummySq);
+			const audio::SpotlightBusGains leadGains = synth.CurrentSpotlightGains();
+			CHECK(leadGains.lead > 1.25f);
+			CHECK(leadGains.chords < 0.35f);
+			CHECK(leadGains.rhythmGuitar < 0.35f);
+		}
+
+		// 2. Metal Bass Guitar + Monitor-Audible Double-Bass Kick + Smooth Breakdown-to-Verse Exit
+		for (music::GenreId genre : { music::GenreId::GrooveMetal, music::GenreId::SymphonicMetal }) {
+			audio::DspSynth synth(44100);
+			synth.ApplyGenreProfile(genre);
+			synth.SetIntensityLayer(4, true);
+			synth.NoteOnMetalBass(38u, 112u, true, false);
+			synth.TriggerDrum(music::kKick, 127u);
+			synth.TriggerDrum(music::kLowTom, 118u);
+			synth.TriggerDrum(music::kChina, 110u);
+
+			double metalSumSq = 0.0;
+			renderAndCheckFinite(synth, 14, metalSumSq);
+			const float metalRms = static_cast<float>(std::sqrt(metalSumSq / static_cast<double>(14u * kChunkFrames)));
+			CHECK(metalRms > 0.02f);
+
+			synth.TriggerBreakdown();
+			renderAndCheckFinite(synth, 8, metalSumSq);
+			synth.BeginBreakdownExitRamp();
+			renderAndCheckFinite(synth, 20, metalSumSq);
+		}
+
+		// 3. AudioEngine end-to-end TriggerSpotlightFill, Staggered Gate ChordCut, Breakdown protection & Exit
+		{
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(music::GenreId::GrooveMetal);
+			engine->SetBpm(148.0);
+			engine->SetIntensityLayer(4);
+			engine->SetPlaying(true);
+
+			auto pumpAndVerify = [&](int chunks) {
+				double sumSq = 0.0;
+				for (int c = 0; c < chunks; ++c) {
+					engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+					for (uint32_t i = 0; i < kChunkFrames; ++i) {
+						const float l = stereoBuf[i * 2u];
+						const float r = stereoBuf[i * 2u + 1u];
+						CHECK(std::isfinite(l) && std::isfinite(r));
+						CHECK(l >= -1.0f && l <= 1.0f);
+						CHECK(r >= -1.0f && r <= 1.0f);
+						const float mono = 0.5f * (l + r);
+						sumSq += static_cast<double>(mono * mono);
+					}
+				}
+				return sumSq;
+			};
+
+			// Drum / Bass / GuitarLead fills + Staggered Gate ChordCut
+			engine->TriggerSpotlightFill(audio::FillSpotlightType::Drum);
+			pumpAndVerify(12);
+			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::DrumFill));
+
+			engine->TriggerSpotlightFill(audio::FillSpotlightType::Bass);
+			pumpAndVerify(12);
+			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::BassFill));
+
+			engine->TriggerSpotlightFill(audio::FillSpotlightType::GuitarLead);
+			pumpAndVerify(12);
+			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::GuitarLeadFill));
+
+			engine->TriggerStaggeredGateStep(3, 0u, 4u);
+			pumpAndVerify(8);
+			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::ChordCut));
+
+			// Breakdown protection + smooth exit back to Verse (ArrangementPhase::Verse == 0)
+			engine->TriggerBreakdown();
+			pumpAndVerify(10);
+			CHECK(engine->IsBreakdownActive());
+			engine->TriggerSpotlightFill(audio::FillSpotlightType::Drum);
+			pumpAndVerify(4);
+			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::None));
+
+			bool returnedToVerse = false;
+			for (int c = 0; c < 1500; ++c) {
+				pumpAndVerify(1);
+				if (!engine->IsBreakdownActive()) {
+					const audio::AudioTelemetry tel = engine->ReadTelemetry();
+					returnedToVerse = (tel.arrangementPhase == static_cast<uint8_t>(music::ArrangementPhase::Verse));
+					break;
+				}
+			}
+			CHECK(returnedToVerse);
+			pumpAndVerify(120); // Smooth ~1.4s exit ramp settles cleanly without clipping
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -937,6 +1078,7 @@ int main() {
 	TestAudioEngineBreakdownProtection(failures);
 	TestMetalLeadGuitarAndExpressiveHooks(failures);
 	TestSignatureBreaksAndGenreVoicedStaggeredGates(failures);
+	TestSpotlightMixMetalBassAndBreakdownExit(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

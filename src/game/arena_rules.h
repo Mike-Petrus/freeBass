@@ -380,20 +380,26 @@ namespace game {
 
 	enum class BarrierCollisionResult : uint8_t {
 		None = 0,
+		CleanWeaveThroughGap,
 		ShatteredByDash,
 		DamagedPlayer
 	};
 
-	// Swept relative-Y overlap check between the player and a full-lane horizontal PhaseSweepBarrier.
-	constexpr BarrierCollisionResult EvaluatePhaseBarrierCollision(float prevPlayerY,
+	// Gap-aware swept relative-Y overlap check between the player and a gapped PhaseSweepBarrier.
+	constexpr BarrierCollisionResult EvaluatePhaseBarrierCollision(float prevPlayerX,
+																 float currPlayerX,
+																 float prevPlayerY,
 																 float currPlayerY,
 																 float playerHitRadius,
 																 float prevBarrierY,
 																 float currBarrierY,
 																 float barrierHalfThickness,
+																 float gapCenterX,
+																 float gapHalfWidth,
 																 bool isWarning,
 																 bool alreadyShattered,
 																 bool alreadyHitPlayer,
+																 bool alreadyWeaved,
 																 bool isDashing) noexcept {
 		if (isWarning || alreadyShattered) {
 			return BarrierCollisionResult::None;
@@ -406,6 +412,24 @@ namespace game {
 		if (dMin > hitSum || dMax < -hitSum) {
 			return BarrierCollisionResult::None;
 		}
+
+		// Estimate crossing X at the moment relative Y crosses 0 (or midpoint if already overlapping)
+		float crossFrac = 0.5f;
+		const float denom = d1 - d0;
+		if ((d0 * d1 <= 0.0f) && (denom > 1e-5f || denom < -1e-5f)) {
+			crossFrac = std::clamp(-d0 / denom, 0.0f, 1.0f);
+		} else if ((d1 < 0.0f ? -d1 : d1) < (d0 < 0.0f ? -d0 : d0)) {
+			crossFrac = 1.0f;
+		} else {
+			crossFrac = 0.0f;
+		}
+		const float crossX = prevPlayerX + (currPlayerX - prevPlayerX) * crossFrac;
+		const float safeGapHalf = std::max(0.0f, gapHalfWidth - std::max(0.0f, playerHitRadius) * 0.25f);
+		const float dxGap = (crossX >= gapCenterX) ? (crossX - gapCenterX) : (gapCenterX - crossX);
+		if (gapHalfWidth > 0.0f && dxGap <= safeGapHalf) {
+			return alreadyWeaved ? BarrierCollisionResult::None : BarrierCollisionResult::CleanWeaveThroughGap;
+		}
+
 		if (isDashing) {
 			return BarrierCollisionResult::ShatteredByDash;
 		}
@@ -413,6 +437,34 @@ namespace game {
 			return BarrierCollisionResult::None;
 		}
 		return BarrierCollisionResult::DamagedPlayer;
+	}
+
+	// Swept relative-Y overlap check between the player and a full-lane horizontal PhaseSweepBarrier.
+	constexpr BarrierCollisionResult EvaluatePhaseBarrierCollision(float prevPlayerY,
+																 float currPlayerY,
+																 float playerHitRadius,
+																 float prevBarrierY,
+																 float currBarrierY,
+																 float barrierHalfThickness,
+																 bool isWarning,
+																 bool alreadyShattered,
+																 bool alreadyHitPlayer,
+																 bool isDashing) noexcept {
+		return EvaluatePhaseBarrierCollision(0.0f,
+											 0.0f,
+											 prevPlayerY,
+											 currPlayerY,
+											 playerHitRadius,
+											 prevBarrierY,
+											 currBarrierY,
+											 barrierHalfThickness,
+											 0.0f,
+											 0.0f,
+											 isWarning,
+											 alreadyShattered,
+											 alreadyHitPlayer,
+											 false,
+											 isDashing);
 	}
 
 	constexpr BarrierCollisionResult EvaluatePhaseBarrierCollision(float playerY,
@@ -433,6 +485,63 @@ namespace game {
 											 alreadyShattered,
 											 alreadyHitPlayer,
 											 isDashing);
+	}
+
+	// Bezier Lock-On Modulation Rail helpers
+	struct BezierPoint2D {
+		float x = 0.0f;
+		float y = 0.0f;
+	};
+
+	inline constexpr float kBezierRailCompletionT = 0.92f;
+	inline constexpr float kBezierEntryRingRadius = 1.08f;
+
+	constexpr BezierPoint2D EvalCubicBezier(BezierPoint2D p0,
+											BezierPoint2D p1,
+											BezierPoint2D p2,
+											BezierPoint2D p3,
+											float t) noexcept {
+		const float u = (t < 0.0f) ? 0.0f : ((t > 1.0f) ? 1.0f : t);
+		const float inv = 1.0f - u;
+		const float inv2 = inv * inv;
+		const float u2 = u * u;
+		const float b0 = inv2 * inv;
+		const float b1 = 3.0f * inv2 * u;
+		const float b2 = 3.0f * inv * u2;
+		const float b3 = u2 * u;
+		return BezierPoint2D{
+			b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+			b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y
+		};
+	}
+
+	constexpr BezierPoint2D EvalCubicBezierTangent(BezierPoint2D p0,
+												   BezierPoint2D p1,
+												   BezierPoint2D p2,
+												   BezierPoint2D p3,
+												   float t) noexcept {
+		const float u = (t < 0.0f) ? 0.0f : ((t > 1.0f) ? 1.0f : t);
+		const float inv = 1.0f - u;
+		const float b0 = 3.0f * inv * inv;
+		const float b1 = 6.0f * inv * u;
+		const float b2 = 3.0f * u * u;
+		return BezierPoint2D{
+			b0 * (p1.x - p0.x) + b1 * (p2.x - p1.x) + b2 * (p3.x - p2.x),
+			b0 * (p1.y - p0.y) + b1 * (p2.y - p1.y) + b2 * (p3.y - p2.y)
+		};
+	}
+
+	// Rhythmic horizontal oscillation for SweepingSentinel clamped strictly inside corridor bounds.
+	inline float EvaluateSentinelSweepX(float anchorX,
+										float sweepAmp,
+										float phaseOffset,
+										float rhythmicPhaseRad,
+										float arenaHalfW,
+										float marginX = 0.72f) noexcept {
+		const float rawX = anchorX + std::sin(rhythmicPhaseRad + phaseOffset) * sweepAmp;
+		const float minX = -arenaHalfW + marginX;
+		const float maxX = arenaHalfW - marginX;
+		return std::clamp(rawX, minX, maxX);
 	}
 
 } // namespace game

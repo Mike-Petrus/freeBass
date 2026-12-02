@@ -187,6 +187,8 @@ namespace game {
 		const WireMesh& ShardWire() const noexcept { return shardWire_; }
 		const WireMesh& BoltWire() const noexcept { return boltWire_; }
 		const WireMesh& PlayerWire() const noexcept { return playerWire_; }
+		const WireMesh& ArmorPlateWire() const noexcept { return armorPlateWire_; }
+		const WireMesh& SentinelWire() const noexcept { return sentinelWire_; }
 
 		const Mesh& PlayerSolidMesh() const noexcept { return playerSolidMesh_; }
 		const Mesh& CoreCubeMesh() const noexcept { return coreCubeMesh_; }
@@ -259,6 +261,8 @@ namespace game {
 		WireMesh shardWire_{};
 		WireMesh boltWire_{};
 		WireMesh playerWire_{};
+		WireMesh armorPlateWire_{};
+		WireMesh sentinelWire_{};
 
 		Mesh playerSolidMesh_{};
 		Mesh coreCubeMesh_{};

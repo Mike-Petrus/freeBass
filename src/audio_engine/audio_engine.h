@@ -17,6 +17,12 @@ struct tsf;
 
 namespace audio {
 
+	enum class FillSpotlightType : uint8_t {
+		Drum = 0,
+		Bass,
+		GuitarLead
+	};
+
 	enum class AudioCommandType : uint8_t {
 		SetPlaying = 0,
 		SetBpm,
@@ -39,6 +45,7 @@ namespace audio {
 		SetRailModulation,
 		TriggerBarrierChoice,
 		TriggerHeavyDestroyFill,
+		TriggerSpotlightFill,
 		TriggerSignatureBreak
 	};
 
@@ -83,6 +90,7 @@ namespace audio {
 		static constexpr uint8_t kGuitarDistortionChannel = 10;  // GM 30: Distortion Guitar
 		static constexpr uint8_t kOrchMarcatoStringsChannel = 11;// GM 45: Pizzicato Strings
 		static constexpr uint8_t kOrchSynthStringsChannel = 12;  // GM 50: Synth Strings 1
+		static constexpr uint8_t kMetalBassChannel = 13;         // GM 34: Electric Bass (pick)
 		static constexpr size_t kDrumPresetCount = 4;
 
 		AudioEngine() noexcept = default;
@@ -130,6 +138,7 @@ namespace audio {
 		void SetRailModulation(bool active, float progress01) noexcept;
 		void TriggerBarrierChoice(bool dashedThrough) noexcept;
 		void TriggerHeavyDestroyFill(bool melodicFill) noexcept;
+		void TriggerSpotlightFill(FillSpotlightType type) noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,
 								  uint8_t midiNote,
@@ -153,6 +162,7 @@ namespace audio {
 			uint8_t note = 0;
 			uint32_t remainingSamples = 0;
 			bool isGuitarSynth = false;
+			bool isBassSynth = false;
 			bool active = false;
 		};
 
@@ -194,6 +204,11 @@ namespace audio {
 							 bool accent,
 							 bool palmMute,
 							 music::WobbleRate wobbleRate) noexcept;
+		void TriggerMetalBassNote(uint8_t midiNote,
+								  uint8_t velocity,
+								  uint32_t durationSamples,
+								  bool accent,
+								  bool palmMute) noexcept;
 		void TriggerOrchestralNote(uint8_t orchChannel,
 								   uint8_t midiNote,
 								   uint8_t velocity,
@@ -204,6 +219,8 @@ namespace audio {
 								   bool accent,
 								   bool useDistortion) noexcept;
 		void ChokeTsfGuitarNotes() noexcept;
+		void ChokeTsfBassNotes() noexcept;
+		void StartSpotlightFillInternal(FillSpotlightType type, bool brief) noexcept;
 		void UpdateGuitarPitchWheel(uint32_t sliceFrames) noexcept;
 		void StopAllActiveNotes() noexcept;
 		void RebuildArpChord() noexcept;
@@ -213,6 +230,7 @@ namespace audio {
 
 		tsf* synth_ = nullptr;
 		tsf* guitarSynth_ = nullptr;
+		tsf* bassSynth_ = nullptr;
 		SDL_AudioStream* stream_ = nullptr;
 		bool audioReady_ = false;
 		float tsfMixGain_ = 0.0f;
@@ -252,6 +270,11 @@ namespace audio {
 		uint8_t sigBreakBar_ = 0;
 		uint32_t sectionBarStep_ = 0;
 		uint32_t staggeredPayoffCounter_ = 0;
+		uint8_t spotlightFillStepsRemaining_ = 0;
+		uint8_t spotlightFillStepIdx_ = 0;
+		uint8_t spotlightFillPatternIdx_ = 0;
+		FillSpotlightType spotlightFillType_ = FillSpotlightType::Drum;
+		bool spotlightFillBrief_ = false;
 		TsfGuitarExpr guitarExpr_{};
 
 		std::array<ActiveNote, kMaxActiveNotes> activeNotes_{};

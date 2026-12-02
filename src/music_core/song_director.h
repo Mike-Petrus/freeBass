@@ -39,6 +39,8 @@ namespace music {
 		uint8_t progIdx = 0;
 		uint8_t breakdownIdx = 0;
 		uint8_t fillIdx = 0;
+		uint8_t bassFillIdx = 0;
+		uint8_t leadFillIdx = 0;
 		uint8_t signatureBreakIdx = 0;
 		int8_t autoOctaveShift = 0;
 		uint32_t barCounter = 0;
@@ -93,6 +95,11 @@ namespace music {
 		void QueueTurnaroundFill(bool melodicHint = false) noexcept;
 		bool ConsumeTurnaroundFill(uint8_t& outFillIdx, bool& outMelodicHint) noexcept;
 
+		uint8_t SelectNextDrumFill() noexcept;
+		uint8_t SelectNextBassFill() noexcept;
+		uint8_t SelectNextLeadFill() noexcept;
+		void ReturnToVerseAfterBreakdown(uint8_t energyHint = 2u) noexcept;
+
 		// Active pattern accessors
 		const GenrePack& ActivePack() const noexcept;
 		const DrumKitPattern& ActiveDrums() const noexcept;
@@ -101,6 +108,8 @@ namespace music {
 		const ChordProgression& ActiveProgression() const noexcept;
 		const BreakdownTemplate& ActiveBreakdown() const noexcept;
 		const GenreFillPattern& ActiveFill() const noexcept;
+		const MelodicPattern& ActiveBassFill() const noexcept;
+		const MelodicPattern& ActiveLeadFill() const noexcept;
 		const SignatureBreak& ActiveSignatureBreak() const noexcept;
 
 		const SongDirectorState& State() const noexcept { return state_; }

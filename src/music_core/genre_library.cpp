@@ -418,6 +418,46 @@ namespace music {
 				MakeStep(4, 1, 120, 1, true), MakeStep(6, 1, 118, 1), MakeStep(1, 1, 122, 1), MakeStep(0, 2, 125, 1, true)
 			});
 
+			// 3 1-Bar Bass Spotlight Fills (acid 303 slide/accent runs)
+			pack.bassFills[0] = MakeMelodic16({
+				MakeStep(0, 0, 122, 1, true), MakeStep(0, 1, 116, 1), MakeStep(1, 0, 114, 1), MakeStep(0, 0, 104, 1),
+				MakeStep(4, 0, 120, 1, true), MakeStep(0, 1, 118, 1), MakeStep(1, 1, 122, 1, true), Rest(),
+				MakeStep(0, 0, 120, 1), MakeStep(1, 0, 114, 1), MakeStep(4, 0, 122, 1, true), MakeStep(6, 0, 118, 1),
+				MakeStep(0, 1, 124, 1, true), MakeStep(1, 1, 122, 1), MakeStep(4, 1, 125, 1, true), MakeStep(0, 2, 126, 1, true)
+			});
+			pack.bassFills[1] = MakeMelodic16({
+				MakeStep(0, 0, 124, 1, true), Rest(), MakeStep(1, 0, 116, 1, true), MakeStep(0, 1, 118, 1),
+				MakeStep(4, 0, 120, 1), MakeStep(6, 0, 114, 1), MakeStep(0, 1, 122, 1, true), Rest(),
+				MakeStep(1, 1, 122, 1, true), MakeStep(0, 1, 114, 1), MakeStep(6, 0, 118, 1), MakeStep(4, 0, 120, 1, true),
+				MakeStep(3, 0, 116, 1), MakeStep(1, 0, 120, 1, true), MakeStep(0, 0, 124, 1, true), MakeStep(0, 1, 126, 1, true)
+			});
+			pack.bassFills[2] = MakeMelodic16({
+				MakeStep(0, 0, 122, 2, true), Rest(), MakeStep(0, 1, 118, 1), MakeStep(1, 1, 120, 1, true),
+				MakeStep(4, 0, 118, 1), MakeStep(4, 1, 122, 1, true), MakeStep(1, 0, 114, 1), MakeStep(0, 0, 112, 1),
+				MakeStep(0, 0, 120, 1, true), MakeStep(1, 0, 116, 1), MakeStep(3, 0, 118, 1), MakeStep(4, 0, 122, 1, true),
+				MakeStep(6, 0, 120, 1), MakeStep(0, 1, 124, 1, true), MakeStep(1, 1, 125, 1, true), MakeStep(4, 1, 127, 1, true)
+			});
+
+			// 3 1-Bar Lead Spotlight Fills (hypnotic warehouse Phrygian climbs)
+			pack.leadFills[0] = MakeMelodic16({
+				MakeStep(0, 1, 116, 1, true), MakeStep(1, 1, 110, 1), MakeStep(4, 1, 118, 1, true), Rest(),
+				MakeStep(1, 1, 112, 1), MakeStep(4, 1, 116, 1), MakeStep(6, 1, 120, 1, true), MakeStep(0, 2, 122, 1),
+				MakeStep(1, 2, 124, 1, true), MakeStep(0, 2, 116, 1), MakeStep(6, 1, 114, 1), MakeStep(4, 1, 118, 1, true),
+				MakeStep(1, 1, 120, 1), MakeStep(4, 1, 122, 1), MakeStep(6, 1, 124, 1), MakeStep(0, 2, 126, 1, true)
+			});
+			pack.leadFills[1] = MakeMelodic16({
+				MakeStep(4, 1, 118, 1, true), MakeStep(5, 1, 114, 1), MakeStep(4, 1, 112, 1), MakeStep(1, 1, 118, 1, true),
+				MakeStep(0, 1, 114, 1), Rest(), MakeStep(1, 1, 116, 1), MakeStep(4, 1, 120, 1, true),
+				MakeStep(0, 2, 122, 1, true), MakeStep(1, 2, 124, 1, true), MakeStep(4, 2, 125, 1, true), MakeStep(1, 2, 118, 1),
+				MakeStep(0, 2, 122, 1), MakeStep(6, 1, 118, 1), MakeStep(1, 1, 122, 1, true), MakeStep(0, 2, 126, 2, true)
+			});
+			pack.leadFills[2] = MakeMelodic16({
+				MakeStep(0, 0, 112, 1, true), MakeStep(1, 0, 110, 1), MakeStep(4, 0, 114, 1), MakeStep(0, 1, 118, 1, true),
+				MakeStep(1, 1, 116, 1), MakeStep(4, 1, 120, 1, true), MakeStep(6, 1, 118, 1), MakeStep(0, 2, 122, 1),
+				MakeStep(1, 2, 124, 1, true), MakeStep(4, 2, 126, 1, true), MakeStep(1, 2, 120, 1), MakeStep(0, 2, 118, 1),
+				MakeStep(6, 1, 118, 1), MakeStep(4, 1, 122, 1, true), MakeStep(1, 2, 124, 1), MakeStep(0, 2, 126, 1, true)
+			});
+
 			// 3 Breakdowns
 			pack.breakdowns[0].tension = pack.sections[static_cast<size_t>(SongSection::BreakdownTension)];
 			pack.breakdowns[0].drop = pack.sections[static_cast<size_t>(SongSection::BreakdownDrop)];
@@ -835,6 +875,46 @@ namespace music {
 				MakeStep(5, 0, 112, 1), MakeStep(6, 0, 114, 1), MakeStep(0, 1, 118, 1, true), MakeStep(4, 1, 120, 1, true)
 			});
 
+			// 3 1-Bar Bass Spotlight Fills (groovy octave-skipping fills)
+			pack.bassFills[0] = MakeMelodic16({
+				MakeStep(0, 0, 116, 1, true), MakeStep(0, 1, 114, 1), Rest(), MakeStep(2, 0, 108, 1),
+				MakeStep(4, 0, 116, 1, true), MakeStep(4, 1, 114, 1), MakeStep(2, 1, 110, 1), Rest(),
+				MakeStep(5, 0, 114, 1), MakeStep(6, 0, 116, 1, true), MakeStep(0, 1, 118, 1), MakeStep(2, 1, 120, 1, true),
+				MakeStep(4, 1, 122, 1, true), MakeStep(2, 1, 116, 1), MakeStep(0, 1, 120, 1), MakeStep(4, 0, 122, 1, true)
+			});
+			pack.bassFills[1] = MakeMelodic16({
+				MakeStep(0, 0, 118, 2, true), Rest(), MakeStep(0, 1, 114, 1), MakeStep(2, 0, 110, 1),
+				MakeStep(4, 0, 116, 1, true), MakeStep(5, 0, 114, 1), MakeStep(6, 0, 118, 1, true), Rest(),
+				MakeStep(0, 1, 120, 1, true), MakeStep(6, 0, 112, 1), MakeStep(4, 0, 114, 1), MakeStep(2, 0, 112, 1),
+				MakeStep(4, 0, 118, 1, true), MakeStep(5, 0, 120, 1), MakeStep(6, 0, 122, 1, true), MakeStep(0, 1, 124, 1, true)
+			});
+			pack.bassFills[2] = MakeMelodic16({
+				MakeStep(0, 0, 116, 1, true), MakeStep(2, 0, 110, 1), MakeStep(4, 0, 114, 1), MakeStep(0, 1, 118, 1, true),
+				Rest(), MakeStep(6, 0, 112, 1), MakeStep(4, 0, 114, 1), MakeStep(2, 0, 110, 1),
+				MakeStep(0, 0, 118, 1, true), MakeStep(2, 0, 114, 1), MakeStep(4, 0, 118, 1), MakeStep(5, 0, 120, 1, true),
+				MakeStep(6, 0, 120, 1), MakeStep(0, 1, 122, 1, true), MakeStep(2, 1, 122, 1), MakeStep(4, 1, 124, 1, true)
+			});
+
+			// 3 1-Bar Lead Spotlight Fills (soaring euphoric synth lead cascades)
+			pack.leadFills[0] = MakeMelodic16({
+				MakeStep(0, 1, 112, 1, true), MakeStep(2, 1, 110, 1), MakeStep(4, 1, 116, 1, true), MakeStep(6, 1, 114, 1),
+				MakeStep(0, 2, 120, 2, true), Rest(), MakeStep(4, 1, 114, 1), MakeStep(2, 1, 112, 1),
+				MakeStep(4, 1, 116, 1, true), MakeStep(6, 1, 118, 1), MakeStep(0, 2, 122, 1, true), MakeStep(2, 2, 124, 1, true),
+				MakeStep(4, 2, 124, 1, true), MakeStep(2, 2, 118, 1), MakeStep(0, 2, 122, 1), MakeStep(4, 1, 124, 2, true)
+			});
+			pack.leadFills[1] = MakeMelodic16({
+				MakeStep(4, 1, 114, 1, true), MakeStep(2, 1, 110, 1), MakeStep(0, 1, 112, 1), MakeStep(4, 1, 118, 1, true),
+				MakeStep(6, 1, 116, 1), MakeStep(0, 2, 120, 1, true), Rest(), MakeStep(6, 1, 114, 1),
+				MakeStep(4, 1, 116, 1), MakeStep(5, 1, 118, 1, true), MakeStep(6, 1, 120, 1), MakeStep(0, 2, 122, 1, true),
+				MakeStep(2, 2, 124, 1, true), MakeStep(0, 2, 120, 1), MakeStep(6, 1, 118, 1), MakeStep(0, 2, 124, 2, true)
+			});
+			pack.leadFills[2] = MakeMelodic16({
+				MakeStep(0, 1, 114, 1, true), MakeStep(4, 1, 116, 1), MakeStep(2, 1, 112, 1), MakeStep(6, 1, 118, 1, true),
+				MakeStep(4, 1, 114, 1), MakeStep(0, 2, 120, 1, true), MakeStep(6, 1, 114, 1), MakeStep(2, 2, 122, 1, true),
+				MakeStep(0, 2, 118, 1), MakeStep(4, 1, 116, 1), MakeStep(6, 1, 120, 1, true), MakeStep(0, 2, 122, 1),
+				MakeStep(2, 2, 124, 1, true), MakeStep(4, 2, 125, 1, true), MakeStep(2, 2, 120, 1), MakeStep(0, 2, 124, 2, true)
+			});
+
 			// 3 Breakdowns
 			pack.breakdowns[0].tension = pack.sections[static_cast<size_t>(SongSection::BreakdownTension)];
 			pack.breakdowns[0].drop = pack.sections[static_cast<size_t>(SongSection::BreakdownDrop)];
@@ -1233,6 +1313,46 @@ namespace music {
 				MakeStep(6, 0, 124, 2, true, false, WobbleRate::Eighth), Rest(), MakeStep(1, 0, 126, 2, true, false, WobbleRate::Sixteenth), Rest()
 			});
 
+			// 3 1-Bar Bass Spotlight Fills (wobble chop & LFO rate switch runs)
+			pack.bassFills[0] = MakeMelodic16({
+				MakeStep(0, 0, 125, 2, true, false, WobbleRate::Eighth), Rest(), MakeStep(1, 0, 122, 2, true, false, WobbleRate::EighthTriplet), Rest(),
+				MakeStep(4, 0, 124, 2, true, false, WobbleRate::Sixteenth), Rest(), MakeStep(0, 1, 122, 2, true, false, WobbleRate::Sixteenth), Rest(),
+				MakeStep(1, 0, 124, 2, true, false, WobbleRate::EighthTriplet), Rest(), MakeStep(6, 0, 120, 2, true, false, WobbleRate::Eighth), Rest(),
+				MakeStep(0, 0, 126, 2, true, false, WobbleRate::Sixteenth), Rest(), MakeStep(1, 0, 127, 2, true, false, WobbleRate::Sixteenth), Rest()
+			});
+			pack.bassFills[1] = MakeMelodic16({
+				MakeStep(0, 0, 124, 3, true, false, WobbleRate::Quarter), Rest(), Rest(), MakeStep(4, 0, 122, 1, true, false, WobbleRate::Sixteenth),
+				MakeStep(1, 0, 124, 2, true, false, WobbleRate::Eighth), Rest(), MakeStep(0, 1, 124, 2, true, false, WobbleRate::EighthTriplet), Rest(),
+				MakeStep(6, 0, 122, 2, true, false, WobbleRate::Sixteenth), Rest(), MakeStep(4, 0, 124, 2, true, false, WobbleRate::Sixteenth), Rest(),
+				MakeStep(1, 0, 126, 2, true, false, WobbleRate::EighthTriplet), Rest(), MakeStep(0, 0, 127, 2, true, false, WobbleRate::Sixteenth), Rest()
+			});
+			pack.bassFills[2] = MakeMelodic16({
+				MakeStep(0, 0, 126, 2, true, false, WobbleRate::Sixteenth), Rest(), MakeStep(0, 1, 122, 1, true, false, WobbleRate::Sixteenth), MakeStep(1, 0, 120, 1, false, false, WobbleRate::Eighth),
+				MakeStep(4, 0, 124, 2, true, false, WobbleRate::EighthTriplet), Rest(), MakeStep(6, 0, 122, 2, true, false, WobbleRate::Eighth), Rest(),
+				MakeStep(0, 0, 125, 2, true, false, WobbleRate::Sixteenth), Rest(), MakeStep(1, 0, 124, 2, true, false, WobbleRate::Sixteenth), Rest(),
+				MakeStep(4, 0, 126, 2, true, false, WobbleRate::EighthTriplet), Rest(), MakeStep(0, 1, 127, 2, true, false, WobbleRate::Sixteenth), Rest()
+			});
+
+			// 3 1-Bar Lead Spotlight Fills (screeching metallic synth runs)
+			pack.leadFills[0] = MakeMelodic16({
+				MakeStep(0, 1, 118, 1, true), MakeStep(1, 1, 116, 1), MakeStep(4, 1, 122, 1, true), Rest(),
+				MakeStep(0, 2, 124, 2, true), Rest(), MakeStep(6, 1, 118, 1), MakeStep(4, 1, 116, 1),
+				MakeStep(1, 1, 120, 1, true), MakeStep(4, 1, 122, 1), MakeStep(0, 2, 124, 1, true), MakeStep(1, 2, 126, 1, true),
+				MakeStep(4, 2, 126, 1, true), MakeStep(1, 2, 120, 1), MakeStep(0, 2, 124, 1), MakeStep(1, 2, 127, 2, true)
+			});
+			pack.leadFills[1] = MakeMelodic16({
+				MakeStep(1, 2, 122, 1, true), MakeStep(0, 2, 116, 1), MakeStep(6, 1, 114, 1), MakeStep(4, 1, 120, 1, true),
+				MakeStep(1, 1, 116, 1), Rest(), MakeStep(4, 1, 118, 1), MakeStep(6, 1, 122, 1, true),
+				MakeStep(0, 2, 124, 1, true), MakeStep(1, 2, 122, 1), MakeStep(4, 2, 126, 1, true), MakeStep(1, 2, 120, 1),
+				MakeStep(0, 2, 124, 1, true), MakeStep(6, 1, 120, 1), MakeStep(1, 2, 125, 1), MakeStep(0, 2, 127, 2, true)
+			});
+			pack.leadFills[2] = MakeMelodic16({
+				MakeStep(0, 1, 118, 1, true), MakeStep(4, 1, 120, 1), MakeStep(1, 1, 116, 1), MakeStep(6, 1, 122, 1, true),
+				MakeStep(4, 1, 118, 1), MakeStep(0, 2, 124, 1, true), MakeStep(1, 2, 122, 1), Rest(),
+				MakeStep(4, 1, 120, 1, true), MakeStep(6, 1, 122, 1), MakeStep(0, 2, 124, 1, true), MakeStep(1, 2, 126, 1, true),
+				MakeStep(0, 2, 122, 1), MakeStep(4, 2, 126, 1, true), MakeStep(1, 2, 125, 1), MakeStep(0, 2, 127, 2, true)
+			});
+
 			// 3 Breakdowns
 			pack.breakdowns[0].tension = pack.sections[static_cast<size_t>(SongSection::BreakdownTension)];
 			pack.breakdowns[0].drop = pack.sections[static_cast<size_t>(SongSection::BreakdownDrop)];
@@ -1589,11 +1709,13 @@ namespace music {
 				MakeStep(5, 1, 106, 1, true), MakeStep(4, 1, 100, 1), MakeStep(1, 1, 102, 1), MakeStep(0, 1, 106, 1)
 			});
 
-			// 3 Fills
-			pack.fills[0].drums = MakeKit3(
-				MakeDrumTrack16(kKick,  { 126, 112, 122, 112, 124, 0, 120, 112, 124, 114, 122, 114, 126, 116, 126, 118 }),
-				MakeDrumTrack16(kSnare, { 0, 0, 0, 0, 124, 0, 0, 0, 0, 0, 108, 0, 114, 118, 124, 127 }),
-				MakeDrumTrack16(kCrash, { 118, 0, 0, 0, 0, 0, 0, 0, 114, 0, 0, 0, 0, 0, 0, 0 })
+			// 3 Fills (with tom cascades, rapid 16th double-bass runs, & china punctuation)
+			pack.fills[0].drums = MakeKit5(
+				MakeDrumTrack16(kKick,    { 126, 114, 122, 114, 124, 112, 122, 114, 126, 116, 124, 116, 127, 118, 127, 120 }),
+				MakeDrumTrack16(kSnare,   { 0, 0, 0, 0, 126, 0, 0, 0, 122, 0, 116, 0, 120, 124, 126, 127 }),
+				MakeDrumTrack16(kHighTom, { 0, 0, 0, 0, 0, 0, 114, 118, 0, 0, 0, 0, 0, 0, 0, 0 }),
+				MakeDrumTrack16(kMidTom,  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 116, 0, 120, 0, 0, 0, 0 }),
+				MakeDrumTrack16(kChina,   { 120, 0, 0, 0, 0, 0, 0, 0, 118, 0, 0, 0, 0, 0, 0, 0 })
 			);
 			pack.fills[0].riff = MakeMelodic16({
 				MakeStep(0, 0, 124, 1, true,  true), MakeStep(0, 0, 112, 1, false, true), MakeStep(0, 0, 118, 1, true,  true), MakeStep(1, 0, 124, 1, true,  false),
@@ -1601,10 +1723,12 @@ namespace music {
 				MakeStep(0, 0, 120, 1, true,  true), MakeStep(1, 0, 122, 1, true,  false), MakeStep(3, 0, 124, 1, true,  false), MakeStep(4, 0, 124, 1, true,  false),
 				MakeStep(5, 0, 125, 1, true,  false), MakeStep(6, 0, 125, 1, true,  false), MakeStep(0, 1, 126, 1, true,  false), MakeStep(1, 1, 127, 1, true,  false)
 			});
-			pack.fills[1].drums = MakeKit3(
-				MakeDrumTrack16(kKick,  { 126, 0, 118, 112, 0, 0, 120, 0, 124, 114, 0, 120, 0, 0, 124, 0 }),
-				MakeDrumTrack16(kSnare, { 0, 0, 0, 0, 126, 0, 0, 108, 0, 0, 122, 0, 124, 120, 124, 127 }),
-				MakeDrumTrack16(kCrash, { 120, 0, 0, 0, 0, 0, 0, 0, 116, 0, 0, 0, 118, 0, 0, 0 })
+			pack.fills[1].drums = MakeKit5(
+				MakeDrumTrack16(kKick,    { 126, 112, 120, 114, 124, 0, 122, 114, 126, 116, 124, 116, 127, 118, 127, 120 }),
+				MakeDrumTrack16(kSnare,   { 0, 0, 0, 0, 126, 0, 0, 112, 0, 0, 0, 0, 124, 0, 126, 127 }),
+				MakeDrumTrack16(kHighTom, { 0, 0, 0, 0, 0, 0, 0, 0, 118, 114, 0, 0, 0, 0, 0, 0 }),
+				MakeDrumTrack16(kLowTom,  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 120, 118, 0, 122, 0, 0 }),
+				MakeDrumTrack16(kCrash,   { 120, 0, 0, 0, 0, 0, 0, 0, 116, 0, 0, 0, 118, 0, 0, 0 })
 			);
 			pack.fills[1].riff = MakeMelodic16({
 				MakeStep(0, 0, 124, 1, true, true), Rest(), MakeStep(0, 0, 118, 1, true, true), MakeStep(0, 0, 112, 1, false, true),
@@ -1612,16 +1736,58 @@ namespace music {
 				MakeStep(3, 0, 124, 1, true, false), MakeStep(1, 0, 124, 1, true, false), MakeStep(0, 0, 122, 1, true, true), MakeStep(0, 0, 114, 1, false, true),
 				MakeStep(1, 0, 126, 2, true, false), Rest(), MakeStep(0, 0, 127, 2, true, false), Rest()
 			});
-			pack.fills[2].drums = MakeKit3(
-				MakeDrumTrack16(kKick,  { 127, 112, 0, 120, 124, 0, 116, 110, 126, 0, 118, 112, 0, 0, 126, 118 }),
-				MakeDrumTrack16(kSnare, { 0, 0, 110, 0, 126, 0, 0, 0, 0, 116, 0, 0, 124, 118, 124, 127 }),
-				MakeDrumTrack16(kCrash, { 120, 0, 0, 0, 0, 0, 0, 0, 116, 0, 0, 0, 0, 0, 0, 0 })
+			pack.fills[2].drums = MakeKit5(
+				MakeDrumTrack16(kKick,    { 127, 114, 120, 116, 126, 112, 122, 114, 126, 116, 124, 118, 127, 118, 127, 120 }),
+				MakeDrumTrack16(kSnare,   { 0, 0, 114, 0, 126, 0, 0, 0, 122, 0, 0, 0, 126, 0, 126, 127 }),
+				MakeDrumTrack16(kMidTom,  { 0, 0, 0, 0, 0, 0, 116, 114, 0, 118, 0, 0, 0, 0, 0, 0 }),
+				MakeDrumTrack16(kLowTom,  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 120, 122, 0, 124, 0, 0 }),
+				MakeDrumTrack16(kChina,   { 122, 0, 0, 0, 0, 0, 0, 0, 118, 0, 0, 0, 0, 0, 0, 0 })
 			);
 			pack.fills[2].riff = MakeMelodic16({
 				MakeStep(0, 0, 124, 1, true, true), MakeStep(0, 0, 114, 1, false, true), MakeStep(1, 0, 124, 2, true, false), Rest(),
 				MakeStep(0, 0, 120, 1, true, true), MakeStep(3, 0, 124, 1, true, false), MakeStep(4, 0, 124, 2, true, false), Rest(),
 				MakeStep(0, 0, 122, 1, true, true), MakeStep(1, 0, 122, 1, false, false), MakeStep(4, 0, 124, 1, true, false), MakeStep(5, 0, 124, 1, true, false),
 				MakeStep(6, 0, 126, 2, true, false), Rest(), MakeStep(0, 1, 127, 2, true, false), Rest()
+			});
+
+			// 3 1-Bar Bass Spotlight Fills (gritty growl electric bass solo runs)
+			pack.bassFills[0] = MakeMelodic16({
+				MakeStep(0, 0, 124, 1, true, false), MakeStep(0, 0, 114, 1, false, true), MakeStep(1, 0, 122, 1, true, false), MakeStep(3, 0, 120, 1, false, false),
+				MakeStep(4, 0, 124, 1, true, false), MakeStep(0, 0, 116, 1, false, true), MakeStep(6, 0, 122, 1, true, false), MakeStep(4, 0, 118, 1, false, false),
+				MakeStep(0, 1, 126, 1, true, false), MakeStep(6, 0, 120, 1, false, false), MakeStep(4, 0, 122, 1, true, false), MakeStep(3, 0, 120, 1, false, false),
+				MakeStep(1, 0, 124, 1, true, false), MakeStep(0, 0, 120, 1, false, true), MakeStep(1, 0, 126, 1, true, false), MakeStep(0, 0, 127, 2, true, false)
+			});
+			pack.bassFills[1] = MakeMelodic16({
+				MakeStep(0, 0, 126, 1, true, false), MakeStep(4, 0, 120, 1, false, false), MakeStep(0, 1, 124, 1, true, false), Rest(),
+				MakeStep(6, 0, 122, 1, true, false), MakeStep(4, 0, 118, 1, false, false), MakeStep(1, 0, 124, 1, true, false), MakeStep(0, 0, 116, 1, false, true),
+				MakeStep(0, 0, 122, 1, true, true), MakeStep(1, 0, 122, 1, false, false), MakeStep(3, 0, 124, 1, true, false), MakeStep(4, 0, 124, 1, false, false),
+				MakeStep(6, 0, 126, 1, true, false), MakeStep(0, 1, 126, 1, true, false), MakeStep(1, 1, 127, 1, true, false), MakeStep(0, 1, 127, 2, true, false)
+			});
+			pack.bassFills[2] = MakeMelodic16({
+				MakeStep(0, 0, 124, 1, true, true), MakeStep(0, 0, 114, 1, false, true), MakeStep(0, 1, 124, 1, true, false), MakeStep(1, 1, 122, 1, false, false),
+				MakeStep(0, 1, 120, 1, false, false), MakeStep(6, 0, 122, 1, true, false), MakeStep(4, 0, 124, 1, true, false), Rest(),
+				MakeStep(3, 0, 122, 1, true, false), MakeStep(4, 0, 124, 1, false, false), MakeStep(5, 0, 124, 1, true, false), MakeStep(6, 0, 126, 1, true, false),
+				MakeStep(4, 0, 122, 1, false, false), MakeStep(1, 0, 124, 1, true, false), MakeStep(0, 0, 126, 1, true, false), MakeStep(0, 1, 127, 2, true, false)
+			});
+
+			// 3 1-Bar Guitar/Lead Spotlight Fills (blazing Phrygian metal shred runs)
+			pack.leadFills[0] = MakeMelodic16({
+				MakeStep(0, 1, 120, 1, true), MakeStep(1, 1, 116, 1), MakeStep(3, 1, 118, 1), MakeStep(4, 1, 122, 1, true),
+				MakeStep(6, 1, 120, 1), MakeStep(0, 2, 124, 1, true), MakeStep(1, 2, 126, 1, true), MakeStep(0, 2, 120, 1),
+				MakeStep(6, 1, 118, 1), MakeStep(4, 1, 122, 1, true), MakeStep(3, 1, 118, 1), MakeStep(1, 1, 120, 1),
+				MakeStep(4, 1, 124, 1, true), MakeStep(6, 1, 124, 1), MakeStep(1, 2, 126, 1, true), MakeStep(0, 2, 127, 2, true)
+			});
+			pack.leadFills[1] = MakeMelodic16({
+				MakeStep(0, 2, 124, 1, true), MakeStep(6, 1, 118, 1), MakeStep(4, 1, 120, 1), MakeStep(3, 1, 116, 1),
+				MakeStep(1, 1, 120, 1, true), MakeStep(0, 1, 116, 1), MakeStep(1, 1, 120, 1), MakeStep(4, 1, 122, 1, true),
+				MakeStep(5, 1, 120, 1), MakeStep(4, 1, 118, 1), MakeStep(6, 1, 124, 1, true), MakeStep(0, 2, 124, 1),
+				MakeStep(1, 2, 126, 1, true), MakeStep(4, 2, 127, 1, true), MakeStep(1, 2, 122, 1), MakeStep(0, 2, 127, 2, true)
+			});
+			pack.leadFills[2] = MakeMelodic16({
+				MakeStep(4, 1, 122, 1, true), MakeStep(5, 1, 118, 1), MakeStep(4, 1, 116, 1), MakeStep(1, 1, 120, 1, true),
+				MakeStep(3, 1, 120, 1), MakeStep(4, 1, 122, 1, true), MakeStep(6, 1, 124, 1), MakeStep(4, 1, 118, 1),
+				MakeStep(0, 2, 124, 1, true), MakeStep(1, 2, 124, 1), MakeStep(3, 2, 126, 1, true), MakeStep(1, 2, 120, 1),
+				MakeStep(0, 2, 124, 1, true), MakeStep(6, 1, 122, 1), MakeStep(1, 2, 126, 1, true), MakeStep(0, 2, 127, 2, true)
 			});
 
 			// 3 Breakdowns
@@ -1930,11 +2096,13 @@ namespace music {
 				MakeStep(4, 1, 106, 1, true), MakeStep(6, 0, 102, 1), MakeStep(0, 1, 106, 1), MakeStep(4, 1, 110, 1, true)
 			});
 
-			// 3 Fills
-			pack.fills[0].drums = MakeKit3(
-				MakeDrumTrack16(kKick,  { 127, 114, 122, 114, 126, 0, 122, 114, 126, 116, 124, 116, 127, 118, 127, 120 }),
-				MakeDrumTrack16(kSnare, { 0, 0, 0, 0, 126, 0, 0, 0, 0, 0, 112, 0, 118, 122, 125, 127 }),
-				MakeDrumTrack16(kCrash, { 120, 0, 0, 0, 0, 0, 0, 0, 116, 0, 0, 0, 0, 0, 0, 0 })
+			// 3 Fills (symphonic double-bass runs, tom cascades & china accents)
+			pack.fills[0].drums = MakeKit5(
+				MakeDrumTrack16(kKick,    { 127, 116, 122, 116, 126, 114, 122, 116, 126, 116, 124, 118, 127, 118, 127, 120 }),
+				MakeDrumTrack16(kSnare,   { 0, 0, 0, 0, 126, 0, 0, 0, 122, 0, 0, 0, 122, 124, 126, 127 }),
+				MakeDrumTrack16(kHighTom, { 0, 0, 0, 0, 0, 0, 116, 118, 0, 0, 0, 0, 0, 0, 0, 0 }),
+				MakeDrumTrack16(kMidTom,  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 118, 120, 0, 0, 0, 0, 0 }),
+				MakeDrumTrack16(kChina,   { 122, 0, 0, 0, 0, 0, 0, 0, 118, 0, 0, 0, 0, 0, 0, 0 })
 			);
 			pack.fills[0].riff = MakeMelodic16({
 				MakeStep(0, 0, 124, 1, true, true), MakeStep(0, 0, 114, 1, false, true), MakeStep(4, 0, 122, 1, true, false), MakeStep(5, 0, 124, 1, true, false),
@@ -1942,10 +2110,12 @@ namespace music {
 				MakeStep(0, 1, 124, 1, true, false), MakeStep(2, 1, 124, 1, false, false), MakeStep(4, 1, 126, 1, true, false), MakeStep(5, 1, 126, 1, true, false),
 				MakeStep(6, 1, 127, 1, true, false), MakeStep(5, 1, 125, 1, false, false), MakeStep(6, 1, 127, 1, true, false), MakeStep(0, 2, 127, 1, true, false)
 			});
-			pack.fills[1].drums = MakeKit3(
-				MakeDrumTrack16(kKick,  { 127, 0, 118, 0, 124, 0, 0, 0, 126, 114, 122, 114, 126, 116, 126, 0 }),
-				MakeDrumTrack16(kSnare, { 0, 0, 0, 0, 126, 0, 110, 0, 0, 0, 0, 114, 120, 122, 125, 127 }),
-				MakeDrumTrack16(kCrash, { 120, 0, 0, 0, 0, 0, 0, 0, 118, 0, 0, 0, 118, 0, 0, 0 })
+			pack.fills[1].drums = MakeKit5(
+				MakeDrumTrack16(kKick,    { 127, 114, 120, 114, 126, 114, 122, 116, 126, 116, 124, 116, 127, 118, 127, 120 }),
+				MakeDrumTrack16(kSnare,   { 0, 0, 0, 0, 126, 0, 114, 0, 0, 0, 0, 118, 124, 0, 126, 127 }),
+				MakeDrumTrack16(kHighTom, { 0, 0, 0, 0, 0, 0, 0, 0, 118, 120, 0, 0, 0, 0, 0, 0 }),
+				MakeDrumTrack16(kLowTom,  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 122, 0, 0, 124, 0, 0 }),
+				MakeDrumTrack16(kCrash,   { 120, 0, 0, 0, 0, 0, 0, 0, 118, 0, 0, 0, 118, 0, 0, 0 })
 			);
 			pack.fills[1].riff = MakeMelodic16({
 				MakeStep(0, 0, 124, 2, true, false), Rest(), MakeStep(6, 0, 122, 1, true, false), MakeStep(5, 0, 120, 1, false, false),
@@ -1953,16 +2123,58 @@ namespace music {
 				MakeStep(0, 0, 122, 1, true, true), MakeStep(4, 0, 124, 1, true, false), MakeStep(5, 0, 124, 1, true, false), MakeStep(6, 0, 126, 1, true, false),
 				MakeStep(0, 1, 126, 2, true, false), Rest(), MakeStep(6, 0, 127, 2, true, false), Rest()
 			});
-			pack.fills[2].drums = MakeKit3(
-				MakeDrumTrack16(kKick,  { 127, 114, 0, 122, 0, 0, 124, 114, 0, 120, 0, 122, 126, 0, 126, 118 }),
-				MakeDrumTrack16(kSnare, { 0, 0, 0, 0, 126, 0, 0, 0, 124, 0, 124, 0, 126, 120, 126, 127 }),
-				MakeDrumTrack16(kCrash, { 120, 0, 0, 0, 114, 0, 0, 0, 116, 0, 0, 0, 0, 0, 0, 0 })
+			pack.fills[2].drums = MakeKit5(
+				MakeDrumTrack16(kKick,    { 127, 114, 120, 122, 126, 114, 124, 116, 126, 118, 124, 118, 126, 118, 127, 120 }),
+				MakeDrumTrack16(kSnare,   { 0, 0, 0, 0, 126, 0, 0, 0, 124, 0, 124, 0, 126, 0, 126, 127 }),
+				MakeDrumTrack16(kMidTom,  { 0, 0, 0, 0, 0, 0, 118, 116, 0, 120, 0, 0, 0, 0, 0, 0 }),
+				MakeDrumTrack16(kLowTom,  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 122, 0, 124, 0, 0 }),
+				MakeDrumTrack16(kChina,   { 122, 0, 0, 0, 114, 0, 0, 0, 118, 0, 0, 0, 0, 0, 0, 0 })
 			);
 			pack.fills[2].riff = MakeMelodic16({
 				MakeStep(0, 0, 124, 1, true, true), MakeStep(4, 0, 124, 1, true, false), MakeStep(5, 0, 122, 1, false, false), MakeStep(6, 0, 126, 1, true, false),
 				MakeStep(0, 1, 124, 2, true, false), Rest(), MakeStep(5, 0, 122, 1, true, false), MakeStep(4, 0, 120, 1, false, false),
 				MakeStep(2, 0, 122, 1, true, false), MakeStep(4, 0, 124, 1, true, false), MakeStep(5, 0, 124, 1, true, false), MakeStep(6, 0, 126, 1, true, false),
 				MakeStep(4, 1, 126, 1, true, false), MakeStep(5, 1, 126, 1, true, false), MakeStep(6, 1, 127, 1, true, false), MakeStep(0, 2, 127, 1, true, false)
+			});
+
+			// 3 1-Bar Bass Spotlight Fills (neoclassical Harmonic Minor galloping bass solos)
+			pack.bassFills[0] = MakeMelodic16({
+				MakeStep(0, 0, 124, 1, true, false), MakeStep(2, 0, 118, 1, false, false), MakeStep(4, 0, 122, 1, true, false), MakeStep(5, 0, 120, 1, false, false),
+				MakeStep(6, 0, 124, 1, true, false), MakeStep(0, 1, 122, 1, false, false), MakeStep(5, 0, 120, 1, true, false), MakeStep(4, 0, 118, 1, false, false),
+				MakeStep(2, 0, 120, 1, true, false), MakeStep(4, 0, 122, 1, false, false), MakeStep(5, 0, 124, 1, true, false), MakeStep(6, 0, 125, 1, false, false),
+				MakeStep(0, 1, 126, 1, true, false), MakeStep(6, 0, 122, 1, false, false), MakeStep(5, 0, 124, 1, true, false), MakeStep(4, 0, 127, 2, true, false)
+			});
+			pack.bassFills[1] = MakeMelodic16({
+				MakeStep(0, 0, 126, 1, true, false), MakeStep(0, 0, 116, 1, false, true), MakeStep(4, 0, 122, 1, true, false), MakeStep(0, 1, 124, 1, true, false),
+				MakeStep(6, 0, 122, 1, true, false), MakeStep(5, 0, 120, 1, false, false), MakeStep(4, 0, 124, 1, true, false), MakeStep(2, 0, 118, 1, false, false),
+				MakeStep(0, 0, 122, 1, true, true), MakeStep(2, 0, 120, 1, false, false), MakeStep(4, 0, 124, 1, true, false), MakeStep(6, 0, 125, 1, true, false),
+				MakeStep(0, 1, 126, 1, true, false), MakeStep(2, 1, 126, 1, true, false), MakeStep(4, 1, 127, 1, true, false), MakeStep(0, 1, 127, 2, true, false)
+			});
+			pack.bassFills[2] = MakeMelodic16({
+				MakeStep(4, 0, 124, 1, true, false), MakeStep(5, 0, 120, 1, false, false), MakeStep(6, 0, 124, 1, true, false), MakeStep(0, 1, 124, 1, true, false),
+				MakeStep(2, 1, 122, 1, false, false), MakeStep(0, 1, 120, 1, false, false), MakeStep(6, 0, 124, 1, true, false), MakeStep(4, 0, 118, 1, false, false),
+				MakeStep(5, 0, 122, 1, true, false), MakeStep(6, 0, 124, 1, false, false), MakeStep(4, 0, 122, 1, true, false), MakeStep(2, 0, 120, 1, false, false),
+				MakeStep(0, 0, 124, 1, true, false), MakeStep(4, 0, 124, 1, true, false), MakeStep(6, 0, 126, 1, true, false), MakeStep(0, 1, 127, 2, true, false)
+			});
+
+			// 3 1-Bar Guitar/Lead Spotlight Fills (virtuosic Harmonic Minor sweep-arpeggio fills)
+			pack.leadFills[0] = MakeMelodic16({
+				MakeStep(0, 1, 120, 1, true), MakeStep(2, 1, 118, 1), MakeStep(4, 1, 122, 1, true), MakeStep(6, 1, 120, 1),
+				MakeStep(0, 2, 124, 1, true), MakeStep(2, 2, 126, 1, true), MakeStep(0, 2, 120, 1), MakeStep(6, 1, 118, 1),
+				MakeStep(4, 1, 122, 1, true), MakeStep(5, 1, 120, 1), MakeStep(6, 1, 124, 1, true), MakeStep(0, 2, 124, 1),
+				MakeStep(2, 2, 126, 1, true), MakeStep(4, 2, 127, 1, true), MakeStep(6, 1, 124, 1), MakeStep(0, 2, 127, 2, true)
+			});
+			pack.leadFills[1] = MakeMelodic16({
+				MakeStep(4, 1, 122, 1, true), MakeStep(6, 1, 120, 1), MakeStep(0, 2, 124, 1, true), MakeStep(2, 2, 124, 1),
+				MakeStep(4, 2, 126, 1, true), MakeStep(2, 2, 120, 1), MakeStep(0, 2, 122, 1), MakeStep(6, 1, 120, 1),
+				MakeStep(5, 1, 122, 1, true), MakeStep(4, 1, 120, 1), MakeStep(2, 1, 118, 1), MakeStep(4, 1, 122, 1, true),
+				MakeStep(5, 1, 124, 1), MakeStep(6, 1, 126, 1, true), MakeStep(0, 2, 126, 1, true), MakeStep(4, 2, 127, 2, true)
+			});
+			pack.leadFills[2] = MakeMelodic16({
+				MakeStep(0, 2, 124, 1, true), MakeStep(6, 1, 118, 1), MakeStep(5, 1, 120, 1), MakeStep(4, 1, 122, 1, true),
+				MakeStep(2, 1, 118, 1), MakeStep(0, 1, 118, 1), MakeStep(2, 1, 120, 1), MakeStep(4, 1, 122, 1, true),
+				MakeStep(5, 1, 122, 1), MakeStep(6, 1, 124, 1, true), MakeStep(0, 2, 124, 1), MakeStep(2, 2, 126, 1, true),
+				MakeStep(4, 2, 126, 1, true), MakeStep(5, 2, 127, 1, true), MakeStep(6, 1, 124, 1), MakeStep(0, 2, 127, 2, true)
 			});
 
 			// 3 Breakdowns
@@ -2191,6 +2403,14 @@ namespace music {
 
 	const SignatureBreak& GenrePack::Break(size_t index) const noexcept {
 		return signatureBreaks[index % kSignatureBreakCount];
+	}
+
+	const MelodicPattern& GenrePack::BassFill(size_t index) const noexcept {
+		return bassFills[index % kGenreFillCount];
+	}
+
+	const MelodicPattern& GenrePack::LeadFill(size_t index) const noexcept {
+		return leadFills[index % kGenreFillCount];
 	}
 
 	const GenrePack& GetGenrePack(GenreId genre) noexcept {

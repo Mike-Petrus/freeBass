@@ -13,9 +13,13 @@ namespace music {
 	inline constexpr uint8_t kClap = 39;
 	inline constexpr uint8_t kElectricSnare = 40;
 	inline constexpr uint8_t kClosedHat = 42;
+	inline constexpr uint8_t kLowTom = 45;
 	inline constexpr uint8_t kOpenHat = 46;
+	inline constexpr uint8_t kMidTom = 47;
 	inline constexpr uint8_t kCrash = 49;
+	inline constexpr uint8_t kHighTom = 50;
 	inline constexpr uint8_t kRide = 51;
+	inline constexpr uint8_t kChina = 52;
 
 	inline constexpr uint8_t kMaxPatternSteps = 32;
 	inline constexpr size_t kMaxDrumTracks = 8;

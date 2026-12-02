@@ -709,13 +709,21 @@ namespace {
 				}
 			}
 
-			// Verify 3 distinct valid 1-bar genre fills
+			// Verify 3 distinct valid 1-bar genre fills + 3 distinct 1-bar bassFills + 3 distinct 1-bar leadFills
 			for (size_t f = 0; f < kGenreFillCount; ++f) {
 				checkDrumKit(pack.fills[f].drums);
 				checkMelodic(pack.fills[f].riff);
+				checkMelodic(pack.BassFill(f));
+				checkMelodic(pack.LeadFill(f));
+				CHECK(pack.BassFill(f).length == 16u);
+				CHECK(pack.LeadFill(f).length == 16u);
+				CHECK(pack.BassFill(f).ActiveNoteCount() >= 3u);
+				CHECK(pack.LeadFill(f).ActiveNoteCount() >= 3u);
 				for (size_t f2 = f + 1; f2 < kGenreFillCount; ++f2) {
 					CHECK(!DrumKitsEqual(pack.fills[f].drums, pack.fills[f2].drums) ||
 						  !MelodicPatternsEqual(pack.fills[f].riff, pack.fills[f2].riff));
+					CHECK(!MelodicPatternsEqual(pack.BassFill(f), pack.BassFill(f2)));
+					CHECK(!MelodicPatternsEqual(pack.LeadFill(f), pack.LeadFill(f2)));
 				}
 			}
 
@@ -947,6 +955,26 @@ namespace {
 			CHECK(consumedSb == nextSb);
 			prevSb = nextSb;
 		}
+
+		// 7. Phase 5D dedicated Drum/Bass/Lead fill selection & Breakdown exit to Verse
+		uint8_t prevDrumF = dirA.SelectNextDrumFill();
+		uint8_t prevBassF = dirA.SelectNextBassFill();
+		uint8_t prevLeadF = dirA.SelectNextLeadFill();
+		for (int i = 0; i < 6; ++i) {
+			const uint8_t nextDrumF = dirA.SelectNextDrumFill();
+			const uint8_t nextBassF = dirA.SelectNextBassFill();
+			const uint8_t nextLeadF = dirA.SelectNextLeadFill();
+			CHECK(nextDrumF < kGenreFillCount && nextDrumF != prevDrumF);
+			CHECK(nextBassF < kGenreFillCount && nextBassF != prevBassF);
+			CHECK(nextLeadF < kGenreFillCount && nextLeadF != prevLeadF);
+			CHECK(dirA.ActiveBassFill().length == 16u);
+			CHECK(dirA.ActiveLeadFill().length == 16u);
+			prevDrumF = nextDrumF;
+			prevBassF = nextBassF;
+			prevLeadF = nextLeadF;
+		}
+		dirA.ReturnToVerseAfterBreakdown(3u);
+		CHECK(dirA.CurrentPhase() == ArrangementPhase::Verse);
 	}
 
 } // namespace

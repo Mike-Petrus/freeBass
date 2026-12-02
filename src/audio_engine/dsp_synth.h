@@ -21,6 +21,24 @@ namespace audio {
 		MetalGuitarRiff
 	};
 
+	enum class SpotlightMode : uint8_t {
+		None = 0,
+		ChordCut,
+		DrumFill,
+		BassFill,
+		GuitarLeadFill
+	};
+
+	struct SpotlightBusGains {
+		float drums = 1.0f;
+		float bass = 1.0f;
+		float rhythmGuitar = 1.0f;
+		float chords = 1.0f;
+		float orchestra = 1.0f;
+		float lead = 1.0f;
+		float fgStab = 1.0f;
+	};
+
 	// Declarative sound-design profile allowing Phase 4A styles (Dark Techno,
 	// Melodic House, Dubstep, Groove-Metal) to configure the DSP engine cleanly.
 	struct StyleSoundProfile {
@@ -140,12 +158,21 @@ namespace audio {
 						  bool accent,
 						  bool palmMute,
 						  music::WobbleRate wobbleRate) noexcept;
+		void NoteOnMetalBass(uint8_t midiNote,
+							 uint8_t velocity,
+							 bool accent,
+							 bool palmMute) noexcept;
+		void NoteOffMetalBass(uint8_t midiNote) noexcept;
 		void NoteOnLeadEx(uint8_t midiNote, uint8_t velocity, bool accent) noexcept;
 		void NoteOnForegroundStab(uint8_t midiNote, uint8_t velocity) noexcept;
 		void NoteOff(uint8_t channel, uint8_t midiNote) noexcept;
 		void AllNotesOff() noexcept;
 		void TriggerDashWhoosh(bool onBeat) noexcept;
 		void TriggerForegroundDuck(float durationSec = 0.18f, float depth = 0.52f) noexcept;
+		void SetSpotlightMode(SpotlightMode mode, float durationSec = 0.45f) noexcept;
+		void ClearSpotlightMode() noexcept;
+		SpotlightMode ActiveSpotlightMode() const noexcept { return spotlightMode_; }
+		const SpotlightBusGains& CurrentSpotlightGains() const noexcept { return spotlightGains_; }
 		void SetRailModulation(bool active, float progress01) noexcept;
 		void TriggerBarrierChoiceFx(bool dashedThrough) noexcept;
 
@@ -156,6 +183,8 @@ namespace audio {
 		// Autonomous 8-bar Breakdown sequence (2 bars tension riser + 6 bars chaotic drop)
 		void TriggerBreakdown() noexcept;
 		void CancelBreakdown() noexcept;
+		void BeginBreakdownExitRamp() noexcept;
+		bool IsInBreakdownFinalBar() const noexcept;
 		uint8_t BreakdownPhase() const noexcept { return breakdown_.phase; }
 		float BreakdownProgress() const noexcept;
 
@@ -164,7 +193,9 @@ namespace audio {
 					const float* externalOrchStereo = nullptr,
 					float externalOrchGain = 0.0f,
 					const float* externalGuitarStereo = nullptr,
-					float externalGuitarGain = 0.0f) noexcept;
+					float externalGuitarGain = 0.0f,
+					const float* externalBassStereo = nullptr,
+					float externalBassGain = 0.0f) noexcept;
 		float KickPulse() const noexcept { return kickPulse_; }
 
 	private:
@@ -184,9 +215,11 @@ namespace audio {
 		struct KickVoice {
 			bool active = false;
 			float phase = 0.0f;
+			float upperThumpPhase = 0.0f;
 			float timeSec = 0.0f;
 			float ampEnv = 0.0f;
 			float velocity = 1.0f;
+			SvfFilter beaterClickFilter{};
 		};
 
 		struct SnareClapVoice {
@@ -198,6 +231,17 @@ namespace audio {
 			float bodyPhase2 = 0.0f;
 			float velocity = 1.0f;
 			SvfFilter noiseFilter{};
+			SvfFilter crackFilter{};
+		};
+
+		struct TomVoice {
+			bool active = false;
+			float phase = 0.0f;
+			float startHz = 180.0f;
+			float endHz = 82.0f;
+			float timeSec = 0.0f;
+			float ampEnv = 0.0f;
+			float velocity = 1.0f;
 		};
 
 		struct HiHatVoice {
@@ -214,6 +258,7 @@ namespace audio {
 		struct CymbalVoice {
 			bool active = false;
 			bool isRide = false;
+			bool isChina = false;
 			float env = 0.0f;
 			float decayCoeff = 0.99f;
 			float velocity = 1.0f;
@@ -295,6 +340,23 @@ namespace audio {
 			SvfFilter cabLpf{};
 		};
 
+		struct MetalBassVoice {
+			enum class Stage : uint8_t { Idle = 0, Attack, Sustain, Release };
+			Stage stage = Stage::Idle;
+			uint8_t currentNote = 0;
+			float currentFreqHz = 36.71f;
+			float targetFreqHz = 36.71f;
+			float subPhase = 0.0f;
+			float bodyPhase = 0.0f;
+			float pickEnv = 0.0f;
+			float ampEnv = 0.0f;
+			float velocity = 1.0f;
+			bool accent = false;
+			bool palmMute = false;
+			SvfFilter growlFilter{};
+			SvfFilter cabLpf{};
+		};
+
 		struct DelayBuffer {
 			std::array<float, kMaxDelaySamples> left{};
 			std::array<float, kMaxDelaySamples> right{};
@@ -331,12 +393,14 @@ namespace audio {
 		float NextNoise() noexcept;
 		float RenderKick() noexcept;
 		float RenderSnareClap() noexcept;
+		float RenderTom() noexcept;
 		float RenderHiHat(HiHatVoice& hat) noexcept;
 		void RenderCymbal(float& outL, float& outR) noexcept;
 		float RenderDashWhoosh() noexcept;
 		float RenderAcidBass(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz = 0.0f) noexcept;
 		void RenderWobbleBass(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz, float& outL, float& outR) noexcept;
 		void RenderMetalGuitar(float layerNorm, bool updateFilterCoeffs, float& outL, float& outR) noexcept;
+		float RenderMetalBass(bool updateFilterCoeffs) noexcept;
 		void RenderBassOrRiff(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz, float& outL, float& outR) noexcept;
 		void RenderMetalLead(bool updateFilterCoeffs, float& outL, float& outR, float& outSendL, float& outSendR) noexcept;
 		void RenderPolyVoices(float& outChordDryL,
@@ -378,11 +442,13 @@ namespace audio {
 
 		KickVoice kick_{};
 		SnareClapVoice snareClap_{};
+		TomVoice tom_{};
 		HiHatVoice closedHat_{};
 		HiHatVoice openHat_{};
 		CymbalVoice cymbal_{};
 		DashWhooshVoice whoosh_{};
 		AcidBassVoice bass_{};
+		MetalBassVoice metalBass_{};
 		MetalLeadVoice metalLead_{};
 		std::array<PolyVoice, kMaxPolyVoices> polyVoices_{};
 		DroneVoice drone_{};
@@ -397,6 +463,8 @@ namespace audio {
 		SvfFilter extGtrBiteFilter_{};
 		SvfFilter extGtrCabHpf_{};
 		SvfFilter extGtrCabLpf_{};
+		SvfFilter extBassGrowlFilter_{};
+		SvfFilter extBassCabLpf_{};
 		SvfFilter railShimmerL_{};
 		SvfFilter railShimmerR_{};
 		SvfFilter weaveWhooshHp_{};
@@ -405,10 +473,24 @@ namespace audio {
 		float sidechainDecayCoeff_ = 0.999f;
 		float kickPulse_ = 0.0f;
 		float kickPulseDecayCoeff_ = 0.999f;
+		float timeSinceLastKickSec_ = 1.0f;
+		float lastKickIntervalSec_ = 0.5f;
+		float drumTransientDuckEnv_ = 0.0f;
+		float drumTransientDuckDecayCoeff_ = 0.999f;
 
 		float fgDuckEnv_ = 0.0f;
 		float fgDuckDepth_ = 0.52f;
 		float fgDuckDecayCoeff_ = 0.999f;
+
+		SpotlightMode spotlightMode_ = SpotlightMode::None;
+		SpotlightBusGains spotlightGains_{};
+		float spotlightRemainingSec_ = 0.0f;
+		float spotlightAttackCoeff_ = 0.001f;
+		float spotlightReleaseCoeff_ = 0.0001f;
+
+		float smoothedDropBlend_ = 0.0f;
+		float exitRampTimerSec_ = 0.0f;
+		float exitRampSmoothCoeff_ = 0.0001f;
 
 		bool railActive_ = false;
 		float railProgressTarget_ = 0.0f;

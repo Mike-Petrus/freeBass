@@ -267,6 +267,56 @@ namespace game {
 			return m;
 		}
 
+		WireMesh CreateArmorPlateWire() {
+			WireMesh m;
+			// Octagonal heavy crimson armor cage with raised beveled ribs
+			constexpr int kSides = 8;
+			for (int i = 0; i < kSides; ++i) {
+				const float a = static_cast<float>(i) * (kTwoPi / static_cast<float>(kSides));
+				const float c = std::cos(a);
+				const float s = std::sin(a);
+				m.vertices.push_back(math::Vec3f{ c * 1.15f, s * 1.15f, 0.28f });
+				m.vertices.push_back(math::Vec3f{ c * 1.15f, s * 1.15f, -0.28f });
+			}
+			for (int i = 0; i < kSides; ++i) {
+				const int next = (i + 1) % kSides;
+				const int f0 = i * 2;
+				const int b0 = i * 2 + 1;
+				const int f1 = next * 2;
+				const int b1 = next * 2 + 1;
+				m.edges.push_back({ f0, f1 });
+				m.edges.push_back({ b0, b1 });
+				m.edges.push_back({ f0, b0 });
+				if ((i & 1) == 0) {
+					m.edges.push_back({ f0, b1 });
+				}
+			}
+			return m;
+		}
+
+		WireMesh CreateSentinelWire() {
+			WireMesh m;
+			// Angular dual-winged crimson/orange wireframe drone
+			m.vertices = {
+				{  0.0f,  0.52f,  0.0f },  // 0: Nose
+				{  0.0f, -0.45f,  0.0f },  // 1: Tail
+				{  0.0f,  0.0f,   0.32f }, // 2: Dorsal crest
+				{  0.92f, 0.14f,  0.0f },  // 3: Right wingtip
+				{ -0.92f, 0.14f,  0.0f },  // 4: Left wingtip
+				{  0.58f,-0.34f, -0.10f }, // 5: Right swept fin
+				{ -0.58f,-0.34f, -0.10f }, // 6: Left swept fin
+				{  0.30f, 0.08f,  0.0f },  // 7: Right inner joint
+				{ -0.30f, 0.08f,  0.0f }   // 8: Left inner joint
+			};
+			m.edges = {
+				{ 0, 7 }, { 7, 3 }, { 3, 5 }, { 5, 1 },
+				{ 0, 8 }, { 8, 4 }, { 4, 6 }, { 6, 1 },
+				{ 0, 2 }, { 2, 1 }, { 2, 7 }, { 2, 8 },
+				{ 7, 1 }, { 8, 1 }, { 3, 2 }, { 4, 2 }
+			};
+			return m;
+		}
+
 		constexpr std::array<uint32_t, 4> kSectionAccentColors = {
 			0x24F0FFFFu, // Section 0: Electric Cyan
 			0xFF42D0FFu, // Section 1: Neon Magenta
@@ -837,6 +887,8 @@ namespace game {
 		  shardWire_(CreateShardWire()),
 		  boltWire_(CreateBoltWire()),
 		  playerWire_(CreatePlayerWire()),
+		  armorPlateWire_(CreateArmorPlateWire()),
+		  sentinelWire_(CreateSentinelWire()),
 		  playerSolidMesh_(CreatePlayerCraftMesh()),
 		  coreCubeMesh_(CreateCube()),
 		  coreOctahedronMesh_(CreateOctahedronMesh()) {

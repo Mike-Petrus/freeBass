@@ -42,8 +42,22 @@ namespace game {
 		// Clean inspection & deterministic simulation helpers
 		int Shields() const noexcept { return shields_; }
 		int ActiveBarrierCount() const noexcept;
-		void SpawnPhaseSweepBarrierImmediate(float startY, float warningSec = 0.0f) noexcept;
+		void SpawnPhaseSweepBarrierImmediate(float startY,
+											 float warningSec = 0.0f,
+											 float gapCenterX = 2.6f,
+											 float gapHalfWidth = 1.48f) noexcept;
 		void SpawnBreakdownCoreAt(float x, float y, int hp = 4) noexcept;
+		void SpawnHeavyJuggernautAt(float x, float y, int hp = 7) noexcept;
+		void SpawnSweepingSentinelAt(float anchorX, float y, float sweepAmp = 2.4f, float phaseOffset = 0.0f) noexcept;
+		int ActiveSentinelCount() const noexcept;
+		float GetFirstSentinelX() const noexcept;
+		void SpawnBezierModRailImmediate(BezierPoint2D p0,
+										 BezierPoint2D p1,
+										 BezierPoint2D p2,
+										 BezierPoint2D p3) noexcept;
+		int ActiveRailCount() const noexcept;
+		bool IsRailLocked() const noexcept { return railLocked_; }
+		float LockedRailProgress() const noexcept;
 		void GrantProgressionForTest(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept;
 
 		float PlayerX() const noexcept { return playerX_; }
@@ -126,6 +140,7 @@ namespace game {
 			float vx = 0.0f;
 			float rot = 0.0f;
 			float rotSpeed = 2.0f;
+			float scrollSpeedMul = 1.12f;
 			int hp = 2;
 			bool grazed = false;
 			bool active = false;
@@ -135,7 +150,8 @@ namespace game {
 			HarmonicCore = 0,
 			BreakdownCore,
 			ArpPrism,
-			RiffFillNode
+			RiffFillNode,
+			HeavyJuggernaut
 		};
 
 		struct HarmonicCore {
@@ -148,9 +164,12 @@ namespace game {
 			bool isOctahedron = false;
 			TargetKind kind = TargetKind::HarmonicCore;
 			float hitFlash = 0.0f;
+			bool grazed = false;
+			bool dashRammed = false;
 			bool active = false;
 
 			bool IsBreakdownCore() const noexcept { return kind == TargetKind::BreakdownCore; }
+			bool IsHeavyJuggernaut() const noexcept { return kind == TargetKind::HeavyJuggernaut; }
 		};
 
 		struct PulseMine {
@@ -160,7 +179,37 @@ namespace game {
 			float rotX = 0.0f;
 			float rotY = 0.0f;
 			float hitFlash = 0.0f;
+			float scrollSpeedMul = 0.72f;
 			int hp = 2;
+			bool active = false;
+		};
+
+		struct SweepingSentinel {
+			float anchorX = 0.0f;
+			float x = 0.0f;
+			float prevX = 0.0f;
+			float y = 0.0f;
+			float sweepAmp = 2.4f;
+			float phaseOffset = 0.0f;
+			float scrollSpeedMul = 0.90f;
+			float hitFlash = 0.0f;
+			int hp = 2;
+			bool grazed = false;
+			bool active = false;
+		};
+
+		struct BezierModRail {
+			BezierPoint2D p0{};
+			BezierPoint2D p1{};
+			BezierPoint2D p2{};
+			BezierPoint2D p3{};
+			float riderT = 0.0f;
+			float riderSpeedT = 0.50f;
+			float scoreTickAccum = 0.0f;
+			float sparkAccum = 0.0f;
+			int choiceGroupId = 0;
+			bool playerLocked = false;
+			bool completed = false;
 			bool active = false;
 		};
 
@@ -185,9 +234,13 @@ namespace game {
 		struct PhaseSweepBarrier {
 			float y = 0.0f;
 			float halfThickness = 0.34f;
+			float gapCenterX = 0.0f;
+			float gapHalfWidth = 1.48f;
+			float gapFlashTimer = 0.0f;
 			float warningTimer = 0.0f;
 			float warningDuration = 0.45f;
 			float speedMul = 1.05f;
+			bool weaved = false;
 			bool shattered = false;
 			bool hitPlayer = false;
 			bool active = false;
@@ -219,9 +272,11 @@ namespace game {
 		void SpawnGate(float centerX, float y, float gapHalfW, int targetChordDegree, int choiceGroupId = 0, int seqGroupId = 0, int seqStepIndex = 0, int seqTotalSteps = 1, uint32_t accentColor = 0xFF34B8FFu) noexcept;
 		void SpawnStaggeredChordGates(int choiceGroupId) noexcept;
 		void SpawnTunnel(float centerX, float bottomY, float length, float halfWidth, int chordDegree, int choiceGroupId = 0) noexcept;
-		void SpawnShard(float x, float y, float vx, float rotSpeed) noexcept;
+		void SpawnShard(float x, float y, float vx, float rotSpeed, float scrollSpeedMul = 1.12f) noexcept;
 		void SpawnTarget(float x, float y, TargetKind kind, bool octahedron, int hp) noexcept;
-		void SpawnPulseMine(float x, float y, float vx) noexcept;
+		void SpawnPulseMine(float x, float y, float vx, float scrollSpeedMul = 0.72f) noexcept;
+		void SpawnSweepingSentinel(float anchorX, float y, float sweepAmp, float phaseOffset, float scrollSpeedMul = 0.90f) noexcept;
+		void SpawnBezierModRail(int choiceGroupId) noexcept;
 		void SpawnPowerUp(float x, float y, PowerUpType type) noexcept;
 		void SpawnPhaseSweepBarrier(float warningDurationSec) noexcept;
 		void SpawnAfterimage(float x, float y, float angle, bool beatSynced) noexcept;
@@ -266,6 +321,11 @@ namespace game {
 		int droneDegree_ = 0;
 		float droneSwell_ = 0.0f;
 		float droneUpdateAccum_ = 0.0f;
+
+		bool railLocked_ = false;
+		int lockedRailIndex_ = -1;
+		float railAudioAccum_ = 0.0f;
+		double sentinelBeatClock_ = 0.0;
 
 		bool breakdownRoundActive_ = false;
 		bool breakdownSeenInTelemetry_ = false;
@@ -312,6 +372,8 @@ namespace game {
 		std::array<HazardShard, 64> shards_{};
 		std::array<HarmonicCore, 16> cores_{};
 		std::array<PulseMine, 12> mines_{};
+		std::array<SweepingSentinel, 12> sentinels_{};
+		std::array<BezierModRail, 3> rails_{};
 		std::array<PowerUpPickup, 8> powerUps_{};
 		std::array<PhaseSweepBarrier, 4> barriers_{};
 		std::array<DashAfterimage, 12> afterimages_{};

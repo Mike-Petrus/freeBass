@@ -368,13 +368,15 @@ namespace {
 	}
 
 	void TestPhaseSweepBarrierCollisionAndDash(int& failures) {
-		// Pure collision rule checks
-		CHECK(game::EvaluatePhaseBarrierCollision(-4.8f, 0.37f, -4.8f, 0.34f, true, false, false, false) ==
+		// Pure gapped barrier collision rule checks (outside gap vs inside gap)
+		CHECK(game::EvaluatePhaseBarrierCollision(0.0f, 0.0f, -4.8f, -4.8f, 0.37f, -4.8f, -4.8f, 0.34f, -3.0f, 1.0f, true, false, false, false, false) ==
 			  game::BarrierCollisionResult::None);
-		CHECK(game::EvaluatePhaseBarrierCollision(-4.8f, 0.37f, -4.8f, 0.34f, false, false, false, false) ==
+		CHECK(game::EvaluatePhaseBarrierCollision(0.0f, 0.0f, -4.8f, -4.8f, 0.37f, -4.8f, -4.8f, 0.34f, -3.0f, 1.0f, false, false, false, false, false) ==
 			  game::BarrierCollisionResult::DamagedPlayer);
-		CHECK(game::EvaluatePhaseBarrierCollision(-4.8f, 0.37f, -4.8f, 0.34f, false, false, false, true) ==
+		CHECK(game::EvaluatePhaseBarrierCollision(0.0f, 0.0f, -4.8f, -4.8f, 0.37f, -4.8f, -4.8f, 0.34f, -3.0f, 1.0f, false, false, false, false, true) ==
 			  game::BarrierCollisionResult::ShatteredByDash);
+		CHECK(game::EvaluatePhaseBarrierCollision(0.0f, 0.0f, -4.8f, -4.8f, 0.37f, -4.8f, -4.8f, 0.34f, 0.0f, 1.4f, false, false, false, false, false) ==
+			  game::BarrierCollisionResult::CleanWeaveThroughGap);
 		// Swept crossing in one fast dash step
 		CHECK(game::EvaluatePhaseBarrierCollision(-5.2f, -4.1f, 0.37f, -4.5f, -4.6f, 0.34f, false, false, false, true) ==
 			  game::BarrierCollisionResult::ShatteredByDash);
@@ -388,24 +390,24 @@ namespace {
 		idleInput.aimX = 0.0f;
 		idleInput.aimY = 1.0f;
 
-		// 1. Non-dashing collision deals 1 shield damage
+		// 1. Non-dashing collision with solid beam segment deals 1 shield damage
 		arena->Reset(*vfx);
 		for (int i = 0; i < 45; ++i) {
 			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx); // Expire initial 0.6s invuln
 		}
 		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
-		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY() + 0.05f, 0.0f);
+		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY() + 0.05f, 0.0f, -3.2f, 1.1f);
 		CHECK(arena->ActiveBarrierCount() == 1);
 		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
 		CHECK(arena->Shields() == game::ArenaGame::kMaxShields - 1);
 
-		// 2. Dashing through a PhaseSweepBarrier takes zero damage, shatters it, and awards score
+		// 2. Dashing through a solid beam segment takes zero damage, shatters it, and awards high bonus score
 		arena->Reset(*vfx);
 		for (int i = 0; i < 45; ++i) {
 			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
 		}
-		const int64_t scoreBefore = arena->Score();
-		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY() + 0.15f, 0.0f);
+		const int64_t scoreBeforeDash = arena->Score();
+		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY() + 0.15f, 0.0f, -3.2f, 1.1f);
 		CHECK(arena->ActiveBarrierCount() == 1);
 
 		game::InputState dashInput{};
@@ -417,7 +419,20 @@ namespace {
 
 		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
 		CHECK(arena->ActiveBarrierCount() == 0);
-		CHECK(arena->Score() > scoreBefore);
+		const int64_t dashDelta = arena->Score() - scoreBeforeDash;
+		CHECK(dashDelta > 0);
+
+		// 3. Weaving cleanly through the open gap requires no dash, deals no damage, and awards weave score
+		arena->Reset(*vfx);
+		for (int i = 0; i < 45; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		const int64_t scoreBeforeWeave = arena->Score();
+		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY() + 0.10f, 0.0f, 0.0f, 1.5f);
+		arena->Update(0.032f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
+		CHECK(arena->Score() > scoreBeforeWeave);
+		CHECK(dashDelta >= (arena->Score() - scoreBeforeWeave));
 	}
 
 	void TestColorPalettesAndWingModes(int& failures) {
@@ -527,6 +542,125 @@ namespace {
 		}
 	}
 
+	void TestBezierModRailMechanics(int& failures) {
+		// Pure cubic Bezier math checks
+		const game::BezierPoint2D p0{ 0.0f, -4.8f };
+		const game::BezierPoint2D p1{ 1.8f, -1.6f };
+		const game::BezierPoint2D p2{ -1.8f, 1.6f };
+		const game::BezierPoint2D p3{ 0.5f, 4.8f };
+		const game::BezierPoint2D bStart = game::EvalCubicBezier(p0, p1, p2, p3, 0.0f);
+		const game::BezierPoint2D bEnd = game::EvalCubicBezier(p0, p1, p2, p3, 1.0f);
+		CHECK(std::abs(bStart.x - p0.x) < 1e-4f && std::abs(bStart.y - p0.y) < 1e-4f);
+		CHECK(std::abs(bEnd.x - p3.x) < 1e-4f && std::abs(bEnd.y - p3.y) < 1e-4f);
+		const game::BezierPoint2D tanMid = game::EvalCubicBezierTangent(p0, p1, p2, p3, 0.5f);
+		CHECK(tanMid.y > 1.0f);
+
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::MelodicHouse);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Lock onto entry ring, fire while riding (clearing a hazard ahead), advance along t, and complete cleanly
+		arena->Reset(*vfx);
+		arena->SpawnBezierModRailImmediate(
+			{ arena->PlayerX(), arena->PlayerY() + 0.1f },
+			{ 0.4f, arena->PlayerY() + 3.0f },
+			{ 0.2f, arena->PlayerY() + 6.0f },
+			{ 0.0f, arena->PlayerY() + 9.0f });
+		arena->SpawnSweepingSentinelAt(arena->PlayerX(), arena->PlayerY() + 2.2f, 0.05f, 0.0f);
+		CHECK(arena->ActiveRailCount() == 1);
+		CHECK(arena->ActiveSentinelCount() == 1);
+
+		game::InputState shootInput = idleInput;
+		shootInput.fireHeld = true;
+		arena->Update(0.016f, shootInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->IsRailLocked());
+
+		bool reachedCompletion = false;
+		const int64_t scoreAtLock = arena->Score();
+		for (int i = 0; i < 200; ++i) {
+			arena->Update(0.02f, shootInput, engine->ReadTelemetry(), *vfx);
+			if (!arena->IsRailLocked()) {
+				reachedCompletion = true;
+				break;
+			}
+		}
+		CHECK(arena->ActiveSentinelCount() == 0);
+		CHECK(reachedCompletion);
+		CHECK(arena->Score() > scoreAtLock);
+
+		// 2. Emergency Dash ejects cleanly mid-rail with dash active
+		arena->Reset(*vfx);
+		arena->SpawnBezierModRailImmediate(
+			{ arena->PlayerX(), arena->PlayerY() + 0.1f },
+			{ 1.2f, arena->PlayerY() + 3.2f },
+			{ -1.2f, arena->PlayerY() + 6.4f },
+			{ 0.0f, arena->PlayerY() + 9.5f });
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->IsRailLocked());
+
+		game::InputState dashEject = idleInput;
+		dashEject.moveX = 1.0f;
+		dashEject.dashPressed = true;
+		arena->Update(0.016f, dashEject, engine->ReadTelemetry(), *vfx);
+		CHECK(!arena->IsRailLocked());
+	}
+
+	void TestHeavyJuggernautAndSweepingSentinel(int& failures) {
+		// Pure Sentinel sweep oscillation stays strictly inside lane bounds
+		for (int step = 0; step < 32; ++step) {
+			const float sx = game::EvaluateSentinelSweepX(3.5f, 3.0f, 0.4f, static_cast<float>(step) * 0.25f, 5.3f);
+			CHECK(sx >= -5.3f && sx <= 5.3f);
+		}
+
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::GrooveMetal);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState fireInput{};
+		fireInput.aimX = 0.0f;
+		fireInput.aimY = 1.0f;
+		fireInput.fireHeld = true;
+
+		// 1. HeavyJuggernaut withstands single hit and shatters after enough shots for big bonus score
+		arena->Reset(*vfx);
+		arena->SpawnHeavyJuggernautAt(arena->PlayerX(), arena->PlayerY() + 2.4f, 5);
+		const int64_t scoreBeforeJug = arena->Score();
+		for (int i = 0; i < 65; ++i) {
+			arena->Update(0.016f, fireInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->Score() > scoreBeforeJug + 200);
+
+		// 2. SweepingSentinel oscillates horizontally and can be destroyed by player fire
+		arena->Reset(*vfx);
+		arena->SpawnSweepingSentinelAt(0.0f, arena->PlayerY() + 2.8f, 2.2f, 0.2f);
+		CHECK(arena->ActiveSentinelCount() == 1);
+		const float initialX = arena->GetFirstSentinelX();
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+		arena->Update(0.18f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(std::abs(arena->GetFirstSentinelX() - initialX) > 0.01f);
+
+		// Center sentinel and shoot it down
+		arena->Reset(*vfx);
+		arena->SpawnSweepingSentinelAt(0.0f, arena->PlayerY() + 2.0f, 0.1f, 0.0f);
+		const int64_t scoreBeforeSen = arena->Score();
+		for (int i = 0; i < 40; ++i) {
+			arena->Update(0.016f, fireInput, engine->ReadTelemetry(), *vfx);
+			if (arena->ActiveSentinelCount() == 0) {
+				break;
+			}
+		}
+		CHECK(arena->ActiveSentinelCount() == 0);
+		CHECK(arena->Score() > scoreBeforeSen);
+	}
+
 } // namespace
 
 int main() {
@@ -544,6 +678,8 @@ int main() {
 	TestNaturalBreakdownTriggersAudio(failures);
 	TestPhaseSweepBarrierCollisionAndDash(failures);
 	TestColorPalettesAndWingModes(failures);
+	TestBezierModRailMechanics(failures);
+	TestHeavyJuggernautAndSweepingSentinel(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

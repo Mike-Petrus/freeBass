@@ -123,6 +123,8 @@ namespace music {
 		std::array<SectionArrangement, kSectionCount> sections{};
 		std::array<MelodicPattern, kArpMotifCount> arpMotifs{};
 		std::array<GenreFillPattern, kGenreFillCount> fills{};
+		std::array<MelodicPattern, kGenreFillCount> bassFills{};
+		std::array<MelodicPattern, kGenreFillCount> leadFills{};
 		std::array<DrumKitPattern, kDrumPoolCount> drumPool{};
 		std::array<MelodicPattern, kBassPoolCount> bassPool{};
 		std::array<MelodicPattern, kLeadPoolCount> leadPool{};
@@ -133,6 +135,8 @@ namespace music {
 		const SectionArrangement& Section(SongSection s) const noexcept;
 		const BreakdownTemplate& Breakdown(size_t index) const noexcept;
 		const SignatureBreak& Break(size_t index) const noexcept;
+		const MelodicPattern& BassFill(size_t index) const noexcept;
+		const MelodicPattern& LeadFill(size_t index) const noexcept;
 	};
 
 	static_assert(std::is_trivially_copyable_v<ChordProgression>, "ChordProgression must be trivially copyable");
