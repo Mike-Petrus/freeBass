@@ -1,249 +1,128 @@
-# CPU Renderer (C++)
+# FreeBass
 
-A cross-platform 3D software renderer and physics sandbox built from scratch in C++20 using SDL3.
-
-This project is developed as a structured engineering exercise and portfolio piece. The goal is to build and understand a complete real-time 3D engine on the CPU. Starting from raw pixels and lighting to textured meshes, rigid-body physics, and multi-threaded rasterization.
-
-https://github.com/user-attachments/assets/6e700859-c77d-494f-8cc9-dbb8dcf5f3d3
+An interactive music-reactive visualizer and twin-stick geometric arcade game written in **C++20** using **SDL3**, a software framebuffer rasterizer, a real-time stereo DSP synthesizer, and optional SoundFont (`TinySoundFont`) playback.
 
 ---
 
-## Milestones
+## Key Features
 
-### Milestone 1 - Software Renderer (Completed)
-- CPU-based barycentric rasterizer
-- Z-buffer (depth buffering) & back-face culling
-- Per-pixel Lambert diffuse + Blinn-Phong specular lighting
-- 4 independently rotating cubes with distinct materials
-- Interactive spherical orbit camera
-- Clean modular architecture
-- **Release tag:** `v1.0-software-renderer`
+- **Generative Multi-Genre Music Engine (`src/music_core/`):**
+  - Pure C++20, zero-dependency, allocation-free theory and sequencing core (`music_core`).
+  - **5 Genre Packs:** `Dark Techno`, `Melodic House`, `Dubstep`, `Groove Metal`, and `Symphonic Metal`, each with 5 song sections, 6 combinatorial pools (`drumPool`, `bassPool`, 4-bar Call-and-Response `leadPool`, `progPool`), 4 `arpMotifs`, 3 `fills`, 3 dedicated 1-bar `bassFills`, 3 dedicated 1-bar `leadFills`, 3 `BreakdownTemplate`s, and 3 2-bar `SignatureBreak`s.
+  - **Deterministic `SongDirector`:** 12-bar `Verse -> PreHook -> Hook -> StripBack` arrangement arc, 4/8-bar automatic breathing variations, non-repeating `EvolveTrack()` mutations, key/mode modulation (`Phrygian`, `PhrygianDominant`, `HarmonicMinor`, etc.), and sample-accurate quantization (`BpmClock`).
 
-### Milestone 2 - Asset Pipeline & Texturing (Next Focus)
-- `.obj` mesh parser (`v`, `vt`, `vn`, `f`)
-- Per-vertex smooth normals (Phong normal interpolation)
-- UV texture mapping & sampling
-- Perspective-correct (`1/w`) attribute interpolation
-- **Release target:** `v2.0-textured-renderer`
+- **Real-Time Lock-Free Audio Engine (`src/audio_engine/`):**
+  - Allocation-free SDL3 audio callback communicating with the main loop via a lock-free `SpscQueue` and wait-free `TripleBuffer<AudioTelemetry>` (32-band `Fft256` spectrum, kick/mid/high energy, arrangement/breakdown telemetry, and `activeSpotlightMode`).
+  - **`DspSynth` + Hybrid `TinySoundFont` Playback:** Native stereo DSP voices (punchy upper-bass & transient beater-click double-bass kick, crisp snare/tom/china percussion, `MetalBassVoice`, cabinet-filtered electric guitar chains, orchestral bus, stereo flanger/shimmer rail modulation, and ~1.5s breakdown exit resolution ramps) with optional `assets/GeneralUser-GS.sf2` hybrid SoundFont synthesis and clean offline fallback.
+  - **`SpotlightMode` Mix Override Controller:** Smooth per-bus mix ducking/boosting (`ChordCut`, `DrumFill`, `BassFill`, `GuitarLeadFill`) so player-triggered chord gates and fills cleanly cut through the arrangement.
 
-### Milestone 3 - CPU Physics Sandbox & Parallel Engine (Planned)
-- Fixed-timestep simulation loop & `SceneObject` / `RigidBody` architecture
-- Procedural primitives (spheres, planes) & rigid-body collision resolution
-- 3D spatial hash grid & C++20 multithreaded tile-based rasterizer
-- Interactive physics capstone (OBB/SAT stacking rigid bodies or SPH fluid simulation)
-- **Release target:** `v3.0-physics-sandbox`
+- **Twin-Stick Arcade Arena & CPU Software Visualizer (`src/game/`):**
+  - Centered **3:4 arcade playfield** rendered on top of the project's software framebuffer, depth buffer, and Blinn-Phong / wireframe 3D pipeline with phosphor trails and pixel bursts.
+  - **`WingVisualizer` & 8 Color Palettes:** Quarter-resolution symmetrically mirrored procedural backdrop with 7 normal modes (`Bars`, `Blobs`, `Plasma`, `Fractal`, `Vortex`, `Moire`, `Aurora`) and 2 breakdown-exclusive modes (`Supernova`, `Hyperstorm`) plus smooth ~1.5s palette transitions.
+  - **Musical Gameplay Mechanics:**
+    - **Beat-Synced Fire & Beat-Dash** (`Space` / `RMB` / gamepad `L1`/`L2`/`Cross`) with afterimages and damage immunity windows.
+    - **Staggered Chord-Progression Slalom Gates** & **Drone Tunnels** driving real-time harmonic responses and `SpotlightMode::ChordCut`.
+    - **Gapped `PhaseSweepBarrier`s:** Cleanly weave through the open cyan portal (`CLEAN WEAVE`) or Beat-Dash directly through the solid beam (`PHASE BREAK`) for high risk/reward.
+    - **`BezierModRail` Lock-On Curves:** Glide along scrolling cubic Bezier splines driving real-time stereo flanger/shimmer modulation (`SetRailModulation`) while freely aiming/shooting hazards ahead or emergency-ejecting with Dash.
+    - **Spotlight Fill Targets & Hazards:** Shatter `HeavyJuggernaut` (`Drum` fill), `RiffFillNode` (`Bass` fill), `ArpPrism` (`GuitarLead` fill), `SweepingSentinel`, and `PulseMine` blast chains across the `1X -> 2X -> 4X -> 8X -> 20X BREAKDOWN` ladder.
 
 ---
 
-## Controls
+## Controls & Hotkeys
 
-- **Mouse 2 Drag:** Orbit camera around target
-- **Mouse 1 Drag / WASD:** Pan parallel to the screen plane
-- **Scroll Wheel:** Zoom in / out
-- **R:** Reset camera to default view
-- **Esc:** Exit
+### Gameplay (Keyboard + Mouse)
+- `WASD`: Move craft
+- `Mouse Cursor`: Aim
+- `Left Mouse Button`: Fire Beat-Pulse Shots (on-beat shots deal bonus damage)
+- `Space` / `Right Mouse Button`: Beat-Dash (`1.05s` cooldown; shatters `PhaseSweepBarrier`, shards, & cores, or ejects from `BezierModRail`)
+- `Enter` / `R`: Restart when in Game Over state
+
+### Gameplay (SDL Gamepad / DualSense)
+- `Left Stick`: Move craft
+- `Right Stick`: Aim (auto-switches cleanly between Mouse and Right Stick)
+- `R2` / `R1`: Fire Beat-Pulse Shots
+- `L2` / `L1` / `Cross (South)`: Beat-Dash
+- `Start` / `Cross (South)`: Restart when in Game Over state
+
+### Sandbox & Synth Hotkeys
+- `G`: Cycle genres (`DARK TECHNO` -> `MELODIC HOUSE` -> `DUBSTEP` -> `GROOVE METAL` -> `SYMPHONIC METAL`)
+- `B`: Trigger the active genre's 8-bar Breakdown sequence (`Tension -> Drop`)
+- `N`: Queue a 2-bar Genre Signature Break
+- `V`: Cycle procedural Wing Visualizer mode
+- `C`: Cycle curated Color Palettes
+- `1`–`6`: Switch active chord degree (I–VI) & trigger quantized chord stab
+- `Tab`: Cycle drum presets
+- `K`: Cycle musical scales
+- `Up` / `Down`: Adjust BPM (`±4`)
+- `P`: Play / pause audio
+- `F1`: Toggle between **Visualizer Arena** (default) and **Demo Sandbox**
+- `ESC`: Quit
 
 ---
 
-## Tech Stack
+## Architecture & Project Structure
 
-- **Language:** C++20
-- **Windowing & Presentation:** SDL3
-- **Math:** `linalg.h` (column-major, OpenGL-aligned conventions)
-- **Build System:** CMake
-- **Editor:** VS Code
-- **Compiler (Windows):** MSVC
-- **Compiler (Linux):** GCC/Clang
-- **Target Platforms:** Windows + Linux
+Three core runtime modules remain strictly decoupled under `src/`, layered over the foundational math, rasterizer, and scene types:
+
+```text
+CMakeLists.txt
+STATUS.md
+third_party/
+    └── tsf.h                  # TinySoundFont single-header synthesizer
+assets/                        # Optional GeneralUser-GS.sf2 SoundFont (ignored in git)
+src/
+    ├── main.cpp               # SDL3 window, audio callback bridge, & scene loop
+    ├── music_core/            # Pure C++20 music theory, genres, patterns, clock, & SongDirector
+    ├── audio_engine/          # SDL3 stream, lock-free SPSC/TripleBuffer telemetry, DspSynth, & TSF
+    └── game/                  # Arena gameplay, VFX, WingVisualizer, ColorPalette, & Twin-Stick input
+tests/
+    ├── music_core_tests.cpp   # Theory, fills, genre packs, & SongDirector determinism tests
+    ├── audio_engine_tests.cpp # SPSC/TripleBuffer, FFT, DSP synth, Metal Bass, & Spotlight mix tests
+    └── game_tests.cpp         # Progression, Bezier rail, gapped barriers, hazards, & wing VFX tests
+external/                      # linalg.h
+math/                          # Vec/Mat, color helpers, transforms, projections
+renderer/                      # Software Framebuffer, Depthbuffer, line/triangle rasterizer
+scene/                         # Camera, Mesh, Material, Light
+```
 
 ---
 
-## Getting Started
-
-Read the **[Project Setup Guide](docs/SETUP_GUIDE.md)** for help setting up your environment on both Windows and Linux.
-
----
-
-## Build Instructions
+## Build, Test & Run
 
 ### Prerequisites
-Ensure the following are installed:
-- C++20 compiler (MSVC on Windows, GCC/Clang on Linux)
-- CMake
-- SDL3
-> **Note:** Ensure SDL3 headers and libraries are visible to CMake.
+- C++20 compiler (**MSVC** on Windows, **GCC/Clang** on Linux)
+- **CMake** `>= 3.20`
+- **SDL3** (`SDL3_DIR` pointing to SDL3's CMake config directory on Windows, or system SDL3 dev package on Linux)
+- *(Optional)* Place `GeneralUser-GS.sf2` inside `assets/` for SoundFont orchestral/guitar/bass layers (runs with built-in DSP synthesis if omitted)
 
-### Clone the Repository
-```bash
-git clone <repo-url>
-cd cpu-renderer
-```
+### Windows (MSVC x64)
 
-### Configure and Build
-```bash
-cmake -B build
+```powershell
+# Configure (uses SDL3_DIR from environment, or pass -DSDL3_DIR="C:/Dev/SDL3/cmake")
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+# Build all targets (Release is strongly recommended for real-time software rendering)
 cmake --build build --config Release
+
+# Run all unit tests
+ctest --test-dir build -C Release --output-on-failure
+
+# Run FreeBass (--visualizer is default; --demo launches the 4-cube orbit sandbox; F1 toggles live)
+.\build\Release\freebass.exe
+.\build\Release\freebass.exe --demo
 ```
-> **Note:** Use a **Release** build for real-time framerates — software rasterization runs 10–30× slower in unoptimized Debug builds.
 
-The executable will be generated inside the `build/` directory (`build/Release/cpu_renderer.exe` on Windows).
+### Linux / Single-Config Generators
 
----
-
-## Development Plan
-
-### Phase 1 - Platform Layer
-Tag: `v0.1-platform`
-- SDL3 Window
-- Event Loop
-- Timing
-- Clear Screen
-> **Goal:** Establish cross-platform window + main loop.
-
-### Phase 2 - Software Framebuffer
-Tag: `v0.2-framebuffer`
-- Pixel Buffer
-- DrawPixel
-- Clear Function
-- Present buffer to SDL texture
-> **Goal:** Manual control of every pixel.
-
-### Phase 3 - Rasterization Foundations
-Tag: `v0.3-triangles`
-- Line Drawing `Bresenham`
-- Triangle outline
-- Filled Triangle
-> **Goal:** Understand 2D rasterization.
-
-### Phase 4 - 3D Math
-Tag: `v0.4-math`
-- `Vec3` `Vec4`
-- Dot Product
-- Cross Product
-- Mat4
-- Translation, Rotation, Scale
-> **Goal:** Mathematical foundation for 3D graphics.
-
-### Phase 5 - 3D Pipeline
-Tag: `v0.5-wireframe`
-- Model Matrix
-- View Matrix
-- Projection Matrix
-- Perspective Divide
-- Screen Mapping
-- Wireframe Cube
-> **Goal:** Transform 3D coordinates into 2D screen space.
-
-### Phase 6 - Real Rasterizer
-Tag: `v0.6-depth`
-- Barycentric Triangle Fill
-- Back-Face Culling
-- Z-Buffer
-> **Goal:** Implement a functional software rasterizer.
-
-### Phase 7 - Lighting
-Tag: `v0.7-lighting`
-- Normals
-- Diffuse Shading `Lambert`
-- Specular Shading `Blinn-Phong`
-- Per-Pixel Shading
-> **Goal:** Real-time lighting on CPU.
-
-### Phase 8 - Scene Polish
-Tag: `v1.0-software-renderer`
-- 4 Cubes
-- Independent Rotation
-- Different Materials
-- Interactive Orbit Camera
-> **Goal:** Complete Milestone 1 software-rendered scene.
-
-### Phase 9 - `.obj` Loading & Smooth Normals
-Tag: `v1.1-obj-loader`
-- Wavefront `.obj` parser (`v`, `vt`, `vn`, `f`)
-- Per-vertex normals & UV attributes in `Mesh`
-- Smooth normal interpolation across triangles
-> **Goal:** Load and smoothly shade arbitrary external 3D models.
-
-### Phase 10 - Texture Mapping
-Tag: `v2.0-textured-renderer`
-- Image loading & `Texture` sampler
-- UV coordinate interpolation
-- Perspective-correct (`1/w`) attribute interpolation
-- Textured Blinn-Phong shading
-> **Goal:** Complete Milestone 2 textured software renderer.
-
-### Phase 11 - Scene & Physics Loop
-Tag: `v2.1-physics-loop`
-- Fixed-timestep physics accumulator
-- `SceneObject` & `RigidBody` architecture
-- Gravity & semi-implicit Euler integration
-- 3D debug wireframe & velocity overlays
-> **Goal:** Decouple simulation timing from rendering framerate.
-
-### Phase 12 - Rigid-Body Collisions
-Tag: `v2.2-collisions`
-- Procedural `CreateSphere()` & `CreatePlane()` meshes
-- Sphere-sphere, plane, and AABB collision detection
-- Impulse-based collision response & restitution
-> **Goal:** Interactive multi-object bouncing arena.
-
-### Phase 13 - Parallel Engine & Spatial Partitioning
-Tag: `v2.3-parallel-engine`
-- Frame-time profiling & benchmarks
-- 3D spatial hash grid for broad-phase collision culling
-- Persistent C++20 thread pool
-- Lock-free 64×64 tile-based parallel rasterizer
-> **Goal:** Scale simulation and rendering across all CPU cores.
-
-### Phase 14 - Physics Sandbox Capstone
-Tag: `v3.0-physics-sandbox`
-- Rotating rigid-body collisions (OBB / Separating Axis Theorem) **or** CPU fluid simulation (Smoothed Particle Hydrodynamics)
-- Interactive toy demos using loaded textured assets
-> **Goal:** Complete Milestone 3 interactive CPU physics sandbox.
-
----
-
-## Project Structure
-
-```
-/docs
-    ├── CONTRIBUTING.md
-    └── SETUP_GUIDE.md
-
-/external
-    └── linalg.h
-
-/math
-    ├── color.h
-    ├── math_types.h
-    ├── math_utils.h
-    ├── projection.h
-    └── transform.h
-
-/renderer
-    ├── depthbuffer.h
-    ├── draw.h / draw.cpp
-    ├── framebuffer.h
-    └── rasterizer.h / rasterizer.cpp
-
-/scene
-    ├── camera.h / camera.cpp
-    ├── light.h
-    ├── material.h
-    └── mesh.h / mesh.cpp
-
-/src
-    └── main.cpp
-
-/assets  (Planned - Milestone 2)
-/physics (Planned - Milestone 3)
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/freebass
 ```
 
 ---
 
-## Learning Goals
-- Understand the complete 3D rendering pipeline from first principles.
-- Implement rasterization, lighting, and perspective-correct texture mapping on the CPU.
-- Build real-time rigid-body physics, collision detection, and spatial partitioning systems.
-- Profile and parallelize CPU workloads using C++20 multithreading and cache-friendly tile rendering.
-- Design clean, modular, cross-platform C++ projects with CMake.
+## License
+
+Licensed under the [MIT License](LICENSE).
