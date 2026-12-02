@@ -129,6 +129,7 @@ namespace audio {
 		static constexpr size_t kMaxPolyVoices = 12;
 		static constexpr size_t kMaxDelaySamples = 66150; // 1.5s @ 44.1 kHz
 		static constexpr size_t kFlangerBufSize = 512;
+		static constexpr size_t kRailEchoBufSize = 22050; // 0.5s @ 44.1 kHz
 
 		explicit DspSynth(int sampleRate = 44100);
 		~DspSynth() = default;
@@ -148,6 +149,8 @@ namespace audio {
 		void SetSectionFilterOpenness(float openness) noexcept;
 		void SetArrangementMix(const music::ArrangementMix& mix) noexcept;
 		void ChokeSustainForStopTime() noexcept;
+		void ChokeLeadAndPadForUnison() noexcept;
+		void SetDubstepCleanSubOnly(bool enabled) noexcept;
 		void SetDoubleBassKickMode(bool enabled) noexcept;
 		void SetBreakdownBars(uint8_t tensionBars, uint8_t dropBars) noexcept;
 
@@ -174,6 +177,7 @@ namespace audio {
 		SpotlightMode ActiveSpotlightMode() const noexcept { return spotlightMode_; }
 		const SpotlightBusGains& CurrentSpotlightGains() const noexcept { return spotlightGains_; }
 		void SetRailModulation(bool active, float progress01) noexcept;
+		void ReleaseRailWithImpact() noexcept;
 		void TriggerBarrierChoiceFx(bool dashedThrough) noexcept;
 
 		// Continuous stereo drone pad voice for Drone Tunnel gameplay
@@ -260,11 +264,14 @@ namespace audio {
 			bool isRide = false;
 			bool isChina = false;
 			float env = 0.0f;
+			float attackEnv = 0.0f;
 			float decayCoeff = 0.99f;
 			float velocity = 1.0f;
-			std::array<float, 6> metalPhases{};
+			std::array<float, 8> metalPhases{};
 			SvfFilter bpFilter{};
 			SvfFilter hpFilter{};
+			SvfFilter shimmerBpFilter{};
+			SvfFilter shimmerHpFilter{};
 		};
 
 		struct DashWhooshVoice {
@@ -279,6 +286,7 @@ namespace audio {
 			enum class Stage : uint8_t { Idle = 0, Attack, Sustain, Release };
 			Stage stage = Stage::Idle;
 			uint8_t currentNote = 0;
+			uint8_t vowelVariant = 0;
 			float currentFreqHz = 73.42f;
 			float targetFreqHz = 73.42f;
 			float subPhase = 0.0f;
@@ -298,6 +306,10 @@ namespace audio {
 			music::WobbleRate wobbleRate = music::WobbleRate::None;
 			SvfFilter svf{};
 			SvfFilter preHpf{};
+			SvfFilter formant1Filter{};
+			SvfFilter formant2Filter{};
+			SvfFilter growlHpfL{};
+			SvfFilter growlHpfR{};
 			SvfFilter cabHpfL{};
 			SvfFilter cabLpfL{};
 			SvfFilter cabHpfR{};
@@ -362,6 +374,8 @@ namespace audio {
 			std::array<float, kMaxDelaySamples> right{};
 			std::array<float, kFlangerBufSize> flangerL{};
 			std::array<float, kFlangerBufSize> flangerR{};
+			std::array<float, kRailEchoBufSize> railEchoL{};
+			std::array<float, kRailEchoBufSize> railEchoR{};
 		};
 
 		struct DroneVoice {
@@ -432,6 +446,7 @@ namespace audio {
 		music::ArrangementMix smoothedMix_{};
 		float mixSmoothCoeff_ = 0.0003f;
 		bool doubleBassKickOverride_ = false;
+		bool dubstepCleanSubOnly_ = false;
 		uint8_t breakdownTensionBars_ = 2;
 		uint8_t breakdownDropBars_ = 6;
 
@@ -467,6 +482,10 @@ namespace audio {
 		SvfFilter extBassCabLpf_{};
 		SvfFilter railShimmerL_{};
 		SvfFilter railShimmerR_{};
+		SvfFilter railHpf1L_{};
+		SvfFilter railHpf1R_{};
+		SvfFilter railHpf2L_{};
+		SvfFilter railHpf2R_{};
 		SvfFilter weaveWhooshHp_{};
 
 		float sidechainEnv_ = 0.0f;
@@ -477,6 +496,10 @@ namespace audio {
 		float lastKickIntervalSec_ = 0.5f;
 		float drumTransientDuckEnv_ = 0.0f;
 		float drumTransientDuckDecayCoeff_ = 0.999f;
+		float kickTransientCarveEnv_ = 0.0f;
+		float kickTransientCarveDecayCoeff_ = 0.999f;
+		float snareTransientDuckEnv_ = 0.0f;
+		float snareTransientDuckDecayCoeff_ = 0.999f;
 
 		float fgDuckEnv_ = 0.0f;
 		float fgDuckDepth_ = 0.52f;
@@ -500,7 +523,11 @@ namespace audio {
 		float railShimmerPhase_ = 0.0f;
 		float railReleaseEnv_ = 0.0f;
 		float railReleasePhase_ = 0.0f;
+		float railDropImpactEnv_ = 0.0f;
+		float railDropImpactDecayCoeff_ = 0.999f;
+		float railDropSubPhase_ = 0.0f;
 		size_t flangerWriteIdx_ = 0;
+		size_t railEchoWriteIdx_ = 0;
 
 		float driveSurgeEnv_ = 0.0f;
 		float driveSurgeDecayCoeff_ = 0.999f;

@@ -47,8 +47,10 @@ namespace audio {
 		uint8_t activeKeyScale = 3; // ScaleType::Phrygian
 		uint8_t arrangementPhase = 0;     // 0=Verse, 1=PreHook, 2=Hook, 3=StripBack
 		uint8_t signatureBreakActive = 0; // 0=None, 1=Pending, 2=Active
-		uint8_t signatureBreakIndex = 0;  // 0..2
+		uint8_t signatureBreakIndex = 0;  // 0..3
 		uint8_t activeSpotlightMode = 0;  // 0=None, 1=ChordCut, 2=DrumFill, 3=BassFill, 4=GuitarLeadFill
+		uint8_t songMode = 1;             // 0=LockInBuild, 1=FreeFlightGroove, 2=Breakdown
+		uint8_t buildStage = 0;           // 0..3
 		double bpm = 132.0;
 		std::array<float, 256> waveform{};
 		std::array<float, 32> spectrum{};

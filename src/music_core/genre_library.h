@@ -31,13 +31,15 @@ namespace music {
 	inline constexpr size_t kSectionCount = 5;
 	inline constexpr size_t kArpMotifCount = 4;
 	inline constexpr size_t kGenreFillCount = 3;
-	inline constexpr size_t kPoolSize = 6;
+	inline constexpr size_t kPoolSize = 10;
 	inline constexpr size_t kDrumPoolCount = kPoolSize;
 	inline constexpr size_t kBassPoolCount = kPoolSize;
 	inline constexpr size_t kLeadPoolCount = kPoolSize;
 	inline constexpr size_t kProgPoolCount = kPoolSize;
 	inline constexpr size_t kBreakdownTemplateCount = 3;
-	inline constexpr size_t kSignatureBreakCount = 3;
+	inline constexpr size_t kSignatureBreakCount = 4;
+	inline constexpr size_t kUnisonBreakIndex = 3;
+	inline constexpr size_t kBuildStageCount = 4;
 	inline constexpr uint8_t kMaxMelodicSteps = 64;
 
 	enum class WobbleRate : uint8_t {
@@ -106,10 +108,37 @@ namespace music {
 		MelodicPattern riff{};  // 2 bars = 32 steps (bass/guitar chug)
 		MelodicPattern lead{};  // 2 bars = 32 steps (lead/orchestral accent)
 		bool stopTimeHits = false;
+		bool unisonStaccato = false;
 		bool doubleBassBar1 = false;
 		bool orchestralSurge = false;
 		float filterSweepStart = 0.55f;
 		float filterSweepEnd = 1.0f;
+	};
+
+	struct BuildStageProfile {
+		DrumKitPattern drums{};
+		MelodicPattern bass{};
+		bool usePoolDrums = false;
+		bool usePoolBass = false;
+		bool enableBass = true;
+		bool enableMetalBass = false;
+		bool enableChords = false;
+		bool enableLead = false;
+		bool enableArp = false;
+		bool enableTremoloStrings = false;
+		bool enableTimpani = false;
+		bool enableChoir = false;
+		bool enableBrass = false;
+		bool doubleBassKick = false;
+		bool cleanSubOnly = false;
+		bool stopTimeEndPocket = false;
+		float drumsGain = 0.8f;
+		float bassGain = 0.6f;
+		float chordGain = 0.0f;
+		float leadGain = 0.0f;
+		float orchestraGain = 0.0f;
+		float filterOpenness = 0.25f;
+		float filterBias = -0.15f;
 	};
 
 	struct GenrePack {
@@ -131,10 +160,13 @@ namespace music {
 		std::array<ChordProgression, kProgPoolCount> progPool{};
 		std::array<BreakdownTemplate, kBreakdownTemplateCount> breakdowns{};
 		std::array<SignatureBreak, kSignatureBreakCount> signatureBreaks{};
+		std::array<BuildStageProfile, kBuildStageCount> buildStages{};
 
 		const SectionArrangement& Section(SongSection s) const noexcept;
 		const BreakdownTemplate& Breakdown(size_t index) const noexcept;
 		const SignatureBreak& Break(size_t index) const noexcept;
+		const SignatureBreak& UnisonBreak() const noexcept;
+		const BuildStageProfile& BuildStage(size_t stage) const noexcept;
 		const MelodicPattern& BassFill(size_t index) const noexcept;
 		const MelodicPattern& LeadFill(size_t index) const noexcept;
 	};
@@ -146,7 +178,31 @@ namespace music {
 	static_assert(std::is_trivially_copyable_v<GenreFillPattern>, "GenreFillPattern must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<BreakdownTemplate>, "BreakdownTemplate must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<SignatureBreak>, "SignatureBreak must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<BuildStageProfile>, "BuildStageProfile must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<GenrePack>, "GenrePack must be trivially copyable");
+
+	// Zero-allocation step-string builders & deterministic musical mutation helpers
+	DrumTrack ParseDrumTrack(uint8_t gmNote,
+							 const char* stepStr,
+							 uint8_t accentVel = 124u,
+							 uint8_t normalVel = 98u,
+							 uint8_t ghostVel = 62u) noexcept;
+
+	MelodicPattern ParseMelodicPattern(const char* rhythmStr,
+									   const int8_t* degrees,
+									   size_t degreeCount,
+									   uint8_t defaultVel = 112u,
+									   bool defaultPalmMute = false,
+									   WobbleRate defaultWobble = WobbleRate::None) noexcept;
+
+	MelodicPattern MutateOctaveLeap(const MelodicPattern& src, uint8_t period, int8_t octaveDelta = 1) noexcept;
+	MelodicPattern MutateSyncopationShift(const MelodicPattern& src, int8_t stepShift) noexcept;
+	MelodicPattern MutateDensity(const MelodicPattern& src, bool doubleDensity) noexcept;
+	MelodicPattern MutateCallAndResponseInversion(const MelodicPattern& src) noexcept;
+	DrumKitPattern MutateDrumSyncopation(const DrumKitPattern& src,
+										 uint8_t kickShift,
+										 bool addGhostSnare,
+										 bool addAccentHat) noexcept;
 
 	constexpr GenreId GenreFromIndex(size_t index) noexcept {
 		switch (index % kGenreCount) {

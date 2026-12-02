@@ -2,6 +2,12 @@
 
 #include <algorithm>
 
+#if defined(_MSC_VER)
+#define FB_NOINLINE __declspec(noinline)
+#else
+#define FB_NOINLINE
+#endif
+
 namespace music {
 
 	namespace {
@@ -31,6 +37,13 @@ namespace music {
 				t.pattern.velocity[16u + i] = ClampVel(bar1[i]);
 			}
 			return t;
+		}
+
+		constexpr DrumKitPattern MakeKit1(const DrumTrack& t0) noexcept {
+			DrumKitPattern kit{};
+			kit.trackCount = 1;
+			kit.tracks[0] = t0;
+			return kit;
 		}
 
 		constexpr DrumKitPattern MakeKit2(const DrumTrack& t0,
@@ -149,7 +162,11 @@ namespace music {
 			return cp;
 		}
 
-		void InitDarkTechnoPack(GenrePack& pack) noexcept {
+#if defined(_MSC_VER)
+#pragma optimize("g", off)
+#endif
+
+		FB_NOINLINE void InitDarkTechnoPack(GenrePack& pack) noexcept {
 			pack.id = GenreId::DarkTechno;
 			pack.name = "DARK TECHNO";
 			pack.bpm = 132.0;
@@ -200,6 +217,33 @@ namespace music {
 				MakeDrumTrack16(kRide,      { 86, 0, 100, 0, 86, 0, 100, 0, 86, 0, 100, 0, 86, 0, 104, 0 }),
 				MakeDrumTrack16(kRimshot,   { 0, 0, 82, 0, 0, 78, 0, 0, 0, 84, 0, 0, 80, 0, 88, 0 })
 			);
+			pack.drumPool[6] = MakeKit5(
+				ParseDrumTrack(kKick,      "X... X..g X... X.x.", 127u, 118u, 72u),
+				ParseDrumTrack(kClap,      ".... X... .... X..g", 120u, 108u, 60u),
+				ParseDrumTrack(kClosedHat, "x.X. x.X. x.X. x.X.", 104u, 72u, 52u),
+				ParseDrumTrack(kOpenHat,   "..X. .... ..X. ....", 98u, 88u, 64u),
+				ParseDrumTrack(kRimshot,   ".g.. .x.. .g.. .X..", 92u, 78u, 62u)
+			);
+			pack.drumPool[7] = MakeKit5(
+				ParseDrumTrack(kKick,      "X... X... X..g X..g", 127u, 120u, 74u),
+				ParseDrumTrack(kSnare,     ".... X... ..g. X..g", 120u, 106u, 64u),
+				ParseDrumTrack(kClosedHat, "xgXg xgXg xgXg xgXX", 104u, 76u, 56u),
+				ParseDrumTrack(kRide,      "x.x. x.x. x.x. x.X.", 96u, 80u, 60u),
+				ParseDrumTrack(kCrash,     "X... .... .... ....", 110u, 96u, 70u)
+			);
+			pack.drumPool[8] = MakeKit4(
+				ParseDrumTrack(kKick,      "X..g X... X... X.g.", 127u, 120u, 76u),
+				ParseDrumTrack(kClap,      ".... X..g .... X...", 122u, 112u, 58u),
+				ParseDrumTrack(kClosedHat, "gXxg gXxg gXxg gXXX", 106u, 78u, 54u),
+				ParseDrumTrack(kOpenHat,   "..x. ..x. ..x. ..X.", 102u, 90u, 68u)
+			);
+			pack.drumPool[9] = MakeKit5(
+				ParseDrumTrack(kKick,      "X... X.g. X.g. X..g", 127u, 120u, 78u),
+				ParseDrumTrack(kSnare,     ".... X... .... X.g.", 122u, 110u, 66u),
+				ParseDrumTrack(kClap,      ".... X... .... X..x", 118u, 84u, 58u),
+				ParseDrumTrack(kRide,      "X.X. X.X. X.X. X.X.", 102u, 88u, 66u),
+				ParseDrumTrack(kRimshot,   "..x. .g.. ..x. .X.g", 94u, 80u, 64u)
+			);
 
 			// 6 Bass Patterns
 			pack.bassPool[0] = MakeMelodic16({
@@ -242,6 +286,14 @@ namespace music {
 				MakeStep(0, 0, 118, 1, true), MakeStep(0, 0, 96, 1), MakeStep(1, 0, 112, 1, true), Rest(),
 				MakeStep(0, 0, 114, 1), MakeStep(6, 0, 102, 1), MakeStep(4, 0, 108, 1), MakeStep(1, 0, 112, 1, true)
 			});
+			{
+				const std::array<int8_t, 6> d6 = { 0, 0, 1, 0, 4, 6 };
+				pack.bassPool[6] = ParseMelodicPattern("X.x^ x.X. X.x^ xX.x", d6.data(), d6.size(), 112u);
+				const std::array<int8_t, 5> d7 = { 0, 1, 3, 4, 1 };
+				pack.bassPool[7] = ParseMelodicPattern("X-x. ^.x. X.xX .x^.", d7.data(), d7.size(), 114u);
+				pack.bassPool[8] = MutateOctaveLeap(pack.bassPool[0], 3u, 1);
+				pack.bassPool[9] = MutateCallAndResponseInversion(pack.bassPool[3]);
+			}
 
 			// 6 4-Bar Call-and-Response Storytelling Lead Phrases (64 steps)
 			pack.leadPool[0] = MakeMelodic64Bars(
@@ -280,14 +332,22 @@ namespace music {
 				{ MakeStep(0, 1, 96, 2, true), Rest(), MakeStep(3, 1, 98, 2), Rest(), MakeStep(4, 1, 102, 2, true), Rest(), MakeStep(5, 1, 98, 2), Rest(), MakeStep(4, 1, 94, 2), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest() },
 				{ MakeStep(3, 1, 94, 2), Rest(), MakeStep(1, 1, 96, 2, true), Rest(), MakeStep(0, 1, 98, 3, true), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(6, 0, 90, 2), Rest(), MakeStep(1, 0, 92, 2), Rest(), Rest(), Rest() }
 			);
+			pack.leadPool[6] = MutateOctaveLeap(pack.leadPool[0], 2u, 1);
+			pack.leadPool[7] = MutateCallAndResponseInversion(pack.leadPool[1]);
+			pack.leadPool[8] = MutateDensity(pack.leadPool[2], true);
+			pack.leadPool[9] = MutateSyncopationShift(pack.leadPool[4], 2);
 
-			// 6 Progressions
+			// 10 Progressions
 			pack.progPool[0] = MakeProg({ 0, 1, 0, 6, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[1] = MakeProg({ 0, 5, 6, 0, 0, 0, 0, 0 }, 3, 2);
 			pack.progPool[2] = MakeProg({ 0, 3, 4, 5, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[3] = MakeProg({ 0, 6, 5, 1, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[4] = MakeProg({ 0, 1, 3, 4, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[5] = MakeProg({ 0, 4, 1, 6, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[6] = MakeProg({ 0, 3, 1, 6, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[7] = MakeProg({ 0, 5, 4, 1, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[8] = MakeProg({ 0, 6, 1, 0, 0, 0, 0, 0 }, 3, 2);
+			pack.progPool[9] = MakeProg({ 0, 1, 4, 6, 0, 0, 0, 0 }, 4, 2);
 
 			// Sections 0..2 mirror pools 0..2
 			for (size_t i = 0; i < 3; ++i) {
@@ -612,9 +672,98 @@ namespace music {
 				  MakeStep(0, 1, 106, 2), Rest(), MakeStep(4, 0, 100, 1), Rest(),
 				  MakeStep(1, 0, 102, 2, true), Rest(), MakeStep(0, 1, 106, 2), Rest() }
 			);
+
+			// Break 3: Dedicated Unison Staccato Break (zero melody, locked drums + bass staccato hits)
+			pack.signatureBreaks[3].name = "UNISON STACCATO";
+			pack.signatureBreaks[3].stopTimeHits = true;
+			pack.signatureBreaks[3].unisonStaccato = true;
+			pack.signatureBreaks[3].filterSweepStart = 0.70f;
+			pack.signatureBreaks[3].filterSweepEnd = 1.0f;
+			pack.signatureBreaks[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "X..X ..X. X..X ..X. | X.X. ..X. X.X. X...", 127u, 122u, 110u),
+				ParseDrumTrack(kClap,  "X..X ..X. X..X ..X. | X.X. ..X. X.X. X...", 124u, 118u, 104u),
+				ParseDrumTrack(kSnare, ".... .... X..X ..X. | ..X. ..X. X.X. X...", 124u, 116u, 100u),
+				ParseDrumTrack(kCrash, "X... .... X... .... | X... .... X... X...", 122u, 114u, 100u)
+			);
+			{
+				const std::array<int8_t, 14> uDegs = { 0, 0, 1, 0, 0, 4, 0, 1, 0, 4, 1, 0, 6, 0 };
+				pack.signatureBreaks[3].riff = ParseMelodicPattern(
+					"X..X ..X. X..X ..X. | X.X. ..X. X.X. X...",
+					uDegs.data(), uDegs.size(), 126u);
+			}
+			pack.signatureBreaks[3].lead.length = 32u;
+
+			// 4 Progressive Build Stages (Sandstorm-style warehouse ramp)
+			// Stage 0: Bare pounding kick + crisp clap + sparse muffled synth pulse
+			pack.buildStages[0].drums = MakeKit2(
+				ParseDrumTrack(kKick, "X... X... X... X...", 122u, 116u, 96u),
+				ParseDrumTrack(kClap, ".... X... .... X...", 104u, 96u, 72u)
+			);
+			{
+				const std::array<int8_t, 4> d0 = { 0, 0, 0, 1 };
+				pack.buildStages[0].bass = ParseMelodicPattern("x... .... x... ..x.", d0.data(), d0.size(), 92u);
+			}
+			pack.buildStages[0].enableBass = true;
+			pack.buildStages[0].drumsGain = 0.72f;
+			pack.buildStages[0].bassGain = 0.45f;
+			pack.buildStages[0].filterOpenness = 0.18f;
+			pack.buildStages[0].filterBias = -0.25f;
+
+			// Stage 1: Rolling 16th hi-hats + offbeat open hats enter
+			pack.buildStages[1].drums = MakeKit4(
+				ParseDrumTrack(kKick,      "X... X... X... X...", 125u, 118u, 100u),
+				ParseDrumTrack(kClap,      ".... X... .... X...", 112u, 104u, 80u),
+				ParseDrumTrack(kClosedHat, "gXgX gXgX gXgX gXgX", 92u, 68u, 52u),
+				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 90u, 80u, 64u)
+			);
+			{
+				const std::array<int8_t, 6> d1 = { 0, 0, 1, 0, 0, 4 };
+				pack.buildStages[1].bass = ParseMelodicPattern("X.x. x... X.x. ..x.", d1.data(), d1.size(), 102u);
+			}
+			pack.buildStages[1].enableBass = true;
+			pack.buildStages[1].enableChords = true;
+			pack.buildStages[1].drumsGain = 0.85f;
+			pack.buildStages[1].bassGain = 0.65f;
+			pack.buildStages[1].chordGain = 0.42f;
+			pack.buildStages[1].filterOpenness = 0.38f;
+			pack.buildStages[1].filterBias = -0.10f;
+
+			// Stage 2: Filtered bassline riff opens up + hypnotic lead teases enter
+			pack.buildStages[2].drums = pack.drumPool[1];
+			pack.buildStages[2].usePoolDrums = true;
+			pack.buildStages[2].usePoolBass = true;
+			pack.buildStages[2].enableBass = true;
+			pack.buildStages[2].enableChords = true;
+			pack.buildStages[2].enableLead = true;
+			pack.buildStages[2].drumsGain = 0.94f;
+			pack.buildStages[2].bassGain = 0.86f;
+			pack.buildStages[2].chordGain = 0.68f;
+			pack.buildStages[2].leadGain = 0.48f;
+			pack.buildStages[2].filterOpenness = 0.60f;
+			pack.buildStages[2].filterBias = 0.05f;
+
+			// Stage 3: Rising rhythmic intensity + tension chord/arp pre-drop
+			pack.buildStages[3].drums = MakeKit5(
+				ParseDrumTrack(kKick,      "X... X... X... X.X.", 127u, 122u, 108u),
+				ParseDrumTrack(kSnare,     ".... X... ..x. xxxx", 122u, 104u, 88u),
+				ParseDrumTrack(kClap,      ".... X... .... X.XX", 118u, 108u, 92u),
+				ParseDrumTrack(kClosedHat, "xXxX xXxX xXxX XXXX", 104u, 78u, 62u),
+				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 100u, 92u, 72u)
+			);
+			pack.buildStages[3].usePoolBass = true;
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].enableLead = true;
+			pack.buildStages[3].enableArp = true;
+			pack.buildStages[3].drumsGain = 1.0f;
+			pack.buildStages[3].bassGain = 0.96f;
+			pack.buildStages[3].chordGain = 0.88f;
+			pack.buildStages[3].leadGain = 0.74f;
+			pack.buildStages[3].filterOpenness = 0.84f;
+			pack.buildStages[3].filterBias = 0.16f;
 		}
 
-		void InitMelodicHousePack(GenrePack& pack) noexcept {
+		FB_NOINLINE void InitMelodicHousePack(GenrePack& pack) noexcept {
 			pack.id = GenreId::MelodicHouse;
 			pack.name = "MELODIC HOUSE";
 			pack.bpm = 124.0;
@@ -664,6 +813,27 @@ namespace music {
 				MakeDrumTrack16(kOpenHat,   { 0, 0, 88, 0, 0, 0, 88, 0, 0, 0, 88, 0, 0, 0, 96, 0 }),
 				MakeDrumTrack16(kClosedHat, { 52, 42, 78, 48, 52, 42, 78, 48, 52, 42, 78, 48, 52, 42, 82, 54 })
 			);
+			pack.drumPool[6] = MakeKit5(
+				ParseDrumTrack(kKick,      "X... X... X... X.g.", 125u, 118u, 64u),
+				ParseDrumTrack(kClap,      ".... X... .... X..g", 114u, 104u, 52u),
+				ParseDrumTrack(kClosedHat, "gXgX gXgX gXgX gXgX", 88u, 62u, 44u),
+				ParseDrumTrack(kOpenHat,   "..X. .... ..X. ..X.", 92u, 84u, 60u),
+				ParseDrumTrack(kRimshot,   "...x ..g. ...x ..X.", 82u, 70u, 54u)
+			);
+			pack.drumPool[7] = MakeKit4(
+				ParseDrumTrack(kKick,      "X... X..g X... X...", 125u, 118u, 60u),
+				ParseDrumTrack(kSnare,     ".... X... .... X.g.", 110u, 102u, 54u),
+				ParseDrumTrack(kRide,      "x.X. x.X. x.X. x.X.", 94u, 76u, 58u),
+				ParseDrumTrack(kClosedHat, "gx.g gx.g gx.g gx.x", 82u, 58u, 42u)
+			);
+			pack.drumPool[8] = MakeKit5(
+				ParseDrumTrack(kKick,      "X... X... X.g. X...", 125u, 118u, 62u),
+				ParseDrumTrack(kClap,      ".... X..g .... X...", 114u, 106u, 50u),
+				ParseDrumTrack(kClosedHat, "xxXx xxXx xxXx xxXX", 92u, 60u, 46u),
+				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 94u, 86u, 64u),
+				ParseDrumTrack(kCrash,     "X... .... .... ....", 104u, 90u, 64u)
+			);
+			pack.drumPool[9] = MutateDrumSyncopation(pack.drumPool[2], 3u, true, true);
 
 			// 6 Bass Patterns
 			pack.bassPool[0] = MakeMelodic16({
@@ -702,6 +872,14 @@ namespace music {
 				MakeStep(0, 0, 108, 1), MakeStep(0, 0, 90, 1), MakeStep(0, 1, 102, 1), Rest(),
 				MakeStep(5, 0, 98, 1), MakeStep(4, 0, 94, 1), MakeStep(2, 0, 96, 2), Rest()
 			});
+			{
+				const std::array<int8_t, 6> h6 = { 0, 0, 2, 4, 5, 4 };
+				pack.bassPool[6] = ParseMelodicPattern("X-x. ..x. X-^. x.x.", h6.data(), h6.size(), 104u);
+				const std::array<int8_t, 5> h7 = { 0, 2, 4, 6, 4 };
+				pack.bassPool[7] = ParseMelodicPattern("X..x ..X- ..x. x.X.", h7.data(), h7.size(), 106u);
+				pack.bassPool[8] = MutateOctaveLeap(pack.bassPool[1], 3u, 1);
+				pack.bassPool[9] = MutateDensity(pack.bassPool[3], false);
+			}
 
 			// 6 4-Bar Call-and-Response Storytelling Melodic House Leads (64 steps)
 			pack.leadPool[0] = MakeMelodic64Bars(
@@ -740,14 +918,22 @@ namespace music {
 				{ MakeStep(2, 1, 96, 2, true), Rest(), MakeStep(4, 1, 100, 2, true), Rest(), MakeStep(5, 1, 98, 2), Rest(), MakeStep(4, 1, 94, 2), Rest(), MakeStep(2, 1, 92, 2), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest() },
 				{ MakeStep(0, 1, 96, 2, true), Rest(), MakeStep(6, 0, 92, 2), Rest(), MakeStep(4, 0, 94, 3, true), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(2, 0, 90, 2), Rest(), Rest(), Rest(), Rest(), Rest() }
 			);
+			pack.leadPool[6] = MutateOctaveLeap(pack.leadPool[0], 2u, 1);
+			pack.leadPool[7] = MutateCallAndResponseInversion(pack.leadPool[2]);
+			pack.leadPool[8] = MutateDensity(pack.leadPool[3], true);
+			pack.leadPool[9] = MutateSyncopationShift(pack.leadPool[4], 2);
 
-			// 6 Progressions
+			// 10 Progressions
 			pack.progPool[0] = MakeProg({ 0, 5, 2, 6, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[1] = MakeProg({ 0, 3, 5, 4, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[2] = MakeProg({ 0, 5, 6, 0, 0, 0, 0, 0 }, 3, 2);
 			pack.progPool[3] = MakeProg({ 5, 2, 6, 0, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[4] = MakeProg({ 0, 2, 5, 4, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[5] = MakeProg({ 3, 5, 0, 6, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[6] = MakeProg({ 5, 3, 0, 4, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[7] = MakeProg({ 0, 4, 5, 2, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[8] = MakeProg({ 2, 6, 0, 5, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[9] = MakeProg({ 0, 6, 3, 0, 0, 0, 0, 0 }, 3, 2);
 
 			for (size_t i = 0; i < 3; ++i) {
 				SectionArrangement& s = pack.sections[i];
@@ -1042,9 +1228,100 @@ namespace music {
 				{ MakeStep(0, 2, 108, 4, true), Rest(), Rest(), Rest(), MakeStep(4, 1, 102, 2), Rest(), MakeStep(2, 1, 98, 2), Rest(),
 				  MakeStep(0, 1, 100, 2), Rest(), MakeStep(4, 0, 96, 2), Rest(), MakeStep(2, 1, 104, 2, true), Rest(), Rest(), Rest() }
 			);
+
+			// Break 3: Dedicated Unison Staccato Break
+			pack.signatureBreaks[3].name = "UNISON STAB";
+			pack.signatureBreaks[3].stopTimeHits = true;
+			pack.signatureBreaks[3].unisonStaccato = true;
+			pack.signatureBreaks[3].filterSweepStart = 0.65f;
+			pack.signatureBreaks[3].filterSweepEnd = 1.0f;
+			pack.signatureBreaks[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "X..X ..X. X..X .... | X..X ..X. X.X. X...", 126u, 118u, 100u),
+				ParseDrumTrack(kClap,  "X..X ..X. X..X .... | X..X ..X. X.X. X...", 120u, 112u, 96u),
+				ParseDrumTrack(kSnare, ".... .... X..X .... | ..X. ..X. X.X. X...", 118u, 110u, 92u),
+				ParseDrumTrack(kCrash, "X... .... X... .... | X... .... X... X...", 116u, 108u, 92u)
+			);
+			{
+				const std::array<int8_t, 12> hUDegs = { 0, 0, 2, 4, 0, 5, 4, 2, 0, 5, 4, 0 };
+				pack.signatureBreaks[3].riff = ParseMelodicPattern(
+					"X..X ..X. X..X .... | X..X ..X. X.X. X...",
+					hUDegs.data(), hUDegs.size(), 120u);
+			}
+			pack.signatureBreaks[3].lead.length = 32u;
+
+			// 4 Progressive Build Stages (Sandstorm-style lush progressive ramp)
+			// Stage 0: Bare pounding kick + crisp clap + gentle warm pulse
+			pack.buildStages[0].drums = MakeKit2(
+				ParseDrumTrack(kKick, "X... X... X... X...", 118u, 112u, 90u),
+				ParseDrumTrack(kClap, ".... X... .... X...", 98u, 90u, 68u)
+			);
+			{
+				const std::array<int8_t, 4> d0 = { 0, 0, 4, 0 };
+				pack.buildStages[0].bass = ParseMelodicPattern("x... .... x... ..x.", d0.data(), d0.size(), 88u);
+			}
+			pack.buildStages[0].enableBass = true;
+			pack.buildStages[0].drumsGain = 0.70f;
+			pack.buildStages[0].bassGain = 0.44f;
+			pack.buildStages[0].filterOpenness = 0.20f;
+			pack.buildStages[0].filterBias = -0.22f;
+
+			// Stage 1: Rolling 16th hats + offbeat open hats + warm chord pad swell
+			pack.buildStages[1].drums = MakeKit4(
+				ParseDrumTrack(kKick,      "X... X... X... X...", 122u, 116u, 94u),
+				ParseDrumTrack(kClap,      ".... X... .... X...", 106u, 98u, 76u),
+				ParseDrumTrack(kClosedHat, "gXgX gXgX gXgX gXgX", 84u, 60u, 46u),
+				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 88u, 78u, 60u)
+			);
+			{
+				const std::array<int8_t, 5> d1 = { 0, 0, 4, 2, 0 };
+				pack.buildStages[1].bass = ParseMelodicPattern("X-.. ..x. X-.. ..x.", d1.data(), d1.size(), 98u);
+			}
+			pack.buildStages[1].enableBass = true;
+			pack.buildStages[1].enableChords = true;
+			pack.buildStages[1].drumsGain = 0.84f;
+			pack.buildStages[1].bassGain = 0.64f;
+			pack.buildStages[1].chordGain = 0.54f;
+			pack.buildStages[1].filterOpenness = 0.40f;
+			pack.buildStages[1].filterBias = -0.08f;
+
+			// Stage 2: Filtered progressive bassline + melodic hook enters
+			pack.buildStages[2].drums = pack.drumPool[1];
+			pack.buildStages[2].usePoolDrums = true;
+			pack.buildStages[2].usePoolBass = true;
+			pack.buildStages[2].enableBass = true;
+			pack.buildStages[2].enableChords = true;
+			pack.buildStages[2].enableLead = true;
+			pack.buildStages[2].drumsGain = 0.94f;
+			pack.buildStages[2].bassGain = 0.86f;
+			pack.buildStages[2].chordGain = 0.78f;
+			pack.buildStages[2].leadGain = 0.54f;
+			pack.buildStages[2].orchestraGain = 0.56f;
+			pack.buildStages[2].filterOpenness = 0.62f;
+			pack.buildStages[2].filterBias = 0.06f;
+
+			// Stage 3: Rising intensity + euphoric chord/arp pre-drop
+			pack.buildStages[3].drums = MakeKit5(
+				ParseDrumTrack(kKick,      "X... X... X... X.X.", 126u, 120u, 102u),
+				ParseDrumTrack(kClap,      ".... X... ..x. X.XX", 118u, 104u, 86u),
+				ParseDrumTrack(kSnare,     ".... .... .... xxxx", 118u, 100u, 88u),
+				ParseDrumTrack(kClosedHat, "xXxX xXxX xXxX XXXX", 96u, 70u, 54u),
+				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 98u, 88u, 68u)
+			);
+			pack.buildStages[3].usePoolBass = true;
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].enableLead = true;
+			pack.buildStages[3].enableArp = true;
+			pack.buildStages[3].drumsGain = 1.0f;
+			pack.buildStages[3].bassGain = 0.96f;
+			pack.buildStages[3].chordGain = 0.92f;
+			pack.buildStages[3].leadGain = 0.78f;
+			pack.buildStages[3].orchestraGain = 0.78f;
+			pack.buildStages[3].filterOpenness = 0.85f;
+			pack.buildStages[3].filterBias = 0.16f;
 		}
 
-		void InitDubstepPack(GenrePack& pack) noexcept {
+		FB_NOINLINE void InitDubstepPack(GenrePack& pack) noexcept {
 			pack.id = GenreId::Dubstep;
 			pack.name = "DUBSTEP";
 			pack.bpm = 140.0;
@@ -1094,52 +1371,86 @@ namespace music {
 				MakeDrumTrack16(kOpenHat, { 0, 0, 0, 92, 0, 0, 0, 0, 0, 0, 0, 94, 0, 0, 0, 0 }),
 				MakeDrumTrack16(kCrash,   { 114, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })
 			);
+			pack.drumPool[6] = MakeKit4(
+				ParseDrumTrack(kKick,      "X... ..X. .... X...", 127u, 114u, 96u),
+				ParseDrumTrack(kSnare,     ".... .... X... ..g.", 127u, 116u, 70u),
+				ParseDrumTrack(kClosedHat, "x.x. x.x. x.x. x.XX", 96u, 74u, 54u),
+				ParseDrumTrack(kRide,      "X... X... X... X...", 92u, 80u, 64u)
+			);
+			pack.drumPool[7] = MakeKit5(
+				ParseDrumTrack(kKick,      "X..X .... ..X. ....", 127u, 118u, 98u),
+				ParseDrumTrack(kSnare,     ".... .... X... .g.X", 127u, 112u, 74u),
+				ParseDrumTrack(kClosedHat, "xgx. xgx. xgx. xgxx", 94u, 72u, 56u),
+				ParseDrumTrack(kOpenHat,   ".... ..X. .... ..X.", 98u, 86u, 68u),
+				ParseDrumTrack(kChina,     "X... .... .... ....", 112u, 96u, 72u)
+			);
+			pack.drumPool[8] = MakeKit4(
+				ParseDrumTrack(kKick,      "X... .... .X.. ..X.", 127u, 116u, 96u),
+				ParseDrumTrack(kSnare,     ".... .... X..g ..g.", 127u, 112u, 68u),
+				ParseDrumTrack(kClosedHat, "x.X. x.X. x.X. x.X.", 96u, 72u, 54u),
+				ParseDrumTrack(kRimshot,   "...x ..x. .... .x..", 90u, 78u, 60u)
+			);
+			pack.drumPool[9] = MakeKit5(
+				ParseDrumTrack(kKick,      "X.X. .... ..X. ....", 127u, 118u, 98u),
+				ParseDrumTrack(kSnare,     ".... .... X... .x.x", 127u, 96u, 66u),
+				ParseDrumTrack(kClap,      ".... .... X... ....", 116u, 102u, 72u),
+				ParseDrumTrack(kOpenHat,   ".... ..X. .... ....", 102u, 90u, 70u),
+				ParseDrumTrack(kCrash,     "X... .... .... ....", 116u, 100u, 76u)
+			);
 
-			// 6 Wobble Bass Patterns
+			// 10 Space-vs-Violence Wobble & Clean Sub Bass Patterns
 			pack.bassPool[0] = MakeMelodic16({
-				MakeStep(0, 0, 120, 4, true, false, WobbleRate::Quarter), Rest(), Rest(), Rest(),
-				MakeStep(0, 0, 116, 4, false, false, WobbleRate::Eighth), Rest(), Rest(), Rest(),
-				MakeStep(1, 0, 118, 4, true, false, WobbleRate::Quarter), Rest(), Rest(), Rest(),
-				MakeStep(0, 0, 120, 2, true, false, WobbleRate::EighthTriplet), Rest(), MakeStep(4, 0, 114, 2, true, false, WobbleRate::Sixteenth), Rest()
+				MakeStep(0, 0, 122, 3, true, false, WobbleRate::Quarter), Rest(), Rest(), Rest(),
+				MakeStep(0, 0, 118, 2, true, false, WobbleRate::Eighth), Rest(), Rest(), Rest(),
+				MakeStep(1, 0, 122, 3, true, false, WobbleRate::EighthTriplet), Rest(), Rest(), Rest(),
+				MakeStep(0, 0, 124, 2, true, false, WobbleRate::Sixteenth), Rest(), MakeStep(4, 0, 116, 1, true, false, WobbleRate::None), Rest()
 			});
 			pack.bassPool[1] = MakeMelodic16({
-				MakeStep(0, 0, 122, 3, true, false, WobbleRate::Eighth), Rest(), Rest(),
-				MakeStep(1, 0, 116, 3, false, false, WobbleRate::EighthTriplet), Rest(), Rest(),
-				MakeStep(0, 0, 118, 2, true, false, WobbleRate::Sixteenth), Rest(),
-				MakeStep(0, 0, 120, 4, true, false, WobbleRate::Quarter), Rest(), Rest(), Rest(),
-				MakeStep(4, 0, 118, 2, false, false, WobbleRate::EighthTriplet), Rest(),
-				MakeStep(1, 0, 122, 2, true, false, WobbleRate::Sixteenth), Rest()
+				MakeStep(0, 0, 122, 2, true, false, WobbleRate::Eighth), Rest(), Rest(),
+				MakeStep(1, 0, 118, 2, false, false, WobbleRate::EighthTriplet), Rest(), Rest(),
+				MakeStep(0, 0, 120, 2, true, false, WobbleRate::Sixteenth), Rest(),
+				MakeStep(0, 0, 122, 3, true, false, WobbleRate::Quarter), Rest(), Rest(), Rest(),
+				MakeStep(4, 0, 120, 2, false, false, WobbleRate::EighthTriplet), Rest(),
+				MakeStep(1, 0, 124, 1, true, false, WobbleRate::Sixteenth), Rest()
 			});
 			pack.bassPool[2] = MakeMelodic16({
-				MakeStep(0, 0, 122, 4, true, false, WobbleRate::EighthTriplet), Rest(), Rest(), Rest(),
-				MakeStep(1, 0, 118, 2, true, false, WobbleRate::Sixteenth), Rest(),
-				MakeStep(0, 0, 116, 2, false, false, WobbleRate::Eighth), Rest(),
-				MakeStep(0, 0, 120, 4, true, false, WobbleRate::Eighth), Rest(), Rest(), Rest(),
-				MakeStep(4, 0, 118, 2, true, false, WobbleRate::Sixteenth), Rest(),
-				MakeStep(1, 0, 122, 2, true, false, WobbleRate::EighthTriplet), Rest()
+				MakeStep(0, 0, 124, 3, true, false, WobbleRate::EighthTriplet), Rest(), Rest(), Rest(),
+				MakeStep(1, 0, 120, 2, true, false, WobbleRate::Sixteenth), Rest(),
+				MakeStep(0, 0, 116, 2, false, false, WobbleRate::None), Rest(),
+				MakeStep(0, 0, 122, 3, true, false, WobbleRate::Eighth), Rest(), Rest(), Rest(),
+				MakeStep(4, 0, 120, 2, true, false, WobbleRate::Sixteenth), Rest(),
+				MakeStep(1, 0, 124, 1, true, false, WobbleRate::EighthTriplet), Rest()
 			});
 			pack.bassPool[3] = MakeMelodic16({
 				MakeStep(0, 0, 124, 2, true, false, WobbleRate::Sixteenth), Rest(),
 				MakeStep(1, 0, 120, 2, true, false, WobbleRate::EighthTriplet), Rest(),
-				MakeStep(0, 0, 122, 4, true, false, WobbleRate::Eighth), Rest(), Rest(), Rest(),
-				MakeStep(4, 0, 124, 3, true, false, WobbleRate::Sixteenth), Rest(), Rest(),
-				MakeStep(1, 0, 122, 3, false, false, WobbleRate::EighthTriplet), Rest(), Rest(),
-				MakeStep(6, 0, 120, 2, true, false, WobbleRate::Quarter), Rest()
+				MakeStep(0, 0, 122, 3, true, false, WobbleRate::Eighth), Rest(), Rest(), Rest(),
+				MakeStep(4, 0, 124, 2, true, false, WobbleRate::Sixteenth), Rest(), Rest(),
+				MakeStep(1, 0, 122, 2, false, false, WobbleRate::EighthTriplet), Rest(), Rest(),
+				MakeStep(6, 0, 120, 1, true, false, WobbleRate::None), Rest()
 			});
 			pack.bassPool[4] = MakeMelodic16({
-				MakeStep(0, 0, 124, 4, true, false, WobbleRate::Sixteenth), Rest(), Rest(), Rest(),
-				MakeStep(0, 0, 118, 2, false, false, WobbleRate::Quarter), Rest(),
+				MakeStep(0, 0, 124, 3, true, false, WobbleRate::Sixteenth), Rest(), Rest(), Rest(),
+				MakeStep(0, 0, 118, 2, false, false, WobbleRate::None), Rest(),
 				MakeStep(1, 0, 122, 2, true, false, WobbleRate::Eighth), Rest(),
-				MakeStep(3, 0, 120, 4, true, false, WobbleRate::EighthTriplet), Rest(), Rest(), Rest(),
-				MakeStep(1, 0, 124, 4, true, false, WobbleRate::Sixteenth), Rest(), Rest(), Rest()
+				MakeStep(3, 0, 120, 3, true, false, WobbleRate::EighthTriplet), Rest(), Rest(), Rest(),
+				MakeStep(1, 0, 124, 2, true, false, WobbleRate::Sixteenth), Rest(), Rest(), Rest()
 			});
 			pack.bassPool[5] = MakeMelodic16({
-				MakeStep(0, 0, 124, 6, true, false, WobbleRate::Eighth), Rest(), Rest(), Rest(), Rest(), Rest(),
+				MakeStep(0, 0, 124, 4, true, false, WobbleRate::Eighth), Rest(), Rest(), Rest(), Rest(), Rest(),
 				MakeStep(1, 0, 122, 2, true, false, WobbleRate::Sixteenth), Rest(),
-				MakeStep(0, 0, 122, 4, true, false, WobbleRate::EighthTriplet), Rest(), Rest(), Rest(),
-				MakeStep(4, 0, 120, 2, false, false, WobbleRate::Quarter), Rest(),
-				MakeStep(1, 0, 124, 2, true, false, WobbleRate::Sixteenth), Rest()
+				MakeStep(0, 0, 122, 3, true, false, WobbleRate::EighthTriplet), Rest(), Rest(), Rest(),
+				MakeStep(4, 0, 120, 2, false, false, WobbleRate::None), Rest(),
+				MakeStep(1, 0, 124, 1, true, false, WobbleRate::Sixteenth), Rest()
 			});
+			{
+				const std::array<int8_t, 5> w6 = { 0, 1, 0, 4, 1 };
+				pack.bassPool[6] = ParseMelodicPattern("X-.. X.X. ..X- .x..", w6.data(), w6.size(), 120u, false, WobbleRate::EighthTriplet);
+				const std::array<int8_t, 6> w7 = { 0, 0, 1, 3, 1, 0 };
+				pack.bassPool[7] = ParseMelodicPattern("X.x. ..X- X.X. ....", w7.data(), w7.size(), 122u, false, WobbleRate::Sixteenth);
+				pack.bassPool[8] = MutateCallAndResponseInversion(pack.bassPool[0]);
+				pack.bassPool[9] = MutateSyncopationShift(pack.bassPool[4], 2);
+			}
 
 			// 6 4-Bar Call-and-Response Dubstep Storytelling Leads (64 steps)
 			pack.leadPool[0] = MakeMelodic64Bars(
@@ -1178,14 +1489,22 @@ namespace music {
 				{ MakeStep(0, 1, 98, 2, true), Rest(), MakeStep(4, 1, 102, 2, true), Rest(), MakeStep(1, 1, 98, 2), Rest(), MakeStep(3, 1, 96, 2), Rest(), MakeStep(0, 1, 94, 2), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest() },
 				{ MakeStep(6, 0, 92, 2), Rest(), MakeStep(4, 0, 94, 2), Rest(), MakeStep(1, 0, 96, 2, true), Rest(), MakeStep(0, 1, 98, 4, true), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest() }
 			);
+			pack.leadPool[6] = MutateOctaveLeap(pack.leadPool[0], 2u, 1);
+			pack.leadPool[7] = MutateCallAndResponseInversion(pack.leadPool[1]);
+			pack.leadPool[8] = MutateDensity(pack.leadPool[2], true);
+			pack.leadPool[9] = MutateSyncopationShift(pack.leadPool[4], 2);
 
-			// 6 Progressions
+			// 10 Progressions
 			pack.progPool[0] = MakeProg({ 0, 5, 1, 0, 0, 0, 0, 0 }, 3, 2);
 			pack.progPool[1] = MakeProg({ 0, 1, 5, 6, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[2] = MakeProg({ 0, 6, 1, 0, 0, 0, 0, 0 }, 3, 2);
 			pack.progPool[3] = MakeProg({ 0, 3, 5, 1, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[4] = MakeProg({ 0, 1, 3, 6, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[5] = MakeProg({ 0, 5, 6, 1, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[6] = MakeProg({ 0, 1, 4, 5, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[7] = MakeProg({ 0, 6, 5, 1, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[8] = MakeProg({ 0, 4, 1, 0, 0, 0, 0, 0 }, 3, 2);
+			pack.progPool[9] = MakeProg({ 0, 3, 1, 6, 0, 0, 0, 0 }, 4, 2);
 
 			for (size_t i = 0; i < 3; ++i) {
 				SectionArrangement& s = pack.sections[i];
@@ -1484,9 +1803,116 @@ namespace music {
 				  MakeStep(4, 0, 98, 2), Rest(), MakeStep(1, 0, 100, 2), Rest(),
 				  MakeStep(0, 1, 108, 2, true), Rest(), Rest(), Rest() }
 			);
+
+			// Break 3: Dedicated Unison Staccato Break (zero melody, violent sub/growl + kick/snare staccato hits)
+			pack.signatureBreaks[3].name = "SUB UNISON SLAM";
+			pack.signatureBreaks[3].stopTimeHits = true;
+			pack.signatureBreaks[3].unisonStaccato = true;
+			pack.signatureBreaks[3].filterSweepStart = 0.72f;
+			pack.signatureBreaks[3].filterSweepEnd = 1.0f;
+			pack.signatureBreaks[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "X..X .... X.X. .... | X..X .... X.X. X...", 127u, 124u, 110u),
+				ParseDrumTrack(kSnare, ".... ..X. .... X... | .... ..X. X.X. X...", 127u, 122u, 104u),
+				ParseDrumTrack(kClap,  ".... ..X. .... X... | .... ..X. .... X...", 118u, 110u, 96u),
+				ParseDrumTrack(kCrash, "X... .... X... .... | X... .... X... X...", 124u, 116u, 100u)
+			);
+			{
+				const std::array<int8_t, 12> dUDegs = { 0, 1, 0, 4, 0, 1, 0, 4, 1, 6, 1, 0 };
+				pack.signatureBreaks[3].riff = ParseMelodicPattern(
+					"X..X ..X. X.X. X... | X..X ..X. X.X. X...",
+					dUDegs.data(), dUDegs.size(), 127u, false, WobbleRate::Sixteenth);
+			}
+			pack.signatureBreaks[3].lead.length = 32u;
+
+			// 4 Progressive Build Stages (Dubstep: eerie atmospheric pad + sparse half-time snare + clean sub -> violent drop)
+			// Stage 0: Eerie dark pad + sparse half-time snare echo & deep clean sub pulse
+			pack.buildStages[0].drums = MakeKit2(
+				ParseDrumTrack(kSnare,     ".... .... X... ....", 96u, 88u, 64u),
+				ParseDrumTrack(kClosedHat, "g... .... .... ..g.", 62u, 52u, 44u)
+			);
+			{
+				const std::array<int8_t, 2> d0 = { 0, 1 };
+				pack.buildStages[0].bass = ParseMelodicPattern("x--- .... .... ....", d0.data(), d0.size(), 88u, false, WobbleRate::None);
+			}
+			pack.buildStages[0].enableBass = true;
+			pack.buildStages[0].enableChords = true;
+			pack.buildStages[0].cleanSubOnly = true;
+			pack.buildStages[0].drumsGain = 0.56f;
+			pack.buildStages[0].bassGain = 0.48f;
+			pack.buildStages[0].chordGain = 0.52f;
+			pack.buildStages[0].filterOpenness = 0.16f;
+			pack.buildStages[0].filterBias = -0.22f;
+
+			// Stage 1: Syncopated ghost hats + rising dark tension sub bass pulses
+			pack.buildStages[1].drums = MakeKit4(
+				ParseDrumTrack(kKick,      "X... .... ..x. ....", 118u, 102u, 86u),
+				ParseDrumTrack(kSnare,     ".... .... X... ..g.", 114u, 104u, 68u),
+				ParseDrumTrack(kClosedHat, "x.g. x.g. x.g. x.gg", 84u, 64u, 48u),
+				ParseDrumTrack(kRimshot,   "...g .... .... .g..", 78u, 68u, 56u)
+			);
+			{
+				const std::array<int8_t, 4> d1 = { 0, 1, 0, 4 };
+				pack.buildStages[1].bass = ParseMelodicPattern("X--- .... x-.. ..x.", d1.data(), d1.size(), 102u, false, WobbleRate::None);
+			}
+			pack.buildStages[1].enableBass = true;
+			pack.buildStages[1].enableChords = true;
+			pack.buildStages[1].enableLead = true;
+			pack.buildStages[1].cleanSubOnly = true;
+			pack.buildStages[1].drumsGain = 0.76f;
+			pack.buildStages[1].bassGain = 0.68f;
+			pack.buildStages[1].chordGain = 0.64f;
+			pack.buildStages[1].leadGain = 0.24f;
+			pack.buildStages[1].filterOpenness = 0.34f;
+			pack.buildStages[1].filterBias = -0.10f;
+
+			// Stage 2: Rhythmic pre-drop wobble teases & snare acceleration
+			pack.buildStages[2].drums = MakeKit4(
+				ParseDrumTrack(kKick,      "X... ..x. .... ..x.", 124u, 110u, 92u),
+				ParseDrumTrack(kSnare,     ".... .... X... x.x.", 122u, 106u, 80u),
+				ParseDrumTrack(kClosedHat, "x.X. x.X. x.X. x.XX", 92u, 70u, 54u),
+				ParseDrumTrack(kOpenHat,   ".... ..X. .... ....", 96u, 86u, 68u)
+			);
+			{
+				const std::array<int8_t, 4> d2 = { 0, 1, 4, 1 };
+				pack.buildStages[2].bass = ParseMelodicPattern("X-.. .... X-.. .x..", d2.data(), d2.size(), 116u, false, WobbleRate::EighthTriplet);
+			}
+			pack.buildStages[2].enableBass = true;
+			pack.buildStages[2].enableChords = true;
+			pack.buildStages[2].enableLead = true;
+			pack.buildStages[2].cleanSubOnly = false;
+			pack.buildStages[2].drumsGain = 0.92f;
+			pack.buildStages[2].bassGain = 0.88f;
+			pack.buildStages[2].chordGain = 0.72f;
+			pack.buildStages[2].leadGain = 0.48f;
+			pack.buildStages[2].filterOpenness = 0.62f;
+			pack.buildStages[2].filterBias = 0.04f;
+
+			// Stage 3: Crisp riser into brief dead-silence pocket before brutal FM growl drop
+			pack.buildStages[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,      "X... ..X. .... ....", 127u, 118u, 96u),
+				ParseDrumTrack(kSnare,     ".... .... X.xx XX..", 126u, 110u, 94u),
+				ParseDrumTrack(kClosedHat, "xXxX xXxX xxxx ....", 98u, 76u, 60u),
+				ParseDrumTrack(kCrash,     "X... .... .... ....", 118u, 102u, 78u)
+			);
+			{
+				const std::array<int8_t, 4> d3 = { 0, 1, 4, 1 };
+				pack.buildStages[3].bass = ParseMelodicPattern("X-.. X-.. X.X. ....", d3.data(), d3.size(), 124u, false, WobbleRate::Sixteenth);
+			}
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].enableLead = true;
+			pack.buildStages[3].enableArp = true;
+			pack.buildStages[3].cleanSubOnly = false;
+			pack.buildStages[3].stopTimeEndPocket = true;
+			pack.buildStages[3].drumsGain = 1.0f;
+			pack.buildStages[3].bassGain = 0.96f;
+			pack.buildStages[3].chordGain = 0.80f;
+			pack.buildStages[3].leadGain = 0.64f;
+			pack.buildStages[3].filterOpenness = 0.84f;
+			pack.buildStages[3].filterBias = 0.14f;
 		}
 
-		void InitGrooveMetalPack(GenrePack& pack) noexcept {
+		FB_NOINLINE void InitGrooveMetalPack(GenrePack& pack) noexcept {
 			pack.id = GenreId::GrooveMetal;
 			pack.name = "GROOVE METAL";
 			pack.bpm = 126.0;
@@ -1535,6 +1961,31 @@ namespace music {
 				MakeDrumTrack16(kCrash, { 120, 0, 0, 0, 112, 0, 0, 0, 116, 0, 0, 0, 0, 0, 0, 0 }),
 				MakeDrumTrack16(kClosedHat, { 84, 0, 88, 0, 84, 0, 88, 0, 84, 0, 88, 0, 84, 0, 92, 0 })
 			);
+			pack.drumPool[6] = MakeKit4(
+				ParseDrumTrack(kKick,  "X.xX ..x. X.x. Xx.x", 127u, 116u, 108u),
+				ParseDrumTrack(kSnare, ".... X... .... X.g.", 127u, 118u, 72u),
+				ParseDrumTrack(kRide,  "X.x. X.x. X.x. X.X.", 98u, 86u, 70u),
+				ParseDrumTrack(kChina, "X... .... X... ....", 118u, 110u, 86u)
+			);
+			pack.drumPool[7] = MakeKit5(
+				ParseDrumTrack(kKick,    "XxXx ..x. XxXx x.x.", 127u, 116u, 110u),
+				ParseDrumTrack(kSnare,   ".... X..g .... X..x", 127u, 112u, 70u),
+				ParseDrumTrack(kCrash,   "X... .... X... ....", 120u, 112u, 88u),
+				ParseDrumTrack(kRide,    "..x. ..x. ..x. ..x.", 94u, 84u, 72u),
+				ParseDrumTrack(kOpenHat, ".... .... .... ..X.", 98u, 88u, 72u)
+			);
+			pack.drumPool[8] = MakeKit4(
+				ParseDrumTrack(kKick,  "X..X .x.. X.X. ..Xx", 127u, 118u, 110u),
+				ParseDrumTrack(kSnare, ".... X... ..X. X...", 127u, 120u, 76u),
+				ParseDrumTrack(kCrash, "X... ..X. ..X. ....", 120u, 114u, 88u),
+				ParseDrumTrack(kRide,  "x.x. x.x. .... x.x.", 96u, 86u, 72u)
+			);
+			pack.drumPool[9] = MakeKit4(
+				ParseDrumTrack(kKick,      "XxX. XxX. XxX. XxXx", 127u, 116u, 112u),
+				ParseDrumTrack(kSnare,     ".... X... .... X...", 127u, 120u, 80u),
+				ParseDrumTrack(kChina,     "X... .... X... ....", 122u, 114u, 90u),
+				ParseDrumTrack(kClosedHat, "..x. ..x. ..x. ..x.", 90u, 82u, 68u)
+			);
 
 			// 6 Rhythm Guitar Riffs
 			pack.bassPool[0] = MakeMelodic16({
@@ -1573,6 +2024,14 @@ namespace music {
 				MakeStep(3, 0, 122, 2, true, false), Rest(), MakeStep(1, 0, 124, 2, true, false), Rest(),
 				MakeStep(0, 0, 118, 1, true, true), MakeStep(0, 0, 112, 1, false, true), MakeStep(6, 0, 124, 1, true, false), MakeStep(1, 0, 120, 1, true, false)
 			});
+			{
+				const std::array<int8_t, 8> m6 = { 0, 0, 1, 0, 3, 4, 0, 1 };
+				pack.bassPool[6] = ParseMelodicPattern("Xmmo .mXo Xmo. mmo.", m6.data(), m6.size(), 120u, true);
+				const std::array<int8_t, 8> m7 = { 0, 0, 0, 4, 3, 1, 0, 6 };
+				pack.bassPool[7] = ParseMelodicPattern("XmmX -m.o Xm.o X-..", m7.data(), m7.size(), 122u, true);
+				pack.bassPool[8] = MutateSyncopationShift(pack.bassPool[0], 2);
+				pack.bassPool[9] = MutateDensity(pack.bassPool[4], false);
+			}
 
 			// 6 4-Bar Call-and-Response Groove Metal Lead Guitar Themes (64 steps)
 			pack.leadPool[0] = MakeMelodic64Bars(
@@ -1611,14 +2070,22 @@ namespace music {
 				{ MakeStep(0, 1, 110, 2, true), MakeStep(1, 1, 104, 1), MakeStep(3, 1, 108, 1), MakeStep(4, 1, 114, 3, true), Rest(), Rest(), MakeStep(5, 1, 108, 2, true), Rest(), MakeStep(4, 1, 104, 2), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest() },
 				{ MakeStep(3, 1, 106, 2), Rest(), MakeStep(1, 1, 108, 2, true), Rest(), MakeStep(4, 0, 104, 2), Rest(), MakeStep(1, 0, 106, 2, true), Rest(), MakeStep(0, 1, 112, 4, true), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest() }
 			);
+			pack.leadPool[6] = MutateOctaveLeap(pack.leadPool[0], 2u, 1);
+			pack.leadPool[7] = MutateCallAndResponseInversion(pack.leadPool[1]);
+			pack.leadPool[8] = MutateDensity(pack.leadPool[2], true);
+			pack.leadPool[9] = MutateSyncopationShift(pack.leadPool[3], 2);
 
-			// 6 Progressions
+			// 10 Progressions
 			pack.progPool[0] = MakeProg({ 0, 1, 6, 0, 0, 0, 0, 0 }, 3, 2);
 			pack.progPool[1] = MakeProg({ 0, 5, 1, 6, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[2] = MakeProg({ 0, 3, 1, 0, 0, 0, 0, 0 }, 3, 2);
 			pack.progPool[3] = MakeProg({ 0, 6, 3, 1, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[4] = MakeProg({ 0, 1, 5, 3, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[5] = MakeProg({ 0, 4, 1, 6, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[6] = MakeProg({ 0, 3, 4, 1, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[7] = MakeProg({ 0, 1, 3, 6, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[8] = MakeProg({ 0, 6, 5, 1, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[9] = MakeProg({ 0, 5, 3, 0, 0, 0, 0, 0 }, 3, 2);
 
 			for (size_t i = 0; i < 3; ++i) {
 				SectionArrangement& s = pack.sections[i];
@@ -1924,9 +2391,100 @@ namespace music {
 				  MakeStep(4, 1, 114, 2, true), Rest(), MakeStep(3, 1, 110, 2), Rest(),
 				  MakeStep(1, 1, 114, 2, true), Rest(), MakeStep(0, 2, 120, 2, true), Rest() }
 			);
+
+			// Break 3: Dedicated Unison Staccato Break (zero melody, razor-sharp unison guitar + bass + drum chug slams)
+			pack.signatureBreaks[3].name = "UNISON CHUGS";
+			pack.signatureBreaks[3].stopTimeHits = true;
+			pack.signatureBreaks[3].unisonStaccato = true;
+			pack.signatureBreaks[3].filterSweepStart = 0.80f;
+			pack.signatureBreaks[3].filterSweepEnd = 1.0f;
+			pack.signatureBreaks[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "X..X ..X. X..X ..X. | X.X. ..X. X.X. X...", 127u, 124u, 116u),
+				ParseDrumTrack(kSnare, ".... .... X..X .... | ..X. ..X. X.X. X...", 127u, 122u, 110u),
+				ParseDrumTrack(kChina, "X..X ..X. X..X ..X. | X.X. ..X. X.X. X...", 124u, 118u, 108u),
+				ParseDrumTrack(kCrash, "X... .... X... .... | X... .... X... X...", 122u, 116u, 104u)
+			);
+			{
+				const std::array<int8_t, 14> gUDegs = { 0, 0, 1, 0, 0, 3, 1, 0, 0, 4, 3, 1, 0, 1 };
+				pack.signatureBreaks[3].riff = ParseMelodicPattern(
+					"X..X ..X. X..X ..X. | X.X. ..X. X.X. X...",
+					gUDegs.data(), gUDegs.size(), 126u, true);
+			}
+			pack.signatureBreaks[3].lead.length = 32u;
+
+			// 4 Progressive Build Stages (GrooveMetal)
+			// Stage 0: Pounding drums + spaced 3-4 note palm-muted triplets separated by tense silence
+			pack.buildStages[0].drums = MakeKit3(
+				ParseDrumTrack(kKick,  "X.x. .... X.x. ....", 120u, 106u, 90u),
+				ParseDrumTrack(kSnare, ".... X... .... X...", 112u, 102u, 78u),
+				ParseDrumTrack(kCrash, "X... .... .... ....", 104u, 92u, 72u)
+			);
+			{
+				const std::array<int8_t, 6> m0 = { 0, 0, 0, 1, 0, 0 };
+				pack.buildStages[0].bass = ParseMelodicPattern("mmm. .... omm. ....", m0.data(), m0.size(), 108u, true);
+			}
+			pack.buildStages[0].enableBass = true;
+			pack.buildStages[0].enableMetalBass = false;
+			pack.buildStages[0].drumsGain = 0.72f;
+			pack.buildStages[0].bassGain = 0.54f;
+			pack.buildStages[0].filterOpenness = 0.44f;
+			pack.buildStages[0].filterBias = -0.14f;
+
+			// Stage 1: Riff doubles frequency + gritty Metal Bass Guitar locks in tightly underneath
+			pack.buildStages[1].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "X.xx ..x. X.xx ..x.", 124u, 112u, 96u),
+				ParseDrumTrack(kSnare, ".... X... .... X..g", 120u, 110u, 72u),
+				ParseDrumTrack(kRide,  "x.x. x.x. x.x. x.x.", 86u, 74u, 62u),
+				ParseDrumTrack(kCrash, "X... .... .... ....", 110u, 98u, 76u)
+			);
+			{
+				const std::array<int8_t, 8> m1 = { 0, 0, 0, 1, 0, 0, 3, 1 };
+				pack.buildStages[1].bass = ParseMelodicPattern("Xmm. mmX. Xmm. o.o.", m1.data(), m1.size(), 116u, true);
+			}
+			pack.buildStages[1].enableBass = true;
+			pack.buildStages[1].enableMetalBass = true;
+			pack.buildStages[1].drumsGain = 0.85f;
+			pack.buildStages[1].bassGain = 0.78f;
+			pack.buildStages[1].filterOpenness = 0.60f;
+			pack.buildStages[1].filterBias = -0.04f;
+
+			// Stage 2: Driving syncopated chugs + crash/ride accents pick up momentum
+			pack.buildStages[2].drums = pack.drumPool[0];
+			pack.buildStages[2].usePoolDrums = true;
+			pack.buildStages[2].usePoolBass = true;
+			pack.buildStages[2].enableBass = true;
+			pack.buildStages[2].enableMetalBass = true;
+			pack.buildStages[2].enableChords = true;
+			pack.buildStages[2].enableLead = true;
+			pack.buildStages[2].drumsGain = 0.94f;
+			pack.buildStages[2].bassGain = 0.92f;
+			pack.buildStages[2].chordGain = 0.56f;
+			pack.buildStages[2].leadGain = 0.42f;
+			pack.buildStages[2].filterOpenness = 0.76f;
+			pack.buildStages[2].filterBias = 0.06f;
+
+			// Stage 3: Relentless pre-drop double-bass / chug surge -> explodes into full riff + soaring lead
+			pack.buildStages[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "XxXx XxXx XxXx XxXx", 127u, 118u, 112u),
+				ParseDrumTrack(kSnare, ".... X... ..X. XXXX", 127u, 120u, 108u),
+				ParseDrumTrack(kChina, "X... .... X... ....", 122u, 114u, 92u),
+				ParseDrumTrack(kCrash, "X... X... X... ....", 118u, 110u, 88u)
+			);
+			pack.buildStages[3].usePoolBass = true;
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableMetalBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].enableLead = true;
+			pack.buildStages[3].doubleBassKick = true;
+			pack.buildStages[3].drumsGain = 1.0f;
+			pack.buildStages[3].bassGain = 1.0f;
+			pack.buildStages[3].chordGain = 0.76f;
+			pack.buildStages[3].leadGain = 0.72f;
+			pack.buildStages[3].filterOpenness = 0.90f;
+			pack.buildStages[3].filterBias = 0.14f;
 		}
 
-		void InitSymphonicMetalPack(GenrePack& pack) noexcept {
+		FB_NOINLINE void InitSymphonicMetalPack(GenrePack& pack) noexcept {
 			pack.id = GenreId::SymphonicMetal;
 			pack.name = "SYMPHONIC METAL";
 			pack.bpm = 136.0;
@@ -1975,6 +2533,31 @@ namespace music {
 				MakeDrumTrack16(kCrash, { 122, 0, 0, 0, 116, 0, 0, 0, 120, 0, 0, 0, 116, 0, 0, 0 }),
 				MakeDrumTrack16(kClosedHat, { 0, 64, 0, 68, 0, 64, 0, 68, 0, 64, 0, 68, 0, 64, 0, 74 })
 			);
+			pack.drumPool[6] = MakeKit4(
+				ParseDrumTrack(kKick,  "XxXx .xXx XxXx .xXx", 127u, 116u, 108u),
+				ParseDrumTrack(kSnare, ".... X... .... X..g", 127u, 118u, 76u),
+				ParseDrumTrack(kCrash, "X... .... X... ....", 122u, 114u, 90u),
+				ParseDrumTrack(kRide,  "..x. ..x. ..x. ..x.", 96u, 86u, 70u)
+			);
+			pack.drumPool[7] = MakeKit5(
+				ParseDrumTrack(kKick,    "X.xx X.xx XxXx XxXx", 127u, 118u, 110u),
+				ParseDrumTrack(kSnare,   ".... X... ..X. X..x", 127u, 114u, 78u),
+				ParseDrumTrack(kChina,   "X... .... .... ....", 122u, 114u, 92u),
+				ParseDrumTrack(kRide,    "x.x. x.x. x.x. x.x.", 94u, 86u, 70u),
+				ParseDrumTrack(kOpenHat, ".... .... .... ..X.", 98u, 88u, 72u)
+			);
+			pack.drumPool[8] = MakeKit4(
+				ParseDrumTrack(kKick,  "X.xX ..xX X.xX x.x.", 127u, 118u, 112u),
+				ParseDrumTrack(kSnare, ".... X... .... X.xx", 127u, 116u, 82u),
+				ParseDrumTrack(kCrash, "X... ..X. X... ....", 122u, 116u, 90u),
+				ParseDrumTrack(kRide,  "x.X. x.X. x.X. x.X.", 98u, 88u, 72u)
+			);
+			pack.drumPool[9] = MakeKit4(
+				ParseDrumTrack(kKick,  "XxXx XxXx XxXx X..x", 127u, 118u, 112u),
+				ParseDrumTrack(kSnare, ".... X..g .... X...", 127u, 118u, 74u),
+				ParseDrumTrack(kChina, "X... .... X... ..X.", 122u, 114u, 92u),
+				ParseDrumTrack(kCrash, ".... X... .... ....", 118u, 110u, 88u)
+			);
 
 			// 6 Bass / Rhythm Guitar Riffs (Harmonic minor chugs + neoclassical pedal leaps)
 			pack.bassPool[0] = MakeMelodic16({
@@ -2013,6 +2596,14 @@ namespace music {
 				MakeStep(0, 0, 122, 1, true, true), MakeStep(0, 0, 114, 1, false, true), MakeStep(2, 0, 122, 2, true, false), Rest(),
 				MakeStep(4, 0, 124, 2, true, false), Rest(), MakeStep(6, 0, 126, 2, true, false), Rest()
 			});
+			{
+				const std::array<int8_t, 8> s6 = { 0, 0, 5, 4, 0, 6, 5, 4 };
+				pack.bassPool[6] = ParseMelodicPattern("XmmX -m.o XmmX -o..", s6.data(), s6.size(), 122u, true);
+				const std::array<int8_t, 8> s7 = { 0, 2, 4, 5, 6, 5, 4, 2 };
+				pack.bassPool[7] = ParseMelodicPattern("Xo.o Xmm. Xo.o Xm.o", s7.data(), s7.size(), 122u, true);
+				pack.bassPool[8] = MutateSyncopationShift(pack.bassPool[0], 2);
+				pack.bassPool[9] = MutateOctaveLeap(pack.bassPool[3], 4u, 1);
+			}
 
 			// 6 Completely Distinct 4-Bar Neoclassical / Operatic Themes (Advent Children / One-Winged Angel style)
 			// ZERO overlap with GrooveMetal! Uses harmonic-minor leading tones (#7 = deg 6), minor-2nd/tritone leaps, and soaring violin/choir arcs.
@@ -2061,14 +2652,22 @@ namespace music {
 				{ MakeStep(0, 2, 116, 2, true), MakeStep(5, 1, 110, 1), MakeStep(4, 1, 108, 1), MakeStep(5, 1, 114, 2, true), Rest(), MakeStep(6, 1, 118, 2, true), Rest(), MakeStep(0, 2, 120, 3, true), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest() },
 				{ MakeStep(4, 1, 112, 2), Rest(), MakeStep(3, 1, 108, 2), Rest(), MakeStep(2, 1, 106, 2), Rest(), MakeStep(6, 0, 114, 2, true), Rest(), MakeStep(0, 1, 116, 4, true), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest() }
 			);
+			pack.leadPool[6] = MutateOctaveLeap(pack.leadPool[0], 2u, 1);
+			pack.leadPool[7] = MutateCallAndResponseInversion(pack.leadPool[1]);
+			pack.leadPool[8] = MutateDensity(pack.leadPool[2], true);
+			pack.leadPool[9] = MutateSyncopationShift(pack.leadPool[4], 2);
 
-			// 6 Progressions
+			// 10 Progressions
 			pack.progPool[0] = MakeProg({ 0, 5, 4, 6, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[1] = MakeProg({ 0, 3, 5, 4, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[2] = MakeProg({ 0, 6, 5, 4, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[3] = MakeProg({ 0, 5, 3, 4, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[4] = MakeProg({ 0, 4, 5, 6, 0, 0, 0, 0 }, 4, 2);
 			pack.progPool[5] = MakeProg({ 0, 2, 5, 4, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[6] = MakeProg({ 0, 5, 6, 4, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[7] = MakeProg({ 0, 3, 6, 4, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[8] = MakeProg({ 0, 4, 2, 6, 0, 0, 0, 0 }, 4, 2);
+			pack.progPool[9] = MakeProg({ 0, 6, 4, 0, 0, 0, 0, 0 }, 3, 2);
 
 			// 4 Arp Motifs
 			pack.arpMotifs[0] = MakeMelodic16({
@@ -2362,7 +2961,124 @@ namespace music {
 				  MakeStep(4, 1, 114, 1, true), MakeStep(5, 1, 114, 1), MakeStep(6, 1, 118, 2, true), Rest(),
 				  MakeStep(0, 2, 120, 4, true), Rest(), Rest(), Rest() }
 			);
+
+			// Break 3: Dedicated Unison Staccato Break (zero melody; locked orchestral timpani/marcato + guitar + bass + drums)
+			pack.signatureBreaks[3].name = "ORCHESTRAL UNISON";
+			pack.signatureBreaks[3].stopTimeHits = true;
+			pack.signatureBreaks[3].unisonStaccato = true;
+			pack.signatureBreaks[3].orchestralSurge = true;
+			pack.signatureBreaks[3].filterSweepStart = 0.78f;
+			pack.signatureBreaks[3].filterSweepEnd = 1.0f;
+			pack.signatureBreaks[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "X..X ..X. X..X ..X. | X.X. ..X. X.X. X...", 127u, 124u, 116u),
+				ParseDrumTrack(kSnare, ".... .... X..X .... | ..X. ..X. X.X. X...", 127u, 122u, 110u),
+				ParseDrumTrack(kChina, "X..X ..X. X..X ..X. | X.X. ..X. X.X. X...", 124u, 118u, 108u),
+				ParseDrumTrack(kCrash, "X... .... X... .... | X... .... X... X...", 122u, 116u, 104u)
+			);
+			{
+				const std::array<int8_t, 14> sUDegs = { 0, 5, 4, 6, 0, 5, 4, 2, 0, 6, 5, 4, 6, 0 };
+				pack.signatureBreaks[3].riff = ParseMelodicPattern(
+					"X..X ..X. X..X ..X. | X.X. ..X. X.X. X...",
+					sUDegs.data(), sUDegs.size(), 126u, true);
+			}
+			pack.signatureBreaks[3].lead.length = 32u;
+
+			// 4 Progressive Build Stages (SymphonicMetal)
+			// Stage 0: Lone aggressive tremolo string ostinato + distant timpani hits
+			pack.buildStages[0].drums = MakeKit1(
+				ParseDrumTrack(kCrash, "X... .... .... ....", 78u, 70u, 60u)
+			);
+			{
+				const std::array<int8_t, 4> s0 = { 0, 4, 5, 4 };
+				pack.buildStages[0].bass = ParseMelodicPattern("x... .... .... ....", s0.data(), s0.size(), 64u, true);
+			}
+			pack.buildStages[0].enableBass = false;
+			pack.buildStages[0].enableMetalBass = false;
+			pack.buildStages[0].enableTremoloStrings = true;
+			pack.buildStages[0].enableTimpani = true;
+			pack.buildStages[0].drumsGain = 0.36f;
+			pack.buildStages[0].bassGain = 0.0f;
+			pack.buildStages[0].chordGain = 0.0f;
+			pack.buildStages[0].leadGain = 0.38f;
+			pack.buildStages[0].orchestraGain = 0.46f;
+			pack.buildStages[0].filterOpenness = 0.36f;
+			pack.buildStages[0].filterBias = -0.16f;
+
+			// Stage 1: Choir swells & tight metal drums lock in
+			pack.buildStages[1].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "X.x. ..x. X.x. ..x.", 122u, 110u, 96u),
+				ParseDrumTrack(kSnare, ".... X... .... X..g", 118u, 108u, 72u),
+				ParseDrumTrack(kRide,  "x.x. x.x. x.x. x.x.", 86u, 76u, 64u),
+				ParseDrumTrack(kCrash, "X... .... .... ....", 110u, 96u, 76u)
+			);
+			{
+				const std::array<int8_t, 6> s1 = { 0, 0, 5, 4, 0, 6 };
+				pack.buildStages[1].bass = ParseMelodicPattern("Xmm. .... Xmm. o...", s1.data(), s1.size(), 98u, true);
+			}
+			pack.buildStages[1].enableBass = false;
+			pack.buildStages[1].enableMetalBass = false;
+			pack.buildStages[1].enableChords = true;
+			pack.buildStages[1].enableTremoloStrings = true;
+			pack.buildStages[1].enableTimpani = true;
+			pack.buildStages[1].enableChoir = true;
+			pack.buildStages[1].drumsGain = 0.78f;
+			pack.buildStages[1].bassGain = 0.25f;
+			pack.buildStages[1].chordGain = 0.56f;
+			pack.buildStages[1].leadGain = 0.48f;
+			pack.buildStages[1].orchestraGain = 0.76f;
+			pack.buildStages[1].filterOpenness = 0.54f;
+			pack.buildStages[1].filterBias = -0.04f;
+
+			// Stage 2: Brass stabs + rhythm guitars & bass join
+			pack.buildStages[2].drums = pack.drumPool[0];
+			pack.buildStages[2].usePoolDrums = true;
+			pack.buildStages[2].usePoolBass = true;
+			pack.buildStages[2].enableBass = true;
+			pack.buildStages[2].enableMetalBass = true;
+			pack.buildStages[2].enableChords = true;
+			pack.buildStages[2].enableLead = true;
+			pack.buildStages[2].enableTremoloStrings = true;
+			pack.buildStages[2].enableTimpani = true;
+			pack.buildStages[2].enableChoir = true;
+			pack.buildStages[2].enableBrass = true;
+			pack.buildStages[2].drumsGain = 0.92f;
+			pack.buildStages[2].bassGain = 0.84f;
+			pack.buildStages[2].chordGain = 0.76f;
+			pack.buildStages[2].leadGain = 0.58f;
+			pack.buildStages[2].orchestraGain = 0.92f;
+			pack.buildStages[2].filterOpenness = 0.72f;
+			pack.buildStages[2].filterBias = 0.06f;
+
+			// Stage 3: Accelerating double-bass & rising harmonic-minor string run -> unleashes full neoclassical assault
+			pack.buildStages[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "XxXx XxXx XxXx XxXx", 127u, 118u, 112u),
+				ParseDrumTrack(kSnare, ".... X... ..X. XXXX", 127u, 120u, 110u),
+				ParseDrumTrack(kChina, "X... .... X... ....", 122u, 114u, 92u),
+				ParseDrumTrack(kCrash, "X... X... X... ....", 120u, 112u, 90u)
+			);
+			pack.buildStages[3].usePoolBass = true;
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableMetalBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].enableLead = true;
+			pack.buildStages[3].enableArp = true;
+			pack.buildStages[3].enableTremoloStrings = true;
+			pack.buildStages[3].enableTimpani = true;
+			pack.buildStages[3].enableChoir = true;
+			pack.buildStages[3].enableBrass = true;
+			pack.buildStages[3].doubleBassKick = true;
+			pack.buildStages[3].drumsGain = 1.0f;
+			pack.buildStages[3].bassGain = 0.96f;
+			pack.buildStages[3].chordGain = 0.92f;
+			pack.buildStages[3].leadGain = 0.84f;
+			pack.buildStages[3].orchestraGain = 1.0f;
+			pack.buildStages[3].filterOpenness = 0.90f;
+			pack.buildStages[3].filterBias = 0.16f;
 		}
+
+#if defined(_MSC_VER)
+#pragma optimize("", on)
+#endif
 
 	} // namespace
 
@@ -2405,12 +3121,245 @@ namespace music {
 		return signatureBreaks[index % kSignatureBreakCount];
 	}
 
+	const SignatureBreak& GenrePack::UnisonBreak() const noexcept {
+		return signatureBreaks[kUnisonBreakIndex % kSignatureBreakCount];
+	}
+
+	const BuildStageProfile& GenrePack::BuildStage(size_t stage) const noexcept {
+		const size_t idx = (stage < kBuildStageCount) ? stage : (kBuildStageCount - 1u);
+		return buildStages[idx];
+	}
+
 	const MelodicPattern& GenrePack::BassFill(size_t index) const noexcept {
 		return bassFills[index % kGenreFillCount];
 	}
 
 	const MelodicPattern& GenrePack::LeadFill(size_t index) const noexcept {
 		return leadFills[index % kGenreFillCount];
+	}
+
+	DrumTrack ParseDrumTrack(uint8_t gmNote,
+							 const char* stepStr,
+							 uint8_t accentVel,
+							 uint8_t normalVel,
+							 uint8_t ghostVel) noexcept {
+		DrumTrack t{};
+		t.note = gmNote;
+		t.pattern.length = 16u;
+		if (stepStr == nullptr) {
+			return t;
+		}
+		uint8_t stepIdx = 0u;
+		for (size_t i = 0; stepStr[i] != '\0' && stepIdx < kMaxPatternSteps; ++i) {
+			const char ch = stepStr[i];
+			if (ch == ' ' || ch == '|' || ch == '\t') {
+				continue;
+			}
+			uint8_t vel = 0u;
+			if (ch == 'X') {
+				vel = ClampVel(static_cast<int>(accentVel));
+			} else if (ch == 'x') {
+				vel = ClampVel(static_cast<int>(normalVel));
+			} else if (ch == 'g' || ch == 'o') {
+				vel = ClampVel(static_cast<int>(ghostVel));
+			}
+			t.pattern.velocity[stepIdx++] = vel;
+		}
+		t.pattern.length = (stepIdx > 16u) ? 32u : 16u;
+		return t;
+	}
+
+	MelodicPattern ParseMelodicPattern(const char* rhythmStr,
+									   const int8_t* degrees,
+									   size_t degreeCount,
+									   uint8_t defaultVel,
+									   bool defaultPalmMute,
+									   WobbleRate defaultWobble) noexcept {
+		MelodicPattern pat{};
+		pat.length = 16u;
+		if (rhythmStr == nullptr) {
+			return pat;
+		}
+		uint8_t stepIdx = 0u;
+		int lastNoteIdx = -1;
+		size_t degCursor = 0u;
+		const uint8_t baseVel = ClampVel(static_cast<int>(defaultVel));
+
+		for (size_t i = 0; rhythmStr[i] != '\0' && stepIdx < kMaxMelodicSteps; ++i) {
+			const char ch = rhythmStr[i];
+			if (ch == ' ' || ch == '|' || ch == '\t') {
+				continue;
+			}
+			if (ch == '-') {
+				if (lastNoteIdx >= 0 && pat.steps[static_cast<size_t>(lastNoteIdx)].gateSixteenths < 16u) {
+					++pat.steps[static_cast<size_t>(lastNoteIdx)].gateSixteenths;
+				}
+				++stepIdx;
+				continue;
+			}
+			if (ch == '.') {
+				lastNoteIdx = -1;
+				++stepIdx;
+				continue;
+			}
+
+			NoteStep ns{};
+			ns.scaleDegree = (degrees != nullptr && degreeCount > 0u)
+				? degrees[degCursor % degreeCount]
+				: static_cast<int8_t>(0);
+			++degCursor;
+			ns.gateSixteenths = 1u;
+			ns.wobbleRate = defaultWobble;
+			ns.palmMute = defaultPalmMute;
+
+			if (ch == 'X') {
+				ns.accent = true;
+				ns.velocity = ClampVel(static_cast<int>(baseVel) + 10);
+			} else if (ch == 'o') {
+				ns.accent = true;
+				ns.palmMute = false;
+				ns.velocity = ClampVel(static_cast<int>(baseVel) + 8);
+			} else if (ch == 'm') {
+				ns.accent = false;
+				ns.palmMute = true;
+				ns.velocity = ClampVel(std::max(70, static_cast<int>(baseVel) - 10));
+			} else if (ch == '^') {
+				ns.accent = true;
+				ns.octaveOffset = 1;
+				ns.velocity = baseVel;
+			} else {
+				ns.accent = false;
+				ns.velocity = baseVel;
+			}
+
+			pat.steps[stepIdx] = ns;
+			lastNoteIdx = static_cast<int>(stepIdx);
+			++stepIdx;
+		}
+
+		if (stepIdx > 32u) {
+			pat.length = 64u;
+		} else if (stepIdx > 16u) {
+			pat.length = 32u;
+		} else {
+			pat.length = 16u;
+		}
+		return pat;
+	}
+
+	MelodicPattern MutateOctaveLeap(const MelodicPattern& src, uint8_t period, int8_t octaveDelta) noexcept {
+		MelodicPattern out = src;
+		const uint8_t len = out.EffectiveLength();
+		out.length = len;
+		const uint8_t safePeriod = (period < 1u) ? 1u : period;
+		uint8_t noteCounter = 0u;
+		for (uint8_t i = 0u; i < len; ++i) {
+			NoteStep& s = out.steps[i];
+			if (s.velocity > 0u) {
+				if (static_cast<unsigned>(noteCounter % safePeriod) == static_cast<unsigned>(safePeriod - 1u)) {
+					const int shifted = std::clamp(static_cast<int>(s.octaveOffset) + static_cast<int>(octaveDelta), -2, 2);
+					s.octaveOffset = static_cast<int8_t>(shifted);
+					s.accent = true;
+				}
+				++noteCounter;
+			}
+		}
+		return out;
+	}
+
+	MelodicPattern MutateSyncopationShift(const MelodicPattern& src, int8_t stepShift) noexcept {
+		MelodicPattern out{};
+		const uint8_t len = src.EffectiveLength();
+		out.length = len;
+		const int lenInt = static_cast<int>(len);
+		for (uint8_t i = 0u; i < len; ++i) {
+			int dst = (static_cast<int>(i) + static_cast<int>(stepShift)) % lenInt;
+			if (dst < 0) {
+				dst += lenInt;
+			}
+			out.steps[static_cast<size_t>(dst)] = src.steps[i];
+		}
+		return out;
+	}
+
+	MelodicPattern MutateDensity(const MelodicPattern& src, bool doubleDensity) noexcept {
+		MelodicPattern out = src;
+		const uint8_t len = out.EffectiveLength();
+		out.length = len;
+		if (doubleDensity) {
+			for (uint8_t i = 1u; i < len; i = static_cast<uint8_t>(i + 2u)) {
+				if (out.steps[i].velocity == 0u && out.steps[i - 1u].velocity > 0u) {
+					NoteStep echo = out.steps[i - 1u];
+					echo.velocity = ClampVel(static_cast<int>(echo.velocity) - 18);
+					echo.accent = false;
+					echo.gateSixteenths = 1u;
+					out.steps[i] = echo;
+				}
+			}
+		} else {
+			uint8_t activeKept = 0u;
+			for (uint8_t i = 0u; i < len; ++i) {
+				if (out.steps[i].velocity > 0u) {
+					if ((i & 1u) != 0u && !out.steps[i].accent && activeKept > 0u) {
+						out.steps[i] = NoteStep{};
+					} else {
+						++activeKept;
+					}
+				}
+			}
+		}
+		return out;
+	}
+
+	MelodicPattern MutateCallAndResponseInversion(const MelodicPattern& src) noexcept {
+		MelodicPattern out = src;
+		const uint8_t len = out.EffectiveLength();
+		out.length = len;
+		const uint8_t half = static_cast<uint8_t>(len / 2u);
+		for (uint8_t i = 0u; i < half; ++i) {
+			const NoteStep call = src.steps[i];
+			const NoteStep resp = src.steps[half + i];
+			out.steps[i] = resp;
+			out.steps[half + i] = call;
+			if (out.steps[half + i].velocity > 0u) {
+				const int invDeg = (7 - (static_cast<int>(out.steps[half + i].scaleDegree) % 7)) % 7;
+				out.steps[half + i].scaleDegree = static_cast<int8_t>(invDeg);
+			}
+		}
+		return out;
+	}
+
+	DrumKitPattern MutateDrumSyncopation(const DrumKitPattern& src,
+										 uint8_t kickShift,
+										 bool addGhostSnare,
+										 bool addAccentHat) noexcept {
+		DrumKitPattern out = src;
+		const uint8_t shift = static_cast<uint8_t>(kickShift % 16u);
+		for (uint8_t t = 0u; t < out.trackCount && t < kMaxDrumTracks; ++t) {
+			DrumTrack& tr = out.tracks[t];
+			const uint8_t len = tr.pattern.EffectiveLength();
+			if (tr.note == kKick && shift > 0u) {
+				for (uint8_t s = 0u; s < len; ++s) {
+					if ((s % 8u) == 4u && tr.pattern.velocity[s] == 0u && (s + shift) < len) {
+						tr.pattern.velocity[s + shift] = 104u;
+					}
+				}
+			} else if ((tr.note == kSnare || tr.note == kClap) && addGhostSnare) {
+				if (len >= 16u && tr.pattern.velocity[15] == 0u) {
+					tr.pattern.velocity[15] = 68u;
+				}
+				if (len >= 16u && tr.pattern.velocity[7] == 0u) {
+					tr.pattern.velocity[7] = 58u;
+				}
+			} else if ((tr.note == kClosedHat || tr.note == kRide) && addAccentHat) {
+				for (uint8_t s = 2u; s < len; s = static_cast<uint8_t>(s + 4u)) {
+					if (tr.pattern.velocity[s] > 0u) {
+						tr.pattern.velocity[s] = ClampVel(static_cast<int>(tr.pattern.velocity[s]) + 10);
+					}
+				}
+			}
+		}
+		return out;
 	}
 
 	const GenrePack& GetGenrePack(GenreId genre) noexcept {

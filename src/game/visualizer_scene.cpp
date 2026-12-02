@@ -124,6 +124,33 @@ namespace game {
 			}
 			break;
 
+		case SDLK_U:
+			if (!isRepeat) {
+				arena_.TriggerUnisonBreak(vfx_);
+			}
+			break;
+
+		case SDLK_L:
+			if (!isRepeat) {
+				const audio::AudioTelemetry tel = audio_.ReadTelemetry();
+				if (tel.songMode != static_cast<uint8_t>(music::SongMode::LockInBuild)) {
+					auditionBuildStep_ = 0u;
+					audio_.EnterLockInBuild(true);
+					arena_.NotifyBuildAudition(vfx_, true, 0u);
+				} else {
+					++auditionBuildStep_;
+					const music::BuildLaneStyle style = ((auditionBuildStep_ & 1u) != 0u)
+						? music::BuildLaneStyle::Complex
+						: music::BuildLaneStyle::Straight;
+					audio_.CommitBuildGate(style, true);
+					const uint8_t nextStage = (tel.buildStage >= 3u)
+						? 4u
+						: static_cast<uint8_t>(tel.buildStage + 1u);
+					arena_.NotifyBuildAudition(vfx_, false, nextStage);
+				}
+			}
+			break;
+
 		default:
 			break;
 		}

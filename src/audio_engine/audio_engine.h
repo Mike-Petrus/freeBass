@@ -46,7 +46,10 @@ namespace audio {
 		TriggerBarrierChoice,
 		TriggerHeavyDestroyFill,
 		TriggerSpotlightFill,
-		TriggerSignatureBreak
+		TriggerSignatureBreak,
+		EnterLockInBuild,
+		CommitBuildGate,
+		TriggerUnisonBreak
 	};
 
 	struct AudioCommand {
@@ -58,6 +61,7 @@ namespace audio {
 		uint8_t durationSixteenths = 1;
 		uint8_t stepCount = 0;
 		music::GridDivision division = music::GridDivision::Sixteenth;
+		music::BuildLaneStyle buildStyle = music::BuildLaneStyle::Straight;
 		music::Key key{};
 		int intValue = 0;
 		float floatValue = 0.0f;
@@ -140,6 +144,11 @@ namespace audio {
 		void TriggerHeavyDestroyFill(bool melodicFill) noexcept;
 		void TriggerSpotlightFill(FillSpotlightType type) noexcept;
 
+		// Phase 6A State-Driven Progressive Song Engine & Unison Breaks (lock-free)
+		void EnterLockInBuild(bool evolveNewRiff = true) noexcept;
+		void CommitBuildGate(music::BuildLaneStyle style, bool laneSwitched) noexcept;
+		void TriggerUnisonBreak() noexcept;
+
 		void TriggerQuantizedNote(uint8_t channel,
 								  uint8_t midiNote,
 								  uint8_t velocity,
@@ -177,7 +186,10 @@ namespace audio {
 		enum class PendingEventType : uint8_t {
 			Note = 0,
 			ChordStab,
-			ArpBurst
+			ArpBurst,
+			GuitarLeadNote,
+			OrchestralNote,
+			RailReleaseSnap
 		};
 
 		struct PendingEvent {
@@ -189,6 +201,8 @@ namespace audio {
 			uint8_t durationSixteenths = 1;
 			uint8_t stepCount = 0;
 			int degree = 0;
+			bool accent = false;
+			bool useDistortion = false;
 			bool active = false;
 		};
 
@@ -203,7 +217,8 @@ namespace audio {
 							 uint32_t durationSamples,
 							 bool accent,
 							 bool palmMute,
-							 music::WobbleRate wobbleRate) noexcept;
+							 music::WobbleRate wobbleRate,
+							 bool triggerMetalBass = true) noexcept;
 		void TriggerMetalBassNote(uint8_t midiNote,
 								  uint8_t velocity,
 								  uint32_t durationSamples,
@@ -220,7 +235,8 @@ namespace audio {
 								   bool useDistortion) noexcept;
 		void ChokeTsfGuitarNotes() noexcept;
 		void ChokeTsfBassNotes() noexcept;
-		void StartSpotlightFillInternal(FillSpotlightType type, bool brief) noexcept;
+		void QueueBarAlignedSpotlightFill(FillSpotlightType type, bool brief) noexcept;
+		void StartSpotlightFillInternal(FillSpotlightType type, bool brief, uint8_t startStep = 0u) noexcept;
 		void UpdateGuitarPitchWheel(uint32_t sliceFrames) noexcept;
 		void StopAllActiveNotes() noexcept;
 		void RebuildArpChord() noexcept;
@@ -275,6 +291,14 @@ namespace audio {
 		uint8_t spotlightFillPatternIdx_ = 0;
 		FillSpotlightType spotlightFillType_ = FillSpotlightType::Drum;
 		bool spotlightFillBrief_ = false;
+		bool spotlightFillPending_ = false;
+		FillSpotlightType pendingSpotlightFillType_ = FillSpotlightType::Drum;
+		bool pendingSpotlightFillBrief_ = false;
+		uint8_t pendingSpotlightTargetStep_ = 0;
+		bool gateCompletionPendingOnBar_ = false;
+		bool buildUnlockedFullGroove_ = false;
+		bool railWasActive_ = false;
+		float lastRailProgress_ = 0.0f;
 		TsfGuitarExpr guitarExpr_{};
 
 		std::array<ActiveNote, kMaxActiveNotes> activeNotes_{};

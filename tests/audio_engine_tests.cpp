@@ -1020,18 +1020,27 @@ namespace {
 				return sumSq;
 			};
 
-			// Drum / Bass / GuitarLead fills + Staggered Gate ChordCut
+			auto waitForSpotlight = [&](audio::SpotlightMode expected) {
+				for (int c = 0; c < 350; ++c) {
+					pumpAndVerify(1);
+					const audio::AudioTelemetry tel = engine->ReadTelemetry();
+					if (tel.activeSpotlightMode == static_cast<uint8_t>(expected)) {
+						CHECK(tel.stepInBar == 0u || tel.stepInBar == 8u);
+						return true;
+					}
+				}
+				return false;
+			};
+
+			// Bar-aligned Drum / Bass / GuitarLead fills + Staggered Gate ChordCut
 			engine->TriggerSpotlightFill(audio::FillSpotlightType::Drum);
-			pumpAndVerify(12);
-			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::DrumFill));
+			CHECK(waitForSpotlight(audio::SpotlightMode::DrumFill));
 
 			engine->TriggerSpotlightFill(audio::FillSpotlightType::Bass);
-			pumpAndVerify(12);
-			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::BassFill));
+			CHECK(waitForSpotlight(audio::SpotlightMode::BassFill));
 
 			engine->TriggerSpotlightFill(audio::FillSpotlightType::GuitarLead);
-			pumpAndVerify(12);
-			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::GuitarLeadFill));
+			CHECK(waitForSpotlight(audio::SpotlightMode::GuitarLeadFill));
 
 			engine->TriggerStaggeredGateStep(3, 0u, 4u);
 			pumpAndVerify(8);
@@ -1059,6 +1068,162 @@ namespace {
 		}
 	}
 
+	void TestProgressiveBuildStagesAndUnisonBreaks(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+
+		const std::array<music::GenreId, 5> genres = {
+			music::GenreId::DarkTechno,
+			music::GenreId::MelodicHouse,
+			music::GenreId::Dubstep,
+			music::GenreId::GrooveMetal,
+			music::GenreId::SymphonicMetal
+		};
+
+		for (music::GenreId g : genres) {
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(g);
+			engine->SetIntensityLayer(3);
+			engine->SetPlaying(true);
+
+			auto pumpRms = [&](int chunks) {
+				double sumSq = 0.0;
+				for (int c = 0; c < chunks; ++c) {
+					engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+					for (uint32_t i = 0; i < kChunkFrames; ++i) {
+						const float l = stereoBuf[i * 2u];
+						const float r = stereoBuf[i * 2u + 1u];
+						CHECK(std::isfinite(l) && std::isfinite(r));
+						CHECK(l >= -1.0f && l <= 1.0f);
+						CHECK(r >= -1.0f && r <= 1.0f);
+						const float mono = 0.5f * (l + r);
+						sumSq += static_cast<double>(mono * mono);
+					}
+				}
+				return static_cast<float>(std::sqrt(sumSq / static_cast<double>(chunks * static_cast<int>(kChunkFrames))));
+			};
+
+			engine->EnterLockInBuild(true);
+			pumpRms(8);
+			CHECK(engine->ReadTelemetry().songMode == static_cast<uint8_t>(music::SongMode::LockInBuild));
+			CHECK(engine->ReadTelemetry().buildStage == 0u);
+			const float stage0Rms = pumpRms(180);
+			CHECK(stage0Rms > 0.005f);
+
+			engine->CommitBuildGate(music::BuildLaneStyle::Straight, false);
+			pumpRms(120);
+			CHECK(engine->ReadTelemetry().buildStage == 1u);
+
+			engine->CommitBuildGate(music::BuildLaneStyle::Complex, true);
+			pumpRms(120);
+			CHECK(engine->ReadTelemetry().buildStage == 2u);
+
+			engine->CommitBuildGate(music::BuildLaneStyle::ChordShift, true);
+			pumpRms(120);
+			CHECK(engine->ReadTelemetry().buildStage == 3u);
+
+			// Queue unlock on next bar downbeat and wait up to 2 bars
+			engine->CommitBuildGate(music::BuildLaneStyle::Straight, false);
+			bool unlocked = false;
+			for (int c = 0; c < 600; ++c) {
+				pumpRms(1);
+				if (engine->ReadTelemetry().songMode == static_cast<uint8_t>(music::SongMode::FreeFlightGroove)) {
+					unlocked = true;
+					break;
+				}
+			}
+			CHECK(unlocked);
+			const float unlockedRms = pumpRms(180);
+			CHECK(unlockedRms > stage0Rms);
+
+			// Unison Staccato Break
+			engine->TriggerUnisonBreak();
+			bool unisonActive = false;
+			for (int c = 0; c < 600; ++c) {
+				pumpRms(1);
+				const audio::AudioTelemetry tel = engine->ReadTelemetry();
+				if (tel.signatureBreakActive == 2u) {
+					CHECK(tel.signatureBreakIndex == music::kUnisonBreakIndex);
+					unisonActive = true;
+					break;
+				}
+			}
+			CHECK(unisonActive);
+			CHECK(pumpRms(120) > 0.01f);
+		}
+	}
+
+	void TestMasterDjRailFilterSweepAndDubstepSubIsolation(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		auto measureSubLowRms = [&](audio::DspSynth& synth, int chunks) {
+			float lpf = 0.0f;
+			constexpr float kAlpha = 0.025f; // ~180 Hz LPF at 44.1 kHz
+			double lowSumSq = 0.0;
+			for (int c = 0; c < chunks; ++c) {
+				synth.Render(buf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = buf[i * 2u];
+					const float r = buf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					const float mono = 0.5f * (l + r);
+					lpf += kAlpha * (mono - lpf);
+					lowSumSq += static_cast<double>(lpf * lpf);
+				}
+			}
+			return static_cast<float>(std::sqrt(lowSumSq / static_cast<double>(chunks * static_cast<int>(kChunkFrames))));
+		};
+
+		// 1. Dubstep clean sub + FM formant growl isolation vs rail DJ HPF sweep
+		{
+			audio::DspSynth openSynth(44100);
+			openSynth.ApplyGenreProfile(music::GenreId::Dubstep);
+			openSynth.SetIntensityLayer(4, true);
+			openSynth.NoteOnBassEx(38u, 120u, true, false, music::WobbleRate::Eighth);
+			openSynth.TriggerDrum(music::kKick, 120u);
+			const float openLowRms = measureSubLowRms(openSynth, 32);
+
+			audio::DspSynth sweptSynth(44100);
+			sweptSynth.ApplyGenreProfile(music::GenreId::Dubstep);
+			sweptSynth.SetIntensityLayer(4, true);
+			sweptSynth.SetRailModulation(true, 0.90f);
+			sweptSynth.NoteOnBassEx(38u, 120u, true, false, music::WobbleRate::Eighth);
+			sweptSynth.TriggerDrum(music::kKick, 120u);
+			const float sweptLowRms = measureSubLowRms(sweptSynth, 32);
+
+			CHECK(openLowRms > 0.04f);
+			CHECK(sweptLowRms < openLowRms * 0.45f);
+		}
+
+		// 2. End-to-end AudioEngine DJ rail sweep -> quantized release snap stays finite & bounded
+		{
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(music::GenreId::DarkTechno);
+			engine->SetIntensityLayer(4);
+			engine->SetPlaying(true);
+			engine->SetRailModulation(true, 0.92f);
+			for (int c = 0; c < 40; ++c) {
+				engine->RenderChunk(buf.data(), kChunkFrames);
+			}
+			engine->SetRailModulation(false, 0.92f);
+			double postSq = 0.0;
+			for (int c = 0; c < 60; ++c) {
+				engine->RenderChunk(buf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = buf[i * 2u];
+					const float r = buf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					postSq += static_cast<double>(mono * mono);
+				}
+			}
+			CHECK(std::sqrt(postSq / static_cast<double>(60u * kChunkFrames)) > 0.01f);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1079,6 +1244,8 @@ int main() {
 	TestMetalLeadGuitarAndExpressiveHooks(failures);
 	TestSignatureBreaksAndGenreVoicedStaggeredGates(failures);
 	TestSpotlightMixMetalBassAndBreakdownExit(failures);
+	TestProgressiveBuildStagesAndUnisonBreaks(failures);
+	TestMasterDjRailFilterSweepAndDubstepSubIsolation(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

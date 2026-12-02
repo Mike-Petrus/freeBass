@@ -34,6 +34,7 @@ namespace game {
 		size_t drumPresetIndex_ = 3; // EuclideanTechno
 		size_t scaleIndex_ = 2;      // Phrygian
 		size_t genreIndex_ = 0;      // DarkTechno
+		uint8_t auditionBuildStep_ = 0u;
 	};
 
 } // namespace game

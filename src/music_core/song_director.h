@@ -9,6 +9,20 @@
 
 namespace music {
 
+	enum class SongMode : uint8_t {
+		LockInBuild = 0,
+		FreeFlightGroove = 1,
+		Breakdown = 2
+	};
+
+	const char* SongModeName(SongMode mode) noexcept;
+
+	enum class BuildLaneStyle : uint8_t {
+		Straight = 0,
+		Complex,
+		ChordShift
+	};
+
 	enum class ArrangementPhase : uint8_t {
 		Verse = 0,
 		PreHook,
@@ -44,6 +58,15 @@ namespace music {
 		uint8_t signatureBreakIdx = 0;
 		int8_t autoOctaveShift = 0;
 		uint32_t barCounter = 0;
+		SongMode songMode = SongMode::FreeFlightGroove;
+		uint8_t buildStage = 0;
+		BuildLaneStyle lastBuildStyle = BuildLaneStyle::Straight;
+		bool buildUnlockPending = false;
+		bool buildDropJustUnlocked = false;
+		bool buildCallResponseActive = false;
+		uint8_t buildCallResponseKind = 0;
+		uint8_t groovePhaseBarsRemaining = 4;
+		bool breakdownResolutionBar = false;
 		ArrangementPhase arrangementPhase = ArrangementPhase::Verse;
 		ArrangementMix arrangementMix{};
 		uint8_t phaseBarIndex = 0;
@@ -56,10 +79,9 @@ namespace music {
 	static_assert(std::is_trivially_copyable_v<SongDirectorState>,
 				  "SongDirectorState must be trivially copyable");
 
-	// Deterministic, zero-allocation combinatorial song director that mixes and matches
-	// genre drum/bass/lead/progression pools, drives organic multi-bar arrangement arcs,
-	// injects 4/8-bar breathing variations, rotates layers cleanly on player evolution,
-	// and rotates non-repeating breakdowns and signature breaks.
+	// Deterministic, zero-allocation combinatorial song director with a gameplay-driven
+	// Song State Machine (LockInBuild stages 0..3 -> FreeFlightGroove <-> Breakdown),
+	// non-rigid organic groove breathing, 4/8-bar variations, and non-repeating breaks.
 	class SongDirector {
 	public:
 		static constexpr uint32_t kDefaultSeed = 0x506D1234u;
@@ -71,7 +93,14 @@ namespace music {
 		void SetGenre(GenreId genre) noexcept;
 		void SetKey(Key key) noexcept;
 
-		// Advances bar state, organic 12-bar arrangement arc, and injects automatic 4/8-bar variations.
+		// Gameplay-driven progressive build & state machine controls
+		void EnterLockInBuild(bool evolveNewRiff = true) noexcept;
+		void CommitBuildGate(BuildLaneStyle style, bool laneSwitched) noexcept;
+		uint8_t TriggerUnisonBreak() noexcept;
+		bool ConsumeBuildDropImpact() noexcept;
+		void EnterBreakdown() noexcept;
+
+		// Advances bar state, LockInBuild unlock downbeats, or organic FreeFlightGroove breathing.
 		void OnBarStart(uint32_t barNumber, bool inBreakdown, uint8_t energyHint = 2u) noexcept;
 
 		// Rotates 1-2 active layers cleanly (never repeating the exact same 4-tuple)
@@ -87,7 +116,7 @@ namespace music {
 		// Selects a non-repeating Breakdown Template from the genre's 3 templates.
 		uint8_t SelectNextBreakdown() noexcept;
 
-		// Selects a non-repeating 2-bar Signature Break from the genre's 3 breaks, queued for next bar.
+		// Selects a non-repeating Signature Break, queued for next bar.
 		uint8_t TriggerSignatureBreak() noexcept;
 		bool ConsumeSignatureBreak(uint8_t& outBreakIdx) noexcept;
 		void ForceHookSurge() noexcept;
@@ -111,10 +140,18 @@ namespace music {
 		const MelodicPattern& ActiveBassFill() const noexcept;
 		const MelodicPattern& ActiveLeadFill() const noexcept;
 		const SignatureBreak& ActiveSignatureBreak() const noexcept;
+		const BuildStageProfile& ActiveBuildStageProfile() const noexcept;
 
 		const SongDirectorState& State() const noexcept { return state_; }
 		GenreId ActiveGenre() const noexcept { return state_.genre; }
 		Key ActiveKey() const noexcept { return state_.activeKey; }
+		SongMode CurrentSongMode() const noexcept { return state_.songMode; }
+		uint8_t BuildStage() const noexcept { return state_.buildStage; }
+		bool IsBuildUnlockPending() const noexcept { return state_.buildUnlockPending; }
+		BuildLaneStyle LastBuildStyle() const noexcept { return state_.lastBuildStyle; }
+		bool BuildCallResponseActive() const noexcept { return state_.buildCallResponseActive; }
+		uint8_t BuildCallResponseKind() const noexcept { return state_.buildCallResponseKind; }
+		bool IsBreakdownResolutionBar() const noexcept { return state_.breakdownResolutionBar; }
 		ArrangementPhase CurrentPhase() const noexcept { return state_.arrangementPhase; }
 		const ArrangementMix& CurrentMix() const noexcept { return state_.arrangementMix; }
 		uint8_t DrumIndex() const noexcept { return state_.drumIdx; }
@@ -131,8 +168,10 @@ namespace music {
 
 	private:
 		void RefreshArrangementState(uint8_t energyHint) noexcept;
+		void RefreshLockInBuildMix() noexcept;
 		uint32_t NextRand() noexcept;
 		uint8_t PickDistinctIndex(uint8_t currentIdx, size_t poolCount) noexcept;
+		uint8_t PickParityDistinctIndex(uint8_t currentIdx, size_t poolCount, bool wantOdd) noexcept;
 
 		SongDirectorState state_{};
 		uint32_t initialSeed_ = kDefaultSeed;

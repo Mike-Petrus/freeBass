@@ -60,6 +60,15 @@ namespace music {
 
 	} // namespace
 
+	const char* SongModeName(SongMode mode) noexcept {
+		switch (mode) {
+		case SongMode::LockInBuild: return "LOCK-IN BUILD";
+		case SongMode::FreeFlightGroove: return "FREE FLIGHT";
+		case SongMode::Breakdown: return "BREAKDOWN";
+		default: return "FREE FLIGHT";
+		}
+	}
+
 	const char* ArrangementPhaseName(ArrangementPhase phase) noexcept {
 		switch (phase) {
 		case ArrangementPhase::Verse: return "VERSE";
@@ -88,6 +97,9 @@ namespace music {
 		state_ = SongDirectorState{};
 		state_.genre = pack.id;
 		state_.activeKey = pack.defaultKey;
+		state_.songMode = SongMode::FreeFlightGroove;
+		state_.arrangementPhase = ArrangementPhase::Verse;
+		state_.groovePhaseBarsRemaining = 4u;
 		RefreshArrangementState(2u);
 	}
 
@@ -98,23 +110,12 @@ namespace music {
 
 	void SongDirector::SetGenre(GenreId genre) noexcept {
 		const GenrePack& pack = GetGenrePack(genre);
+		state_ = SongDirectorState{};
 		state_.genre = pack.id;
 		state_.activeKey = pack.defaultKey;
-		state_.drumIdx = 0u;
-		state_.bassIdx = 0u;
-		state_.leadIdx = 0u;
-		state_.progIdx = 0u;
-		state_.breakdownIdx = 0u;
-		state_.fillIdx = 0u;
-		state_.bassFillIdx = 0u;
-		state_.leadFillIdx = 0u;
-		state_.signatureBreakIdx = 0u;
-		state_.autoOctaveShift = 0;
-		state_.barCounter = 0u;
-		state_.arcBarCounter = 0u;
-		state_.pendingTurnaroundFill = false;
-		state_.melodicTurnaroundHint = false;
-		state_.pendingSignatureBreak = false;
+		state_.songMode = SongMode::FreeFlightGroove;
+		state_.arrangementPhase = ArrangementPhase::Verse;
+		state_.groovePhaseBarsRemaining = 4u;
 		hasSelectedBreakdown_ = false;
 		hasSelectedBreak_ = false;
 		RefreshArrangementState(2u);
@@ -125,35 +126,200 @@ namespace music {
 	}
 
 	void SongDirector::RefreshArrangementState(uint8_t energyHint) noexcept {
-		const uint8_t arcStep = static_cast<uint8_t>(state_.arcBarCounter % 12u);
-		if (arcStep < 4u) {
-			state_.arrangementPhase = ArrangementPhase::Verse;
-			state_.phaseBarIndex = arcStep;
-		} else if (arcStep < 6u) {
-			state_.arrangementPhase = ArrangementPhase::PreHook;
-			state_.phaseBarIndex = static_cast<uint8_t>(arcStep - 4u);
-		} else if (arcStep < 10u) {
-			state_.arrangementPhase = ArrangementPhase::Hook;
-			state_.phaseBarIndex = static_cast<uint8_t>(arcStep - 6u);
-		} else {
-			state_.arrangementPhase = ArrangementPhase::StripBack;
-			state_.phaseBarIndex = static_cast<uint8_t>(arcStep - 10u);
-		}
 		state_.arrangementMix = ComputeMixForPhase(state_.arrangementPhase, state_.phaseBarIndex, energyHint);
+	}
+
+	void SongDirector::RefreshLockInBuildMix() noexcept {
+		const BuildStageProfile& stage = ActiveBuildStageProfile();
+		ArrangementMix mix{};
+		mix.drumsGain = stage.drumsGain;
+		mix.bassGain = stage.bassGain;
+		mix.chordGain = stage.chordGain;
+		mix.leadGain = stage.leadGain;
+		mix.orchestraGain = stage.orchestraGain;
+		mix.filterBias = stage.filterBias;
+		if (state_.lastBuildStyle == BuildLaneStyle::Complex) {
+			mix.filterBias = std::clamp(mix.filterBias + 0.08f, -0.35f, 0.35f);
+		} else if (state_.lastBuildStyle == BuildLaneStyle::ChordShift) {
+			mix.chordGain = std::min(1.15f, mix.chordGain + 0.12f);
+		}
+		state_.arrangementMix = mix;
+	}
+
+	void SongDirector::EnterLockInBuild(bool evolveNewRiff) noexcept {
+		state_.songMode = SongMode::LockInBuild;
+		state_.buildStage = 0u;
+		state_.lastBuildStyle = BuildLaneStyle::Straight;
+		state_.buildUnlockPending = false;
+		state_.buildDropJustUnlocked = false;
+		state_.buildCallResponseActive = false;
+		state_.buildCallResponseKind = 0u;
+		state_.breakdownResolutionBar = false;
+		state_.arrangementPhase = ArrangementPhase::Verse;
+		state_.phaseBarIndex = 0u;
+		state_.autoOctaveShift = 0;
+
+		if (evolveNewRiff) {
+			state_.drumIdx = PickDistinctIndex(state_.drumIdx, kDrumPoolCount);
+			state_.bassIdx = PickDistinctIndex(state_.bassIdx, kBassPoolCount);
+			state_.leadIdx = PickDistinctIndex(state_.leadIdx, kLeadPoolCount);
+			state_.progIdx = PickDistinctIndex(state_.progIdx, kProgPoolCount);
+		}
+		RefreshLockInBuildMix();
+	}
+
+	void SongDirector::CommitBuildGate(BuildLaneStyle style, bool laneSwitched) noexcept {
+		if (state_.songMode != SongMode::LockInBuild) {
+			EnterLockInBuild(false);
+		}
+
+		state_.lastBuildStyle = style;
+
+		switch (style) {
+		case BuildLaneStyle::Straight:
+			state_.drumIdx = PickParityDistinctIndex(state_.drumIdx, kDrumPoolCount, false);
+			state_.bassIdx = PickParityDistinctIndex(state_.bassIdx, kBassPoolCount, false);
+			state_.autoOctaveShift = 0;
+			break;
+
+		case BuildLaneStyle::Complex:
+			state_.drumIdx = PickParityDistinctIndex(state_.drumIdx, kDrumPoolCount, true);
+			state_.bassIdx = PickParityDistinctIndex(state_.bassIdx, kBassPoolCount, true);
+			state_.leadIdx = PickDistinctIndex(state_.leadIdx, kLeadPoolCount);
+			break;
+
+		case BuildLaneStyle::ChordShift: {
+			state_.progIdx = PickDistinctIndex(state_.progIdx, kProgPoolCount);
+			const Key defaultKey = ActivePack().defaultKey;
+			if (state_.activeKey.scale == defaultKey.scale) {
+				PivotRelativeMode();
+			} else {
+				ShiftKey(2);
+				state_.activeKey.scale = defaultKey.scale;
+			}
+			break;
+		}
+		}
+
+		if (laneSwitched) {
+			state_.buildCallResponseActive = true;
+			state_.buildCallResponseKind = static_cast<uint8_t>((state_.buildCallResponseKind + 1u) % 3u);
+			if (state_.buildCallResponseKind == 0u) {
+				state_.autoOctaveShift = (state_.autoOctaveShift == 0) ? 1 : 0;
+			} else if (state_.buildCallResponseKind == 2u) {
+				QueueTurnaroundFill(true);
+			}
+		} else {
+			state_.buildCallResponseActive = false;
+		}
+
+		if (state_.buildStage < 3u) {
+			++state_.buildStage;
+			RefreshLockInBuildMix();
+		} else {
+			state_.buildUnlockPending = true;
+			RefreshLockInBuildMix();
+		}
+	}
+
+	uint8_t SongDirector::TriggerUnisonBreak() noexcept {
+		state_.signatureBreakIdx = static_cast<uint8_t>(kUnisonBreakIndex % kSignatureBreakCount);
+		state_.pendingSignatureBreak = true;
+		hasSelectedBreak_ = true;
+		return state_.signatureBreakIdx;
+	}
+
+	bool SongDirector::ConsumeBuildDropImpact() noexcept {
+		if (!state_.buildDropJustUnlocked) {
+			return false;
+		}
+		state_.buildDropJustUnlocked = false;
+		return true;
+	}
+
+	void SongDirector::EnterBreakdown() noexcept {
+		state_.songMode = SongMode::Breakdown;
+		state_.buildUnlockPending = false;
+		state_.buildDropJustUnlocked = false;
+		state_.buildCallResponseActive = false;
 	}
 
 	void SongDirector::OnBarStart([[maybe_unused]] uint32_t barNumber, bool inBreakdown, uint8_t energyHint) noexcept {
 		++state_.barCounter;
 		if (inBreakdown) {
+			state_.songMode = SongMode::Breakdown;
 			return;
 		}
 
-		// Advance 12-bar organic arrangement arc (4 Verse -> 2 PreHook -> 4 Hook -> 2 StripBack)
-		state_.arcBarCounter = static_cast<uint8_t>((state_.arcBarCounter + 1u) % 12u);
+		if (state_.songMode == SongMode::LockInBuild) {
+			if (state_.buildUnlockPending) {
+				state_.buildUnlockPending = false;
+				state_.buildCallResponseActive = false;
+				state_.songMode = SongMode::FreeFlightGroove;
+				state_.buildDropJustUnlocked = true;
+				state_.arrangementPhase = ArrangementPhase::Hook;
+				state_.phaseBarIndex = 0u;
+				state_.groovePhaseBarsRemaining = 4u;
+				RefreshArrangementState(4u);
+				return;
+			}
+			state_.buildCallResponseActive = false;
+			RefreshLockInBuildMix();
+			if ((state_.barCounter & 1u) != 0u) {
+				state_.arrangementMix.filterBias = std::clamp(state_.arrangementMix.filterBias + 0.03f, -0.35f, 0.35f);
+			}
+			return;
+		}
+
+		if (state_.songMode == SongMode::Breakdown) {
+			ReturnToVerseAfterBreakdown(energyHint);
+			return;
+		}
+
+		if (state_.breakdownResolutionBar) {
+			state_.breakdownResolutionBar = false;
+			state_.arrangementPhase = ArrangementPhase::Verse;
+			state_.phaseBarIndex = 0u;
+			RefreshArrangementState(energyHint);
+			return;
+		}
+
+		// Organic non-rigid FreeFlightGroove phase transitions
+		if (state_.groovePhaseBarsRemaining > 1u) {
+			--state_.groovePhaseBarsRemaining;
+			++state_.phaseBarIndex;
+		} else {
+			switch (state_.arrangementPhase) {
+			case ArrangementPhase::Verse:
+				state_.arrangementPhase = ArrangementPhase::PreHook;
+				state_.groovePhaseBarsRemaining = static_cast<uint8_t>(1u + (NextRand() % 2u)); // 1..2 bars
+				break;
+			case ArrangementPhase::PreHook:
+				state_.arrangementPhase = ArrangementPhase::Hook;
+				state_.groovePhaseBarsRemaining = static_cast<uint8_t>(3u + (NextRand() % 3u)); // 3..5 bars
+				break;
+			case ArrangementPhase::Hook:
+				state_.arrangementPhase = ArrangementPhase::StripBack;
+				state_.groovePhaseBarsRemaining = static_cast<uint8_t>(1u + (NextRand() % 2u)); // 1..2 bars
+				break;
+			case ArrangementPhase::StripBack:
+			default:
+				state_.arrangementPhase = ArrangementPhase::Verse;
+				state_.groovePhaseBarsRemaining = static_cast<uint8_t>(3u + (NextRand() % 3u)); // 3..5 bars
+				if ((NextRand() & 1u) != 0u) {
+					state_.drumIdx = PickDistinctIndex(state_.drumIdx, kDrumPoolCount);
+				} else {
+					state_.leadIdx = PickDistinctIndex(state_.leadIdx, kLeadPoolCount);
+				}
+				break;
+			}
+			state_.phaseBarIndex = 0u;
+		}
 		RefreshArrangementState(energyHint);
 
-		// Entering Hook from PreHook: subtly refresh lead/drum energy when on bar 6
-		if (state_.arrangementPhase == ArrangementPhase::PreHook && state_.phaseBarIndex == 1u && !state_.pendingTurnaroundFill) {
+		if (state_.arrangementPhase == ArrangementPhase::PreHook &&
+			state_.groovePhaseBarsRemaining == 1u &&
+			!state_.pendingTurnaroundFill) {
 			state_.fillIdx = PickDistinctIndex(state_.fillIdx, kGenreFillCount);
 			state_.pendingTurnaroundFill = true;
 			state_.melodicTurnaroundHint = true;
@@ -272,11 +438,12 @@ namespace music {
 	}
 
 	uint8_t SongDirector::TriggerSignatureBreak() noexcept {
+		constexpr size_t kStandardBreakCount = (kSignatureBreakCount > 1u) ? (kSignatureBreakCount - 1u) : 1u;
 		if (!hasSelectedBreak_) {
 			hasSelectedBreak_ = true;
 			state_.signatureBreakIdx = 0u;
 		} else {
-			state_.signatureBreakIdx = PickDistinctIndex(state_.signatureBreakIdx, kSignatureBreakCount);
+			state_.signatureBreakIdx = PickDistinctIndex(state_.signatureBreakIdx, kStandardBreakCount);
 		}
 		state_.pendingSignatureBreak = true;
 		return state_.signatureBreakIdx;
@@ -292,7 +459,11 @@ namespace music {
 	}
 
 	void SongDirector::ForceHookSurge() noexcept {
-		state_.arcBarCounter = 6u; // Start of 4-bar Hook
+		state_.songMode = SongMode::FreeFlightGroove;
+		state_.buildUnlockPending = false;
+		state_.arrangementPhase = ArrangementPhase::Hook;
+		state_.phaseBarIndex = 0u;
+		state_.groovePhaseBarsRemaining = 4u;
 		RefreshArrangementState(4u);
 	}
 
@@ -328,7 +499,14 @@ namespace music {
 	}
 
 	void SongDirector::ReturnToVerseAfterBreakdown(uint8_t energyHint) noexcept {
-		state_.arcBarCounter = 0u;
+		state_.songMode = SongMode::FreeFlightGroove;
+		state_.buildUnlockPending = false;
+		state_.buildDropJustUnlocked = false;
+		state_.buildCallResponseActive = false;
+		state_.arrangementPhase = ArrangementPhase::Verse;
+		state_.phaseBarIndex = 0u;
+		state_.breakdownResolutionBar = true;
+		state_.groovePhaseBarsRemaining = 3u;
 		RefreshArrangementState(energyHint);
 	}
 
@@ -372,6 +550,10 @@ namespace music {
 		return ActivePack().Break(state_.signatureBreakIdx);
 	}
 
+	const BuildStageProfile& SongDirector::ActiveBuildStageProfile() const noexcept {
+		return ActivePack().BuildStage(state_.buildStage);
+	}
+
 	uint32_t SongDirector::NextRand() noexcept {
 		if (rngState_ == 0u) {
 			rngState_ = 0x9E3779B9u;
@@ -391,6 +573,22 @@ namespace music {
 		const uint8_t cur = static_cast<uint8_t>(currentIdx % poolCount);
 		const uint8_t offset = static_cast<uint8_t>(1u + (NextRand() % static_cast<uint32_t>(poolCount - 1u)));
 		return static_cast<uint8_t>((cur + offset) % poolCount);
+	}
+
+	uint8_t SongDirector::PickParityDistinctIndex(uint8_t currentIdx, size_t poolCount, bool wantOdd) noexcept {
+		if (poolCount <= 1u) {
+			return 0u;
+		}
+		const uint8_t targetParity = wantOdd ? 1u : 0u;
+		const uint8_t cur = static_cast<uint8_t>(currentIdx % poolCount);
+		const uint8_t start = static_cast<uint8_t>(NextRand() % static_cast<uint32_t>(poolCount));
+		for (size_t i = 0u; i < poolCount; ++i) {
+			const uint8_t cand = static_cast<uint8_t>((start + i) % poolCount);
+			if (cand != cur && (cand & 1u) == targetParity) {
+				return cand;
+			}
+		}
+		return PickDistinctIndex(cur, poolCount);
 	}
 
 } // namespace music

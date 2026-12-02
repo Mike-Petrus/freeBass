@@ -97,6 +97,7 @@ namespace game {
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
 		lastArrangementPhase_ = 0u;
 		lastSigBreakActive_ = 0u;
+		lastSongMode_ = 1u;
 		breakdownFallbackBeats_ = 0.0;
 		breakdownProgressDisplay_ = 0.0f;
 		vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
@@ -132,6 +133,26 @@ namespace game {
 		vfx.TriggerRailFlash(cpal.accentFlash, 0.90f);
 		vfx.TriggerWingFlashWave(cpal.primaryRail);
 		ShowBanner("SIGNATURE BREAK", cpal.accentFlash, 1.5f);
+	}
+
+	void ArenaGame::TriggerUnisonBreak(VfxRenderer& vfx) noexcept {
+		audio_.TriggerUnisonBreak();
+		const ColorPalette cpal = vfx.CurrentColorPalette();
+		vfx.TriggerRailFlash(cpal.accentFlash, 0.95f);
+		vfx.TriggerWingFlashWave(cpal.accentFlash);
+		ShowBanner("UNISON BREAK", cpal.accentFlash, 1.5f);
+	}
+
+	void ArenaGame::NotifyBuildAudition(VfxRenderer& vfx, bool enteredBuild, uint8_t stageOrUnlock) noexcept {
+		const ColorPalette cpal = vfx.CurrentColorPalette();
+		vfx.TriggerRailFlash(enteredBuild ? cpal.secondaryGlow : cpal.primaryRail, 0.72f);
+		if (stageOrUnlock >= 4u) {
+			ShowBanner("DROP UNLOCKING", cpal.accentFlash, 1.3f);
+		} else {
+			std::array<char, 24> banner{};
+			std::snprintf(banner.data(), banner.size(), "BUILD %u/4", static_cast<unsigned>(stageOrUnlock) + 1u);
+			ShowBanner(banner.data(), cpal.primaryRail, 1.2f);
+		}
 	}
 
 	void ArenaGame::OnPaletteChanged(VfxRenderer& vfx) noexcept {
@@ -290,6 +311,7 @@ namespace game {
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
 		lastArrangementPhase_ = 0u;
 		lastSigBreakActive_ = 0u;
+		lastSongMode_ = 1u;
 		breakdownFallbackBeats_ = 0.0;
 		breakdownProgressDisplay_ = 0.0f;
 
@@ -574,6 +596,7 @@ namespace game {
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
 		lastArrangementPhase_ = 0u;
 		lastSigBreakActive_ = 0u;
+		lastSongMode_ = 1u;
 		breakdownFallbackBeats_ = 0.0;
 		breakdownProgressDisplay_ = 0.0f;
 
@@ -819,9 +842,16 @@ namespace game {
 				const ColorPalette cpal = vfx.CurrentColorPalette();
 				vfx.TriggerRailFlash(cpal.accentFlash, 0.92f);
 				vfx.TriggerWingFlashWave(cpal.primaryRail);
-				ShowBanner(sb.name, cpal.accentFlash, 1.6f);
+				ShowBanner(sb.unisonStaccato ? "UNISON BREAK" : sb.name, cpal.accentFlash, 1.6f);
+			} else if (lastSongMode_ == static_cast<uint8_t>(music::SongMode::LockInBuild) &&
+					   telemetry.songMode == static_cast<uint8_t>(music::SongMode::FreeFlightGroove)) {
+				const ColorPalette cpal = vfx.CurrentColorPalette();
+				vfx.TriggerRailFlash(cpal.accentFlash, 0.95f);
+				vfx.TriggerWingFlashWave(cpal.accentFlash);
+				ShowBanner("FREE FLIGHT", cpal.accentFlash, 1.6f);
 			} else if (!progression_.inBreakdown &&
 					   telemetry.signatureBreakActive == 0u &&
+					   telemetry.songMode != static_cast<uint8_t>(music::SongMode::LockInBuild) &&
 					   telemetry.arrangementPhase != lastArrangementPhase_ &&
 					   bannerTimer_ <= 0.1f) {
 				const music::ArrangementPhase ph = static_cast<music::ArrangementPhase>(telemetry.arrangementPhase % 4u);
@@ -834,6 +864,7 @@ namespace game {
 			}
 			lastArrangementPhase_ = telemetry.arrangementPhase;
 			lastSigBreakActive_ = telemetry.signatureBreakActive;
+			lastSongMode_ = telemetry.songMode;
 		}
 
 		damageFlash_ = std::max(0.0f, damageFlash_ - clampedDt * 2.8f);
@@ -3225,13 +3256,18 @@ namespace game {
 			: activeKey_;
 		if (telemetry.signatureBreakActive == 2u) {
 			const music::SignatureBreak& sb = music::GetGenrePack(displayGenre).Break(telemetry.signatureBreakIndex);
-			std::snprintf(buf.data(), buf.size(), "BREAK: %s", sb.name);
+			std::snprintf(buf.data(), buf.size(), sb.unisonStaccato ? "UNISON BREAK: %s" : "BREAK: %s", sb.name);
 			DrawPixelTextShadowed(fb, 14, fb.Height() - 30, buf.data(), 1, 0xFFD850FFu, true);
 		} else if (telemetry.signatureBreakActive == 1u) {
-			DrawPixelTextShadowed(fb, 14, fb.Height() - 30, "N:BREAK QUEUED", 1, 0xFFD850FFu, false);
+			const music::SignatureBreak& sb = music::GetGenrePack(displayGenre).Break(telemetry.signatureBreakIndex);
+			DrawPixelTextShadowed(fb, 14, fb.Height() - 30, sb.unisonStaccato ? "U:UNISON QUEUED" : "N:BREAK QUEUED", 1, 0xFFD850FFu, false);
+		} else if (telemetry.songMode == static_cast<uint8_t>(music::SongMode::LockInBuild)) {
+			const unsigned stageNum = std::min<unsigned>(4u, static_cast<unsigned>(telemetry.buildStage) + 1u);
+			std::snprintf(buf.data(), buf.size(), "BUILD %u/4 | L:STEP U:UNISON", stageNum);
+			DrawPixelTextShadowed(fb, 14, fb.Height() - 30, buf.data(), 1, pal.primary, false);
 		} else {
 			const music::ArrangementPhase arrPhase = static_cast<music::ArrangementPhase>(telemetry.arrangementPhase % 4u);
-			std::snprintf(buf.data(), buf.size(), "N:BREAK | %s", music::ArrangementPhaseName(arrPhase));
+			std::snprintf(buf.data(), buf.size(), "FREE FLIGHT | L:BUILD U:UNISON | %s", music::ArrangementPhaseName(arrPhase));
 			DrawPixelTextShadowed(fb, 14, fb.Height() - 30, buf.data(), 1, pal.primary, false);
 		}
 		std::array<char, 24> keyNameBuf{};

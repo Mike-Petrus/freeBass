@@ -37,6 +37,8 @@ namespace game {
 		void SetActiveGenre(music::GenreId genre, VfxRenderer& vfx) noexcept;
 		void TriggerTestBreakdown(VfxRenderer& vfx) noexcept;
 		void TriggerSignatureBreak(VfxRenderer& vfx) noexcept;
+		void TriggerUnisonBreak(VfxRenderer& vfx) noexcept;
+		void NotifyBuildAudition(VfxRenderer& vfx, bool enteredBuild, uint8_t stageOrUnlock) noexcept;
 		void OnPaletteChanged(VfxRenderer& vfx) noexcept;
 
 		// Clean inspection & deterministic simulation helpers
@@ -332,6 +334,7 @@ namespace game {
 		uint8_t lastBreakdownPhase_ = 0u;
 		uint8_t lastArrangementPhase_ = 0u;
 		uint8_t lastSigBreakActive_ = 0u;
+		uint8_t lastSongMode_ = 1u;
 		double breakdownFallbackBeats_ = 0.0;
 		float breakdownProgressDisplay_ = 0.0f;
 

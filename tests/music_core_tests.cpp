@@ -617,13 +617,15 @@ namespace {
 		CHECK(kSectionCount == 5u);
 		CHECK(kArpMotifCount == 4u);
 		CHECK(kGenreFillCount == 3u);
-		CHECK(kPoolSize == 6u);
-		CHECK(kDrumPoolCount == 6u);
-		CHECK(kBassPoolCount == 6u);
-		CHECK(kLeadPoolCount == 6u);
-		CHECK(kProgPoolCount == 6u);
+		CHECK(kPoolSize == 10u);
+		CHECK(kDrumPoolCount == 10u);
+		CHECK(kBassPoolCount == 10u);
+		CHECK(kLeadPoolCount == 10u);
+		CHECK(kProgPoolCount == 10u);
 		CHECK(kBreakdownTemplateCount == 3u);
-		CHECK(kSignatureBreakCount == 3u);
+		CHECK(kSignatureBreakCount == 4u);
+		CHECK(kUnisonBreakIndex == 3u);
+		CHECK(kBuildStageCount == 4u);
 
 		const std::array<GenreId, kGenreCount> genres = {
 			GenreId::DarkTechno,
@@ -771,12 +773,31 @@ namespace {
 				CHECK(sb.riff.length == 32u);
 				CHECK(sb.lead.length == 32u);
 				checkMelodic(sb.riff);
-				checkMelodic(sb.lead);
+				if (sb.unisonStaccato) {
+					CHECK(sb.lead.ActiveNoteCount() == 0u);
+				} else {
+					checkMelodic(sb.lead);
+				}
 				for (size_t j = i + 1; j < kSignatureBreakCount; ++j) {
 					const SignatureBreak& sb2 = pack.Break(j);
 					CHECK(!DrumKitsEqual(sb.drums, sb2.drums) || !MelodicPatternsEqual(sb.riff, sb2.riff));
 				}
 			}
+			CHECK(pack.UnisonBreak().unisonStaccato);
+
+			// Verify 4 progressive BuildStageProfiles (Stage 0 -> Stage 3)
+			for (size_t s = 0; s < kBuildStageCount; ++s) {
+				const BuildStageProfile& bp = pack.BuildStage(s);
+				CHECK(bp.filterOpenness >= 0.0f && bp.filterOpenness <= 1.0f);
+				if (!bp.usePoolDrums) {
+					checkDrumKit(bp.drums);
+				}
+				if (bp.enableBass && !bp.usePoolBass) {
+					checkMelodic(bp.bass);
+				}
+			}
+			CHECK(pack.BuildStage(3).drumsGain >= pack.BuildStage(0).drumsGain);
+			CHECK(pack.BuildStage(3).filterOpenness > pack.BuildStage(0).filterOpenness);
 		}
 
 		// Genre-specific musical trait checks
@@ -812,6 +833,23 @@ namespace {
 			}
 		}
 		CHECK(hasPalmMute);
+
+		// Pattern string builders & deterministic mutation helpers
+		const DrumTrack parsedTrack = ParseDrumTrack(kKick, "X...x...X..gX...");
+		CHECK(parsedTrack.note == kKick);
+		CHECK((parsedTrack.pattern.Mask() & 1u) != 0u);
+		CHECK(parsedTrack.pattern.velocity[0] > parsedTrack.pattern.velocity[4]);
+		CHECK(parsedTrack.pattern.velocity[11] > 0u && parsedTrack.pattern.velocity[11] < parsedTrack.pattern.velocity[4]);
+
+		const std::array<int8_t, 4> scaleDegs = { 0, 2, 4, 6 };
+		const MelodicPattern parsedMel = ParseMelodicPattern("X.-x-X.g--------", scaleDegs.data(), scaleDegs.size());
+		CHECK(parsedMel.length == 16u);
+		CHECK(parsedMel.ActiveNoteCount() == 4u);
+		CHECK(!MelodicPatternsEqual(parsedMel, MutateOctaveLeap(parsedMel, 1)));
+		CHECK(!MelodicPatternsEqual(parsedMel, MutateSyncopationShift(parsedMel, 2)));
+		CHECK(MutateDensity(parsedMel, true).ActiveNoteCount() >= parsedMel.ActiveNoteCount());
+		CHECK(MutateDensity(parsedMel, false).ActiveNoteCount() <= parsedMel.ActiveNoteCount());
+		CHECK(!MelodicPatternsEqual(parsedMel, MutateCallAndResponseInversion(parsedMel)));
 
 		const GenrePack& symph = GetGenrePack(GenreId::SymphonicMetal);
 		CHECK(symph.bpm == 136.0);
@@ -910,8 +948,9 @@ namespace {
 		dirA.ShiftKey(-3);
 		CHECK(dirA.ActiveKey().root == PitchClass::B);
 
-		// 5. Organic 12-bar ArrangementPhase arc (Verse -> PreHook -> Hook -> StripBack) & varying ArrangementMix
+		// 5. Organic FreeFlightGroove ArrangementPhase breathing & varying ArrangementMix (no rigid 12-bar timer)
 		dirA.Reset(GenreId::MelodicHouse, 0x11223344u);
+		CHECK(dirA.CurrentSongMode() == SongMode::FreeFlightGroove);
 		CHECK(dirA.CurrentPhase() == ArrangementPhase::Verse);
 		const ArrangementMix verseMix = dirA.CurrentMix();
 		bool sawPreHook = false;
@@ -919,7 +958,7 @@ namespace {
 		bool sawStripBack = false;
 		ArrangementMix hookMix{};
 		ArrangementMix stripMix{};
-		for (uint32_t bar = 1u; bar <= 12u; ++bar) {
+		for (uint32_t bar = 1u; bar <= 28u; ++bar) {
 			dirA.OnBarStart(bar, false, 2u);
 			if (dirA.CurrentPhase() == ArrangementPhase::PreHook) {
 				sawPreHook = true;
@@ -937,9 +976,8 @@ namespace {
 		CHECK(hookMix.leadGain > verseMix.leadGain);
 		CHECK(stripMix.bassGain < hookMix.bassGain);
 		CHECK(stripMix.leadGain < hookMix.leadGain);
-		CHECK(dirA.CurrentPhase() == ArrangementPhase::Verse);
 
-		// 6. Non-repeating SignatureBreak selection & consumption
+		// 6. Non-repeating SignatureBreak selection & dedicated UnisonBreak
 		dirA.Reset(GenreId::GrooveMetal, 0x55667788u);
 		uint8_t prevSb = dirA.TriggerSignatureBreak();
 		CHECK(dirA.HasPendingSignatureBreak());
@@ -949,14 +987,48 @@ namespace {
 		CHECK(!dirA.HasPendingSignatureBreak());
 		for (int i = 0; i < 8; ++i) {
 			const uint8_t nextSb = dirA.TriggerSignatureBreak();
-			CHECK(nextSb < kSignatureBreakCount);
+			CHECK(nextSb < kUnisonBreakIndex);
 			CHECK(nextSb != prevSb);
 			CHECK(dirA.ConsumeSignatureBreak(consumedSb));
 			CHECK(consumedSb == nextSb);
 			prevSb = nextSb;
 		}
+		const uint8_t unisonIdx = dirA.TriggerUnisonBreak();
+		CHECK(unisonIdx == kUnisonBreakIndex);
+		CHECK(dirA.ConsumeSignatureBreak(consumedSb));
+		CHECK(consumedSb == kUnisonBreakIndex);
+		CHECK(dirA.ActiveSignatureBreak().unisonStaccato);
 
-		// 7. Phase 5D dedicated Drum/Bass/Lead fill selection & Breakdown exit to Verse
+		// 7. State-driven Progressive LockInBuild (Stage 0 -> 1 -> 2 -> 3 -> FreeFlightGroove Drop)
+		dirA.Reset(GenreId::DarkTechno, 0xCAFEBABEu);
+		dirA.EnterLockInBuild(true);
+		CHECK(dirA.CurrentSongMode() == SongMode::LockInBuild);
+		CHECK(dirA.BuildStage() == 0u);
+		CHECK(!dirA.IsBuildUnlockPending());
+		CHECK(dirA.ActiveBuildStageProfile().leadGain == 0.0f);
+
+		dirA.CommitBuildGate(BuildLaneStyle::Straight, false);
+		CHECK(dirA.BuildStage() == 1u);
+		CHECK(!dirA.BuildCallResponseActive());
+
+		dirA.CommitBuildGate(BuildLaneStyle::Complex, true);
+		CHECK(dirA.BuildStage() == 2u);
+		CHECK(dirA.BuildCallResponseActive());
+
+		const Key keyBeforeShift = dirA.ActiveKey();
+		dirA.CommitBuildGate(BuildLaneStyle::ChordShift, true);
+		CHECK(dirA.BuildStage() == 3u);
+		CHECK(dirA.ActiveKey().root != keyBeforeShift.root || dirA.ActiveKey().scale != keyBeforeShift.scale);
+		CHECK(!dirA.IsBuildUnlockPending());
+
+		dirA.CommitBuildGate(BuildLaneStyle::Straight, false);
+		CHECK(dirA.IsBuildUnlockPending());
+		dirA.OnBarStart(4u, false, 3u);
+		CHECK(dirA.CurrentSongMode() == SongMode::FreeFlightGroove);
+		CHECK(dirA.ConsumeBuildDropImpact());
+		CHECK(!dirA.ConsumeBuildDropImpact());
+
+		// 8. Dedicated Drum/Bass/Lead fill selection & Breakdown exit to Verse
 		uint8_t prevDrumF = dirA.SelectNextDrumFill();
 		uint8_t prevBassF = dirA.SelectNextBassFill();
 		uint8_t prevLeadF = dirA.SelectNextLeadFill();
