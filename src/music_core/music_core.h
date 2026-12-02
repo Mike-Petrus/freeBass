@@ -1,0 +1,20 @@
+#pragma once
+
+#include "music_core/chords.h"
+#include "music_core/clock.h"
+#include "music_core/pitch.h"
+#include "music_core/rhythm.h"
+
+#include <string_view>
+
+namespace music_core {
+
+	inline constexpr int kApiVersion = 1;
+
+	// Returns the compiled music_core API version.
+	int ApiVersion() noexcept;
+
+	// Returns the library identifier string.
+	std::string_view LibraryName() noexcept;
+
+} // namespace music_core

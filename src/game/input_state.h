@@ -1,0 +1,113 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+union SDL_Event;
+struct SDL_Gamepad;
+
+namespace game {
+
+	inline constexpr float kStickDeadzone = 0.15f;
+	inline constexpr float kTriggerThreshold = 0.35f;
+
+	struct Vec2f {
+		float x = 0.0f;
+		float y = 0.0f;
+	};
+
+	// Applies a circular radial deadzone and rescales [deadzone, 1.0] -> [0.0, 1.0],
+	// clamping the outer magnitude to 1.0f.
+	inline Vec2f ApplyRadialDeadzone(float rawX, float rawY, float deadzone = kStickDeadzone) noexcept {
+		const float clampedDeadzone = std::clamp(deadzone, 0.0f, 0.99f);
+		const float lenSq = rawX * rawX + rawY * rawY;
+		if (lenSq <= clampedDeadzone * clampedDeadzone) {
+			return Vec2f{ 0.0f, 0.0f };
+		}
+
+		const float len = std::sqrt(lenSq);
+		const float normalizedMag = std::min((len - clampedDeadzone) / (1.0f - clampedDeadzone), 1.0f);
+		const float scale = normalizedMag / len;
+		return Vec2f{ rawX * scale, rawY * scale };
+	}
+
+	inline Vec2f NormalizeVec2(float x, float y, float epsilon = 1e-4f) noexcept {
+		const float lenSq = x * x + y * y;
+		if (lenSq <= epsilon * epsilon) {
+			return Vec2f{ 0.0f, 0.0f };
+		}
+		const float invLen = 1.0f / std::sqrt(lenSq);
+		return Vec2f{ x * invLen, y * invLen };
+	}
+
+	// Converts screen-space mouse coordinates (Y-down) relative to player screen position
+	// into a normalized Y-up world aim vector.
+	inline Vec2f ComputeMouseAimWorld(float mouseX,
+									  float mouseY,
+									  float playerScreenX,
+									  float playerScreenY) noexcept {
+		const float dx = mouseX - playerScreenX;
+		const float dyWorld = -(mouseY - playerScreenY);
+		return NormalizeVec2(dx, dyWorld);
+	}
+
+	struct InputState {
+		float moveX = 0.0f; // [-1, 1], +X right
+		float moveY = 0.0f; // [-1, 1], +Y up
+		float aimX = 0.0f;	// Normalized aim X, +X right
+		float aimY = 1.0f;	// Normalized aim Y, +Y up
+		bool usingGamepadAim = false;
+		bool gamepadConnected = false;
+		bool fireHeld = false;
+		bool firePressed = false;
+		bool dashPressed = false;
+		bool restartPressed = false;
+	};
+
+	// Unified Keyboard+Mouse and SDL_Gamepad (DualSense / standard) twin-stick input handler.
+	class InputController {
+	public:
+		InputController() noexcept = default;
+		~InputController();
+
+		InputController(const InputController&) = delete;
+		InputController& operator=(const InputController&) = delete;
+		InputController(InputController&&) = delete;
+		InputController& operator=(InputController&&) = delete;
+
+		// Scans already-connected gamepads and attaches the first available one.
+		void Init();
+
+		// Closes any open SDL_Gamepad handle safely before SDL_Quit.
+		void Shutdown();
+
+		void HandleEvent(const SDL_Event& event);
+		InputState Poll(const bool* keyState, float playerScreenX, float playerScreenY);
+
+		bool IsGamepadConnected() const noexcept { return gamepad_ != nullptr; }
+
+	private:
+		void TryAttachFirstGamepad();
+		void DetachGamepad();
+
+		SDL_Gamepad* gamepad_ = nullptr;
+		uint32_t gamepadInstanceId_ = 0;
+
+		float lastAimX_ = 0.0f;
+		float lastAimY_ = 1.0f;
+		float mouseX_ = 640.0f;
+		float mouseY_ = 360.0f;
+		bool usingGamepadAim_ = false;
+
+		// Edge-triggered states accumulated between Poll() calls
+		bool pendingDash_ = false;
+		bool pendingRestart_ = false;
+		bool prevFireHeld_ = false;
+		bool prevLeftTriggerHeld_ = false;
+		bool prevSouthHeld_ = false;
+		bool prevLeftShoulderHeld_ = false;
+		bool prevStartHeld_ = false;
+	};
+
+} // namespace game

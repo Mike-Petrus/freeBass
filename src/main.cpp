@@ -1,46 +1,52 @@
-#include "math/transform.h"
+#include "audio_engine/audio_engine.h"
+#include "game/demo_sandbox_scene.h"
+#include "game/scene_mode.h"
+#include "game/visualizer_scene.h"
 #include "renderer/depthbuffer.h"
 #include "renderer/framebuffer.h"
-#include "renderer/rasterizer.h"
-#include "scene/camera.h"
-#include "scene/mesh.h"
 #include <SDL3/SDL.h>
-#include <cmath>
 #include <iostream>
-#include <numbers>
+#include <string>
+#include <string_view>
 
-constexpr float PI = std::numbers::pi_v<float>;
+namespace {
 
-// Window configuration constants
-constexpr int SCREEN_WIDTH = 1280;
-constexpr int SCREEN_HEIGHT = 720;
+	// Window configuration constants
+	constexpr int SCREEN_WIDTH = 1280;
+	constexpr int SCREEN_HEIGHT = 720;
 
-constexpr int BYTES_PER_PIXEL = static_cast<int>(sizeof(uint32_t));
+	constexpr int BYTES_PER_PIXEL = static_cast<int>(sizeof(uint32_t));
 
-constexpr int TARGET_FPS = 100;
-constexpr float TARGET_FRAME_TIME = 1000.0f / TARGET_FPS;
+	constexpr int TARGET_FPS = 100;
+	constexpr float TARGET_FRAME_TIME = 1000.0f / TARGET_FPS;
 
-// Camera constraints
-constexpr float ORBIT_SENSITIVITY = 0.005f; // Radians per pixel dragged
-constexpr float PAN_SENSITIVITY = 0.005f;	// World units per pixel dragged
-constexpr float ZOOM_SENSITIVITY = 0.5f;	// World units per scroll tick
-constexpr float KEY_PAN_SPEED = 3.0f;		// World units/sec for WASD
+	std::string MakeWindowTitle(const game::ISceneMode& scene) {
+		return std::string("FreeBass - ") + scene.Name();
+	}
 
-void RenderPhase8Scene(Framebuffer& fb, Depthbuffer& db, const Camera& camera, const Mesh& cube, float time);
+} // namespace
 
-int main() {
+int main(int argc, char* argv[]) {
+	bool startVisualizer = true;
+	for (int i = 1; i < argc; ++i) {
+		std::string_view arg(argv[i]);
+		if (arg == "--visualizer") {
+			startVisualizer = true;
+		} else if (arg == "--demo") {
+			startVisualizer = false;
+		}
+	}
 
-	if (!SDL_Init(SDL_INIT_VIDEO)) {
+	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
 		std::cerr << "SDL initialization failed: " << SDL_GetError() << std::endl;
 		return -1;
 	}
 
-	SDL_Window* window = SDL_CreateWindow("CPU Renderer", SCREEN_WIDTH, SCREEN_HEIGHT, 0);
+	SDL_Window* window = SDL_CreateWindow("FreeBass", SCREEN_WIDTH, SCREEN_HEIGHT, 0);
 
 	if (!window) {
 		std::cerr << "Failed to create window: " << SDL_GetError() << std::endl;
 		SDL_Quit();
-
 		return -1;
 	}
 
@@ -50,7 +56,6 @@ int main() {
 		std::cerr << "Failed to create renderer: " << SDL_GetError() << std::endl;
 		SDL_DestroyWindow(window);
 		SDL_Quit();
-
 		return -1;
 	}
 
@@ -61,29 +66,27 @@ int main() {
 		SDL_DestroyRenderer(renderer);
 		SDL_DestroyWindow(window);
 		SDL_Quit();
-
 		return -1;
 	}
 
-	// Allocate render targets and scene geometry once before the main loop
+	// Initialize real-time audio engine (continues visually if SoundFont/audio device is unavailable)
+	audio::AudioEngine audioEngine;
+	audioEngine.Init();
+
+	// Allocate render targets and scene modes once before the main loop
 	// to avoid per-frame heap allocations.
 	Framebuffer framebuffer(SCREEN_WIDTH, SCREEN_HEIGHT);
 	Depthbuffer depthbuffer(SCREEN_WIDTH, SCREEN_HEIGHT);
-	Mesh cube = CreateCube();
+	game::DemoSandboxScene demoScene(SCREEN_WIDTH, SCREEN_HEIGHT);
+	game::VisualizerScene visualizerScene(audioEngine, SCREEN_WIDTH, SCREEN_HEIGHT);
 
-	math::Vec3f camPos = {0.0f, 1.8f, 5.5f};
+	game::ISceneMode* activeScene = startVisualizer
+		? static_cast<game::ISceneMode*>(&visualizerScene)
+		: static_cast<game::ISceneMode*>(&demoScene);
 
-	Camera camera(
-		camPos,
-		{0.0f, 0.0f, 0.0f},
-		{0.0f, 1.0f, 0.0f},
-		70.0f * PI / 180.0f,
-		static_cast<float>(SCREEN_WIDTH) / SCREEN_HEIGHT,
-		0.1f,
-		100.0f);
+	SDL_SetWindowTitle(window, MakeWindowTitle(*activeScene).c_str());
 
 	bool running = true;
-
 	Uint64 lastFrameTime = SDL_GetTicks();
 
 	while (running) {
@@ -101,83 +104,50 @@ int main() {
 				break;
 
 			case SDL_EVENT_KEY_DOWN:
-				switch (event.key.key) {
-				case SDLK_R:
-					camera.Reset();
-					break;
-				case SDLK_ESCAPE:
+				if (event.key.key == SDLK_ESCAPE) {
 					running = false;
-					break;
+				} else if (event.key.key == SDLK_F1 && !event.key.repeat) {
+					activeScene = (activeScene == &demoScene)
+						? static_cast<game::ISceneMode*>(&visualizerScene)
+						: static_cast<game::ISceneMode*>(&demoScene);
+					SDL_SetWindowTitle(window, MakeWindowTitle(*activeScene).c_str());
+				} else {
+					activeScene->HandleEvent(event);
 				}
 				break;
 
-			case SDL_EVENT_MOUSE_MOTION:
-				if (event.motion.state & SDL_BUTTON_LMASK) {
-					// Mouse 1 drag: pan camera parallel to the screen plane
-					camera.Pan(-event.motion.xrel * PAN_SENSITIVITY, event.motion.yrel * PAN_SENSITIVITY);
-				}
-				if (event.motion.state & SDL_BUTTON_RMASK) {
-					// Mouse 2 drag: orbit camera around m_target
-					camera.Orbit(-event.motion.xrel * ORBIT_SENSITIVITY, event.motion.yrel * ORBIT_SENSITIVITY);
-				}
-				break;
-
-			case SDL_EVENT_MOUSE_WHEEL:
-				// Scroll up (positive y) zooms closer by reducing m_distance
-				camera.Zoom(-event.wheel.y * ZOOM_SENSITIVITY);
+			default:
+				activeScene->HandleEvent(event);
 				break;
 			}
 		}
 
-		// Poll continuously held WASD keys once per frame (scaled by deltaTime for FPS-independent speed)
+		// Update active scene with continuously held keyboard state
 		const bool* keys = SDL_GetKeyboardState(nullptr);
-		float panRight = 0.0f;
-		float panUp = 0.0f;
+		activeScene->Update(deltaTime, keys);
 
-		if (keys[SDL_SCANCODE_W]) {
-			panUp += KEY_PAN_SPEED * deltaTime;
-		}
-		if (keys[SDL_SCANCODE_S]) {
-			panUp -= KEY_PAN_SPEED * deltaTime;
-		}
-		if (keys[SDL_SCANCODE_D]) {
-			panRight += KEY_PAN_SPEED * deltaTime;
-		}
-		if (keys[SDL_SCANCODE_A]) {
-			panRight -= KEY_PAN_SPEED * deltaTime;
-		}
-
-		if (panRight != 0.0f || panUp != 0.0f) {
-			camera.Pan(panRight, panUp);
-		}
-
-		// Step 1: Clear both render targets before drawing the new frame
-		// OpenGL-aligned NDC maps the far plane to +1.0f and the near plane to -1.0f,
-		// so clearing the depth buffer to 1.0f ensures any visible fragment passes the first depth test
-		framebuffer.Clear(0x1A1A2EFF);
-		depthbuffer.Clear(1.0f);
-
-		// Step 2: Rasterize the 3D scene into the CPU color and depth buffers
+		// Render active scene into CPU color & depth buffers
 		float time = static_cast<float>(frameStart) * 0.001f;
-		RenderPhase8Scene(framebuffer, depthbuffer, camera, cube, time);
+		activeScene->Render(framebuffer, depthbuffer, time);
 
-		// Step 3: Upload the finished CPU framebuffer to the streaming SDL texture
+		// Upload finished CPU framebuffer to streaming SDL texture and present
 		SDL_UpdateTexture(texture, nullptr, framebuffer.Data(), SCREEN_WIDTH * BYTES_PER_PIXEL);
-
-		// Renderer Step 4: Present the texture to window
 		SDL_RenderClear(renderer);
 		SDL_RenderTexture(renderer, texture, nullptr, nullptr);
 		SDL_RenderPresent(renderer);
 
-		// Frame Limiting
+		// Frame limiting
 		Uint64 frameEnd = SDL_GetTicks();
-		float frameTime = float(frameEnd - frameStart);
+		float frameTime = static_cast<float>(frameEnd - frameStart);
 		float remaining = TARGET_FRAME_TIME - frameTime;
 
 		if (remaining > 0.0f) {
-			SDL_Delay((Uint32)remaining);
+			SDL_Delay(static_cast<Uint32>(remaining));
 		}
 	}
+
+	visualizerScene.Shutdown();
+	audioEngine.Shutdown();
 
 	SDL_DestroyTexture(texture);
 	SDL_DestroyRenderer(renderer);
@@ -185,80 +155,4 @@ int main() {
 	SDL_Quit();
 
 	return 0;
-}
-
-// --------------------------------------------------
-// Phase 8 Scene: Multi-Material Showcase & Interactive Camera (Milestone 1)
-//
-// Renders four independently animated instances of the canonical unit cube
-// mesh with distinct Blinn-Phong Material presets (glossy red, matte teal,
-// polished yellow, and satin blue), lit by a single World-Space PointLight
-// and inspected via an interactive spherical orbit camera:
-// - Mouse 2 drag: Orbit around target
-// - Mouse 1 drag / WASD: Pan parallel to screen plane
-// - Scroll wheel: Zoom in/out
-// - R: Reset camera to default view
-// --------------------------------------------------
-void RenderPhase8Scene(Framebuffer& fb, Depthbuffer& db, const Camera& camera, const Mesh& cube, float time) {
-	using namespace math;
-
-	Mat4f view = camera.GetViewMatrix();
-	Mat4f proj = camera.GetPerspectiveMatrix();
-	const Vec3f& camPos = camera.GetPosition();
-
-	// Elevated point light centered slightly right of origin for balanced 1/r^2 falloff across all 4 cubes
-	PointLight light = {
-		Vec3f{0.5f, 4.0f, 3.5f},
-		Vec3f{25.0f, 25.0f, 25.0f},
-		Vec3f{0.15f, 0.15f, 0.15f}};
-
-	// Cube 1 (Center): Glossy red plastic spinning steadily at the world origin (default position doesn't need to be set)
-	// Column-major transforms compose right-to-left: Scale -> RotateX -> RotateY
-	Mat4f redModel = mul(RotateY(time * 0.9f), RotateX(time * 0.55f), Scale({1.2f, 1.2f, 1.2f}));
-	Material redMaterial = {
-		Vec3f{0.8f, 0.18f, 0.2f},
-		Vec3f{0.8f, 0.18f, 0.2f},
-		Vec3f{1.0f, 1.0f, 1.0f},
-		64.0f};
-
-	// Cube 2 (Orbiting): Matte teal cube orbiting and intersecting the center cube
-	// to continuously demonstrate per-pixel Z-buffer occlusion
-	Vec3f tealPos = {
-		std::cos(time * 1.2f) * 1.15f,
-		std::sin(time * 1.2f) * 0.4f,
-		std::sin(time * 1.2f) * 1.15f};
-	Mat4f tealRot = mul(RotateZ(time * 1.3f), RotateY(-time * 0.85f));
-	Mat4f tealModel = mul(Translate(tealPos), tealRot, Scale({0.8f, 0.8f, 0.8f}));
-	Material tealMaterial = {
-		Vec3f{0.18f, 0.68f, 0.68f},
-		Vec3f{0.18f, 0.68f, 0.68f},
-		Vec3f{0.15f, 0.15f, 0.15f},
-		6.0f};
-
-	// Cube 3 (Left): Polished yellow with a tinted metallic specular highlight
-	// and a slight vertical bob
-	Vec3f yellowPos = {-2.25f, 0.35f + std::sin(time * 1.1f) * 0.25f, -0.4f};
-	Mat4f yellowRot = mul(RotateY(-time * 0.75f), RotateZ(time * 0.5f));
-	Mat4f yellowModel = mul(Translate(yellowPos), yellowRot, Scale({0.95f, 0.95f, 0.95f}));
-	Material yellowMaterial = {
-		Vec3f{0.85f, 0.65f, 0.15f},
-		Vec3f{0.85f, 0.65f, 0.15f},
-		Vec3f{1.0f, 0.85f, 0.4f},
-		96.0f};
-
-	// Cube 4 (Right): Blue cube with a broader, softer highlight
-	Vec3f bluePos = {2.25f, -0.3f + std::cos(time * 0.95f) * 0.25f, 0.5f};
-	Mat4f blueRot = mul(RotateX(time * 0.8f), RotateY(time * 0.65f));
-	Mat4f blueModel = mul(Translate(bluePos), blueRot, Scale({0.95f, 0.95f, 0.95f}));
-	Material blueMaterial = {
-		Vec3f{0.2f, 0.38f, 0.85f},
-		Vec3f{0.2f, 0.38f, 0.85f},
-		Vec3f{0.6f, 0.75f, 1.0f},
-		16.0f};
-
-	// Reuse the single canonical cube mesh across all four draw calls
-	gfx::RenderMesh(fb, db, cube, redModel, view, proj, camPos, redMaterial, light);
-	gfx::RenderMesh(fb, db, cube, tealModel, view, proj, camPos, tealMaterial, light);
-	gfx::RenderMesh(fb, db, cube, yellowModel, view, proj, camPos, yellowMaterial, light);
-	gfx::RenderMesh(fb, db, cube, blueModel, view, proj, camPos, blueMaterial, light);
 }

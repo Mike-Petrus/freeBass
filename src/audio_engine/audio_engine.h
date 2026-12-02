@@ -1,0 +1,172 @@
+#pragma once
+
+#include "audio_engine/spsc_queue.h"
+#include "audio_engine/telemetry.h"
+#include "music_core/music_core.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <type_traits>
+
+struct SDL_AudioStream;
+struct tsf;
+
+namespace audio {
+
+	enum class AudioCommandType : uint8_t {
+		SetPlaying = 0,
+		SetBpm,
+		SetKey,
+		SetChordDegree,
+		SetDrumPreset,
+		SetIntensityLayer,
+		TriggerFailPulse,
+		TriggerQuantizedNote,
+		TriggerQuantizedChordStab,
+		TriggerQuantizedArpBurst
+	};
+
+	struct AudioCommand {
+		AudioCommandType type = AudioCommandType::SetPlaying;
+		bool flag = false;
+		uint8_t channel = 0;
+		uint8_t midiNote = 0;
+		uint8_t velocity = 0;
+		uint8_t durationSixteenths = 1;
+		uint8_t stepCount = 0;
+		music::GridDivision division = music::GridDivision::Sixteenth;
+		music::Key key{};
+		int intValue = 0;
+		double doubleValue = 0.0;
+	};
+
+	static_assert(std::is_trivially_copyable_v<AudioCommand>,
+				  "AudioCommand must be trivially copyable");
+
+	// Real-time audio engine bridging SDL3 audio output, TinySoundFont synthesis,
+	// and music_core sample-accurate sequencing via lock-free queues and triple buffering.
+	class AudioEngine {
+	public:
+		static constexpr int kSampleRate = 44100;
+		static constexpr int kChannels = 2;
+		static constexpr uint32_t kRenderChunkFrames = 256;
+		static constexpr size_t kCommandQueueCapacity = 256;
+		static constexpr size_t kMaxActiveNotes = 64;
+		static constexpr size_t kMaxPendingEvents = 64;
+
+		static constexpr uint8_t kBassChannel = 0;
+		static constexpr uint8_t kLeadChannel = 1;
+		static constexpr uint8_t kPadChannel = 2;
+		static constexpr size_t kDrumPresetCount = 4;
+
+		AudioEngine() noexcept = default;
+		~AudioEngine();
+
+		AudioEngine(const AudioEngine&) = delete;
+		AudioEngine& operator=(const AudioEngine&) = delete;
+		AudioEngine(AudioEngine&&) = delete;
+		AudioEngine& operator=(AudioEngine&&) = delete;
+
+		// Initializes TinySoundFont, loads the SoundFont, and starts the SDL3 audio stream.
+		// If the SoundFont is missing or audio fails to open, logs once and returns false
+		// so the application can continue running visually.
+		bool Init(const std::string& soundFontPath = "");
+
+		// Stops the SDL3 audio stream and releases TinySoundFont resources.
+		void Shutdown();
+
+		bool IsAudioReady() const noexcept { return audioReady_; }
+
+		// Main-thread lock-free control API
+		void SetPlaying(bool playing) noexcept;
+		void SetBpm(double bpm) noexcept;
+		void SetKey(music::Key key) noexcept;
+		void SetChordDegree(int degree) noexcept;
+		void SetDrumPreset(size_t index) noexcept;
+		void SetIntensityLayer(uint8_t layer) noexcept;
+		void TriggerFailPulse() noexcept;
+
+		void TriggerQuantizedNote(uint8_t channel,
+								  uint8_t midiNote,
+								  uint8_t velocity,
+								  uint8_t durationSixteenths,
+								  music::GridDivision div = music::GridDivision::Sixteenth) noexcept;
+		void TriggerQuantizedChordStab(int degree,
+									   music::GridDivision div = music::GridDivision::Eighth) noexcept;
+		void TriggerQuantizedArpBurst(uint8_t stepCount = 8,
+									  music::GridDivision div = music::GridDivision::Sixteenth) noexcept;
+
+		// Returns the latest lock-free telemetry snapshot from the audio thread.
+		AudioTelemetry ReadTelemetry() const noexcept;
+
+		// Internal audio-thread render entrypoint called by the SDL3 stream callback.
+		void RenderChunk(float* outStereo, uint32_t chunkFrames) noexcept;
+
+	private:
+		struct ActiveNote {
+			uint8_t channel = 0;
+			uint8_t note = 0;
+			uint32_t remainingSamples = 0;
+			bool active = false;
+		};
+
+		enum class PendingEventType : uint8_t {
+			Note = 0,
+			ChordStab,
+			ArpBurst
+		};
+
+		struct PendingEvent {
+			PendingEventType type = PendingEventType::Note;
+			uint64_t delaySamples = 0;
+			uint8_t channel = 0;
+			uint8_t midiNote = 0;
+			uint8_t velocity = 0;
+			uint8_t durationSixteenths = 1;
+			uint8_t stepCount = 0;
+			int degree = 0;
+			bool active = false;
+		};
+
+		void ProcessCommands() noexcept;
+		void SchedulePendingEvent(const PendingEvent& ev) noexcept;
+		void ExecutePendingEvent(const PendingEvent& ev, bool hasStepAtCursor) noexcept;
+		void HandleStepEvent(const music::StepEvent& step) noexcept;
+		void TriggerNote(uint8_t channel, uint8_t midiNote, uint8_t velocity, uint32_t durationSamples) noexcept;
+		void StopAllActiveNotes() noexcept;
+		void RebuildArpChord() noexcept;
+		uint32_t DurationFromSixteenths(double sixteenths) const noexcept;
+		void PublishTelemetry(const float* stereoSamples, uint32_t frameCount) noexcept;
+
+		tsf* synth_ = nullptr;
+		SDL_AudioStream* stream_ = nullptr;
+		bool audioReady_ = false;
+
+		SpscQueue<AudioCommand, kCommandQueueCapacity> commandQueue_{};
+		TripleBuffer<AudioTelemetry> telemetryBuffer_{};
+
+		// Audio-thread-owned sequencer & DSP state
+		music::BpmClock clock_{ static_cast<double>(kSampleRate), music::BpmClock::kDefaultBpm };
+		music::Key activeKey_{ music::PitchClass::D, music::ScaleType::NaturalMinor };
+		int activeChordDegree_ = 0;
+		music::Arpeggiator arpeggiator_{};
+		music::Arpeggiator autoArp_{};
+		music::DrumKitPattern drumPattern_{};
+		bool playing_ = true;
+		bool failMode_ = false;
+		uint8_t intensityLayer_ = 0;
+		uint8_t arpRemainingSteps_ = 0;
+
+		std::array<ActiveNote, kMaxActiveNotes> activeNotes_{};
+		std::array<PendingEvent, kMaxPendingEvents> pendingEvents_{};
+
+		float bassLpfState_ = 0.0f;
+		float smoothedRms_ = 0.0f;
+		float smoothedBass_ = 0.0f;
+		std::array<float, 256> waveformRing_{};
+		size_t waveformWritePos_ = 0;
+	};
+
+} // namespace audio
