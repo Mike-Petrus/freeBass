@@ -174,6 +174,32 @@ namespace game {
 			return m;
 		}
 
+		WireMesh CreateSpikedOctahedronWire() {
+			WireMesh m;
+			m.vertices = {
+				{ 0.0f,  0.0f,  0.48f },  // 0..5: inner octahedron
+				{ 0.0f,  0.0f, -0.48f },
+				{ 0.48f, 0.0f,  0.0f },
+				{ 0.0f,  0.48f, 0.0f },
+				{ -0.48f, 0.0f, 0.0f },
+				{ 0.0f, -0.48f, 0.0f },
+				{ 0.0f,  0.0f,  0.96f },  // 6..11: 6 outward spikes
+				{ 0.0f,  0.0f, -0.96f },
+				{ 0.96f, 0.0f,  0.0f },
+				{ 0.0f,  0.96f, 0.0f },
+				{ -0.96f, 0.0f, 0.0f },
+				{ 0.0f, -0.96f, 0.0f }
+			};
+			m.edges = {
+				{ 0, 2 }, { 0, 3 }, { 0, 4 }, { 0, 5 },
+				{ 1, 2 }, { 1, 3 }, { 1, 4 }, { 1, 5 },
+				{ 2, 3 }, { 3, 4 }, { 4, 5 }, { 5, 2 },
+				{ 0, 6 }, { 1, 7 }, { 2, 8 }, { 3, 9 }, { 4, 10 }, { 5, 11 },
+				{ 8, 9 }, { 9, 10 }, { 10, 11 }, { 11, 8 }
+			};
+			return m;
+		}
+
 		WireMesh CreatePylonWire() {
 			WireMesh m;
 			m.vertices = {
@@ -430,6 +456,31 @@ namespace game {
 		float prevY = cy;
 		for (int i = 1; i <= segments; ++i) {
 			const float angle = step * static_cast<float>(i);
+			const float nextX = cx + std::cos(angle) * radius;
+			const float nextY = cy + std::sin(angle) * radius;
+			DrawLineClipped(fb, prevX, prevY, nextX, nextY, color, additive);
+			prevX = nextX;
+			prevY = nextY;
+		}
+	}
+
+	void DrawArc2D(Framebuffer& fb,
+				   float cx,
+				   float cy,
+				   float radius,
+				   float startAngle,
+				   float endAngle,
+				   int segments,
+				   uint32_t color,
+				   bool additive) noexcept {
+		if (segments < 1 || radius <= 0.5f || std::abs(endAngle - startAngle) <= 1e-4f) {
+			return;
+		}
+		const float step = (endAngle - startAngle) / static_cast<float>(segments);
+		float prevX = cx + std::cos(startAngle) * radius;
+		float prevY = cy + std::sin(startAngle) * radius;
+		for (int i = 1; i <= segments; ++i) {
+			const float angle = startAngle + step * static_cast<float>(i);
 			const float nextX = cx + std::cos(angle) * radius;
 			const float nextY = cy + std::sin(angle) * radius;
 			DrawLineClipped(fb, prevX, prevY, nextX, nextY, color, additive);
@@ -779,6 +830,7 @@ namespace game {
 		  wings_(screenWidth, screenHeight, camera_.ComputeLaneRect()),
 		  diamondWire_(CreateDiamondWire()),
 		  octahedronWire_(CreateOctahedronWire()),
+		  spikedOctahedronWire_(CreateSpikedOctahedronWire()),
 		  pylonWire_(CreatePylonWire()),
 		  shardWire_(CreateShardWire()),
 		  boltWire_(CreateBoltWire()),
@@ -841,6 +893,30 @@ namespace game {
 		stageSection_ = static_cast<uint8_t>(section & 3u);
 	}
 
+	void VfxRenderer::SetBreakdownState(uint8_t phase, float progress) noexcept {
+		breakdownPhase_ = phase;
+		breakdownProgress_ = std::clamp(progress, 0.0f, 1.0f);
+		breakdownVisualActive_ = (phase != audio::kBreakdownPhaseNone);
+		wings_.SetBreakdownVisualState(phase, breakdownProgress_);
+	}
+
+	void VfxRenderer::TriggerBreakdownDropImpact() noexcept {
+		dropWaveTimer_ = 1.0f;
+		wings_.TriggerNextMode();
+		TriggerWingFlashWave(0xFFE058FFu);
+		TriggerRailFlash(0xFFE058FFu, 1.0f);
+		SpawnShockwave(0.0f, 0.0f, 0xFFE058FFu);
+		SpawnShockwave(0.0f, 0.0f, 0xFF34C8FFu);
+	}
+
+	void VfxRenderer::TriggerBreakdownExhale() noexcept {
+		exhaleWaveTimer_ = 1.0f;
+		wings_.TriggerNextMode();
+		TriggerWingFlashWave(0x48F8FFFFu);
+		TriggerRailFlash(0x48F8FFFFu, 0.95f);
+		SpawnShockwave(0.0f, 0.0f, 0x48F8FFFFu);
+	}
+
 	LayerPalette VfxRenderer::CurrentPalette() const noexcept {
 		LayerPalette pal = SampleLayerPalette(smoothedLayer_);
 		if (stageSection_ > 0u) {
@@ -848,17 +924,32 @@ namespace game {
 			pal.primary = LerpColor(pal.primary, accent, 0.28f);
 			pal.peak = LerpColor(pal.peak, accent, 0.18f);
 		}
-		if (breakdownVisualActive_) {
-			pal.primary = LerpColor(pal.primary, 0xFFE058FFu, 0.36f);
-			pal.secondary = LerpColor(pal.secondary, 0xFF28B4FFu, 0.28f);
-			pal.peak = LerpColor(pal.peak, 0xFFFFFFFFu, 0.35f);
+		if (breakdownPhase_ == audio::kBreakdownPhaseTension) {
+			const float t = 0.25f + 0.45f * breakdownProgress_;
+			pal.primary = LerpColor(pal.primary, 0xFF4CD4FFu, t);
+			pal.secondary = LerpColor(pal.secondary, 0xFFB830FFu, 0.35f * breakdownProgress_);
+			pal.peak = LerpColor(pal.peak, 0xFFE868FFu, t);
+		} else if (breakdownVisualActive_ || breakdownPhase_ == audio::kBreakdownPhaseDrop) {
+			const float cyc = 0.5f + 0.5f * std::sin(breakdownCycleTime_ * 2.8f);
+			const uint32_t cyclePrimary = LerpColor(0xFFE058FFu, 0xFF34C8FFu, cyc);
+			const uint32_t cycleSecondary = LerpColor(0x28F4FFFFu, 0xFF5838FFu, cyc);
+			pal.primary = LerpColor(pal.primary, cyclePrimary, 0.56f);
+			pal.secondary = LerpColor(pal.secondary, cycleSecondary, 0.48f);
+			pal.peak = LerpColor(pal.peak, 0xFFF2D8FFu, 0.42f);
 		}
 		return pal;
 	}
 
 	void VfxRenderer::UpdateBackdrop(float dt, double bpm, const audio::AudioTelemetry& telemetry) noexcept {
 		const float clampedDt = std::clamp(dt, 0.0f, 0.05f);
-		const float baseSpeed = 5.4f * static_cast<float>(std::clamp(bpm, 40.0, 240.0) / 132.0);
+		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
+		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
+		const float streakSpeedScale = isDrop ? 2.65f : (isTension ? (1.0f + 0.65f * breakdownProgress_) : 1.0f);
+		const float baseSpeed = 5.4f * static_cast<float>(std::clamp(bpm, 40.0, 240.0) / 132.0) * streakSpeedScale;
+
+		breakdownCycleTime_ += clampedDt;
+		dropWaveTimer_ = std::max(0.0f, dropWaveTimer_ - clampedDt * 1.35f);
+		exhaleWaveTimer_ = std::max(0.0f, exhaleWaveTimer_ - clampedDt * 1.18f);
 
 		// Smooth intensity palette transitions
 		const float targetLayer = static_cast<float>(telemetry.intensityLayer);
@@ -874,22 +965,58 @@ namespace game {
 
 		wings_.Update(clampedDt, telemetry);
 
+		// Converging warp rings during BreakdownTension (accelerating as progress -> 1.0)
+		if (isTension) {
+			convergingSpawnAccum_ += clampedDt;
+			const float spawnInterval = 0.34f - 0.22f * breakdownProgress_;
+			if (convergingSpawnAccum_ >= spawnInterval) {
+				convergingSpawnAccum_ = 0.0f;
+				for (ConvergingRing& cr : convergingRings_) {
+					if (!cr.active) {
+						cr.progress = 0.0f;
+						cr.duration = 0.72f - 0.32f * breakdownProgress_;
+						cr.active = true;
+						break;
+					}
+				}
+			}
+		} else {
+			convergingSpawnAccum_ = 0.0f;
+		}
+		for (ConvergingRing& cr : convergingRings_) {
+			if (!cr.active) {
+				continue;
+			}
+			cr.progress += clampedDt / std::max(0.18f, cr.duration);
+			if (cr.progress >= 1.0f) {
+				cr.active = false;
+			}
+		}
+
 		// Launch reactive depth pulse on every kick transient (or beat wrap when offline)
 		const bool kickRising = (telemetry.kickPulse > 0.35f) && ((telemetry.kickPulse - prevKickPulse_) > 0.14f);
+		const bool snarePeak = (telemetry.highEnergy > 0.50f) && ((telemetry.highEnergy - prevHighEnergy_) > 0.12f);
 		const bool beatWrap = (telemetry.kickPulse < 0.05f) && (telemetry.beatPhase < prevBeatPhase_);
 		if (kickRising || beatWrap) {
 			for (DepthPulse& p : depthPulses_) {
 				if (!p.active) {
 					p.progress = 0.0f;
-					p.duration = 0.78f;
+					p.duration = isDrop ? 0.58f : 0.78f;
 					p.chevron = (pulseSpawnCount_ % 2u) == 1u;
 					p.active = true;
 					++pulseSpawnCount_;
 					break;
 				}
 			}
+			if (isDrop) {
+				const uint32_t dropShockCol = ((pulseSpawnCount_ & 1u) == 0u) ? 0xFFE058FFu : 0xFF34C8FFu;
+				SpawnShockwave(0.0f, 0.0f, dropShockCol);
+			}
+		} else if (isDrop && snarePeak) {
+			SpawnShockwave(0.0f, 0.0f, 0x28F4FFFFu);
 		}
 		prevKickPulse_ = telemetry.kickPulse;
+		prevHighEnergy_ = telemetry.highEnergy;
 		prevBeatPhase_ = telemetry.beatPhase;
 
 		for (DepthPulse& p : depthPulses_) {
@@ -923,18 +1050,23 @@ namespace game {
 		const LaneRect lane = camera_.ComputeLaneRect();
 		const LayerPalette pal = CurrentPalette();
 		const float kickSig = std::max(telemetry.kickPulse, std::pow(1.0f - std::clamp(telemetry.beatPhase, 0.0f, 1.0f), 4.0f) * 0.55f);
+		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
+		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
 
 		// 1. Left & Right Full-Height Procedural Visualizer Wings (outside the 3:4 rails)
 		wings_.Render(fb, lane, pal, telemetry, wingWaveTimer_, wingWaveColor_);
 
 		// 2. Dynamic Playfield Atmosphere (Inside the 3:4 Corridor, clipped cleanly to lane rect)
+		const float streakLenMul = isDrop ? 2.2f : 1.0f;
+		const float streakBrightMul = isDrop ? 1.55f : 1.0f;
 		for (const SpeedStreak& s : streaks_) {
 			math::Vec3f p0{};
 			math::Vec3f p1{};
 			if (camera_.WorldToScreen(math::Vec3f{ s.x, s.y, -0.3f }, p0) &&
-				camera_.WorldToScreen(math::Vec3f{ s.x, s.y - s.length, -0.3f }, p1)) {
-				const float bright = (static_cast<float>(s.brightness) / 255.0f) * (0.65f + 0.65f * kickSig);
-				const uint32_t col = ScaleColor(pal.secondary, bright);
+				camera_.WorldToScreen(math::Vec3f{ s.x, s.y - s.length * streakLenMul, -0.3f }, p1)) {
+				const float bright = (static_cast<float>(s.brightness) / 255.0f) * (0.65f + 0.65f * kickSig) * streakBrightMul;
+				const uint32_t streakBase = isDrop ? pal.primary : pal.secondary;
+				const uint32_t col = ScaleColor(streakBase, bright);
 				DrawLineClippedRect(fb, p0.x, p0.y, p1.x, p1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, col, true);
 			}
 		}
@@ -945,12 +1077,36 @@ namespace game {
 		const float maxRingW = static_cast<float>(lane.width) * 0.48f;
 		const float maxRingH = static_cast<float>(lane.height) * 0.46f;
 
+		// Converging Warp Rings during BreakdownTension (pulling inward toward center)
+		for (const ConvergingRing& cr : convergingRings_) {
+			if (!cr.active) {
+				continue;
+			}
+			const float shrink = 1.0f - cr.progress * cr.progress;
+			const float fade = std::sin(cr.progress * kPi) * (0.45f + 0.50f * breakdownProgress_);
+			const uint32_t ringCol = ScaleColor(LerpColor(0xFF4CD4FFu, 0xFFE058FFu, cr.progress), fade);
+			const float rx = 18.0f + shrink * maxRingW;
+			const float ry = 22.0f + shrink * maxRingH;
+			constexpr int kOctSegs = 8;
+			const float stepA = kTwoPi / static_cast<float>(kOctSegs);
+			float px = laneCx + rx;
+			float py = laneCy;
+			for (int s = 1; s <= kOctSegs; ++s) {
+				const float a = stepA * static_cast<float>(s);
+				const float nx = laneCx + std::cos(a) * rx;
+				const float ny = laneCy + std::sin(a) * ry;
+				DrawLineClippedRect(fb, px, py, nx, ny, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, ringCol, true);
+				px = nx;
+				py = ny;
+			}
+		}
+
 		for (const DepthPulse& dp : depthPulses_) {
 			if (!dp.active) {
 				continue;
 			}
 			const float ease = 1.0f - (1.0f - dp.progress) * (1.0f - dp.progress);
-			const float fade = (1.0f - dp.progress) * (1.0f - dp.progress) * (0.45f + 0.12f * smoothedLayer_);
+			const float fade = (1.0f - dp.progress) * (1.0f - dp.progress) * (0.45f + 0.12f * smoothedLayer_ + (isDrop ? 0.25f : 0.0f));
 			const uint32_t col = ScaleColor(LerpColor(pal.secondary, pal.primary, 1.0f - dp.progress), fade);
 
 			if (dp.chevron) {
@@ -998,7 +1154,7 @@ namespace game {
 			prevCy = ny;
 		}
 
-		// Harmonic Core shatter shockwaves
+		// Harmonic Core shatter & Breakdown drop shockwaves
 		for (const ShockwaveRing& ring : shockwaves_) {
 			if (!ring.active) {
 				continue;
@@ -1014,7 +1170,34 @@ namespace game {
 			DrawCircle2D(fb, centerScreen.x, centerScreen.y, radius, 28, col, true);
 		}
 
-		// 3. Glowing 3:4 Side Energy Rails (bowing subtly with kickPulse + event flashes)
+		// Full-screen Drop Impact Radial Neon Flash Wave (across both lane & wings, strobe-safe)
+		if (dropWaveTimer_ > 0.0f) {
+			const float p = 1.0f - dropWaveTimer_;
+			const float maxR = static_cast<float>(fb.Width()) * 0.72f;
+			const float cx = static_cast<float>(fb.Width()) * 0.5f;
+			const float cy = static_cast<float>(fb.Height()) * 0.5f;
+			const float fade = dropWaveTimer_ * dropWaveTimer_;
+			const std::array<uint32_t, 3> waveCols = { 0xFFE058FFu, 0xFF34C8FFu, 0x28F4FFFFu };
+			for (size_t w = 0; w < 3; ++w) {
+				const float r = std::max(8.0f, (p - static_cast<float>(w) * 0.08f) * maxR);
+				const uint32_t col = ScaleColor(waveCols[w], fade);
+				DrawCircle2D(fb, cx, cy, r, 48, col, true);
+				DrawCircle2D(fb, cx, cy, r + 3.0f, 48, ScaleColor(col, 0.6f), true);
+			}
+		}
+
+		// Full-screen Smooth Exhale Shockwave at end of 6-bar drop
+		if (exhaleWaveTimer_ > 0.0f) {
+			const float p = 1.0f - exhaleWaveTimer_;
+			const float maxR = static_cast<float>(fb.Width()) * 0.68f;
+			const float cx = static_cast<float>(fb.Width()) * 0.5f;
+			const float cy = static_cast<float>(fb.Height()) * 0.5f;
+			const float fade = exhaleWaveTimer_ * 0.85f;
+			DrawCircle2D(fb, cx, cy, 12.0f + p * maxR, 44, ScaleColor(0x48F8FFFFu, fade), true);
+			DrawCircle2D(fb, cx, cy, 12.0f + std::max(0.0f, p - 0.12f) * maxR, 44, ScaleColor(0x38FF9CFFu, fade * 0.75f), true);
+		}
+
+		// 3. Glowing 3:4 Side Energy Rails (bowing subtly with kickPulse + event flashes + Breakdown overdrive)
 		uint32_t railCol = LerpColor(pal.primary, pal.peak, kickSig * 0.72f);
 		if (railFlashTimer_ > 0.0f) {
 			railCol = LerpColor(railCol, railFlashColor_, std::clamp(railFlashTimer_, 0.0f, 1.0f));
@@ -1025,10 +1208,10 @@ namespace game {
 		if (damageFlash > 0.0f) {
 			railCol = LerpColor(railCol, 0xFF2848FFu, std::clamp(damageFlash, 0.0f, 1.0f));
 		}
-		const uint32_t railGlowCol = ScaleColor(railCol, 0.45f);
+		const uint32_t railGlowCol = ScaleColor(railCol, isDrop ? 0.72f : 0.45f);
 
 		constexpr int kRailSegments = 16;
-		const float bowAmp = kickSig * 8.5f + beatDashFlash * 6.0f;
+		const float bowAmp = kickSig * (isDrop ? 14.0f : 8.5f) + beatDashFlash * 6.0f + (isDrop ? telemetry.bassEnergy * 6.5f : 0.0f);
 		const float railTop = static_cast<float>(lane.top);
 		const float railHeight = static_cast<float>(lane.height);
 
@@ -1048,13 +1231,30 @@ namespace game {
 			DrawLineClipped(fb, prevRx, prevRy, nrx, ny, railCol, true);
 			DrawLineClipped(fb, prevRx + 1.0f, prevRy, nrx + 1.0f, ny, railGlowCol, true);
 
+			if (isDrop) {
+				const uint32_t outerCol = ScaleColor(pal.secondary, 0.55f + 0.45f * kickSig);
+				DrawLineClipped(fb, prevLx - 5.0f, prevRy, nlx - 5.0f, ny, outerCol, true);
+				DrawLineClipped(fb, prevRx + 5.0f, prevRy, nrx + 5.0f, ny, outerCol, true);
+			}
+
 			prevLx = nlx;
 			prevRx = nrx;
 			prevRy = ny;
 		}
 
+		// Rising Electric Charge Fill up both 3:4 rails during BreakdownTension
+		if (isTension && breakdownProgress_ > 0.01f) {
+			const int fillH = static_cast<int>(railHeight * breakdownProgress_);
+			const int fillY = lane.bottom - fillH;
+			const uint32_t chargeCol = LerpColor(0xFF4CD4FFu, 0xFFE058FFu, breakdownProgress_);
+			FillRectAdditive2D(fb, lane.left - 3, fillY, 4, fillH, ScaleColor(chargeCol, 0.85f));
+			FillRectAdditive2D(fb, lane.right - 1, fillY, 4, fillH, ScaleColor(chargeCol, 0.85f));
+			DrawCircle2D(fb, static_cast<float>(lane.left - 1), static_cast<float>(fillY), 5.0f + 3.0f * kickSig, 8, 0xFFE890FFu, true);
+			DrawCircle2D(fb, static_cast<float>(lane.right + 1), static_cast<float>(fillY), 5.0f + 3.0f * kickSig, 8, 0xFFE890FFu, true);
+		}
+
 		// Crisp top/bottom corridor framing caps
-		const float capLen = 36.0f;
+		const float capLen = isDrop ? 52.0f : 36.0f;
 		DrawLineClipped(fb, static_cast<float>(lane.left), railTop, static_cast<float>(lane.left) + capLen, railTop, railCol, true);
 		DrawLineClipped(fb, static_cast<float>(lane.right) - capLen, railTop, static_cast<float>(lane.right), railTop, railCol, true);
 		DrawLineClipped(fb, static_cast<float>(lane.left), static_cast<float>(lane.bottom), static_cast<float>(lane.left) + capLen, static_cast<float>(lane.bottom), railCol, true);

@@ -34,6 +34,7 @@ namespace game {
 	void DrawLineClipped(Framebuffer& fb, float x0, float y0, float x1, float y1, uint32_t color, bool additive = false) noexcept;
 	void DrawLineClippedRect(Framebuffer& fb, float x0, float y0, float x1, float y1, int minX, int minY, int maxX, int maxY, uint32_t color, bool additive = true) noexcept;
 	void DrawCircle2D(Framebuffer& fb, float cx, float cy, float radius, int segments, uint32_t color, bool additive = true) noexcept;
+	void DrawArc2D(Framebuffer& fb, float cx, float cy, float radius, float startAngle, float endAngle, int segments, uint32_t color, bool additive = true) noexcept;
 	void DrawDiamond2D(Framebuffer& fb, int cx, int cy, int radius, uint32_t color, bool additive = false) noexcept;
 	void FillRect2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept;
 	void FillRectAdditive2D(Framebuffer& fb, int x, int y, int w, int h, uint32_t color) noexcept;
@@ -137,6 +138,9 @@ namespace game {
 		WingMode CurrentWingMode() const noexcept { return wings_.CurrentMode(); }
 		void SetStageAccentPalette(uint8_t section) noexcept;
 		void SetBreakdownVisualBoost(bool active) noexcept { breakdownVisualActive_ = active; }
+		void SetBreakdownState(uint8_t phase, float progress) noexcept;
+		void TriggerBreakdownDropImpact() noexcept;
+		void TriggerBreakdownExhale() noexcept;
 
 		LayerPalette CurrentPalette() const noexcept;
 		LaneRect CurrentLaneRect() const noexcept { return camera_.ComputeLaneRect(); }
@@ -166,6 +170,7 @@ namespace game {
 
 		const WireMesh& DiamondWire() const noexcept { return diamondWire_; }
 		const WireMesh& OctahedronWire() const noexcept { return octahedronWire_; }
+		const WireMesh& SpikedOctahedronWire() const noexcept { return spikedOctahedronWire_; }
 		const WireMesh& PylonWire() const noexcept { return pylonWire_; }
 		const WireMesh& ShardWire() const noexcept { return shardWire_; }
 		const WireMesh& BoltWire() const noexcept { return boltWire_; }
@@ -200,20 +205,34 @@ namespace game {
 			bool active = false;
 		};
 
+		struct ConvergingRing {
+			float progress = 0.0f;
+			float duration = 0.65f;
+			bool active = false;
+		};
+
 		ArenaCamera camera_;
 		WingVisualizer wings_;
 		ParticlePool particles_{};
 		std::array<SpeedStreak, 36> streaks_{};
 		std::array<DepthPulse, 8> depthPulses_{};
-		std::array<ShockwaveRing, 8> shockwaves_{};
+		std::array<ShockwaveRing, 12> shockwaves_{};
+		std::array<ConvergingRing, 8> convergingRings_{};
 
 		float smoothedLayer_ = 0.0f;
 		float prevKickPulse_ = 0.0f;
+		float prevHighEnergy_ = 0.0f;
 		float prevBeatPhase_ = 0.0f;
 		uint32_t pulseSpawnCount_ = 0;
 
 		uint8_t stageSection_ = 0;
 		bool breakdownVisualActive_ = false;
+		uint8_t breakdownPhase_ = 0u;
+		float breakdownProgress_ = 0.0f;
+		float breakdownCycleTime_ = 0.0f;
+		float convergingSpawnAccum_ = 0.0f;
+		float dropWaveTimer_ = 0.0f;
+		float exhaleWaveTimer_ = 0.0f;
 		float railFlashTimer_ = 0.0f;
 		uint32_t railFlashColor_ = 0xFFFFFFFFu;
 		float wingWaveTimer_ = 0.0f;
@@ -221,6 +240,7 @@ namespace game {
 
 		WireMesh diamondWire_{};
 		WireMesh octahedronWire_{};
+		WireMesh spikedOctahedronWire_{};
 		WireMesh pylonWire_{};
 		WireMesh shardWire_{};
 		WireMesh boltWire_{};

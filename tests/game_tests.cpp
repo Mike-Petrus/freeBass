@@ -202,6 +202,109 @@ namespace {
 		CHECK(Near(game::kPlayerAfterimageScale, 0.75f * 0.85f));
 	}
 
+	void TestPowerUpTimersAndWeaponStats(int& failures) {
+		game::PowerUpState state;
+		state.Reset();
+		CHECK(!state.IsOverclockActive());
+		CHECK(!state.IsMagnetActive());
+
+		// Baseline starter gun: ~5.0 shots/sec, single center bolt
+		const game::WeaponStats base = state.CurrentWeaponStats();
+		CHECK(Near(base.fireInterval, 0.20f));
+		CHECK(base.projectileCount == 1);
+		CHECK(base.baseDamage == 1);
+		CHECK(base.beatSyncedDamage == 2);
+
+		// Activate Overclock (12s) -> faster fire rate + 3-bolt spread volley
+		state.ActivateOverclock();
+		CHECK(state.IsOverclockActive());
+		CHECK(Near(state.overclockTimer, 12.0f));
+		CHECK(!state.IsOverclockWarning());
+		const game::WeaponStats oc = state.CurrentWeaponStats();
+		CHECK(oc.fireInterval < base.fireInterval);
+		CHECK(oc.projectileCount == 3);
+		CHECK(oc.spreadAngleRad > 0.0f);
+
+		// Countdown into last 2s warning window, then refresh/extend via second pickup
+		state.Update(10.5f);
+		CHECK(Near(state.overclockTimer, 1.5f));
+		CHECK(state.IsOverclockWarning());
+		state.ActivateOverclock();
+		CHECK(Near(state.overclockTimer, 12.0f));
+		CHECK(!state.IsOverclockWarning());
+
+		// Extending while plenty of time remains caps at 1.5x (18.0s)
+		state.ActivateOverclock();
+		CHECK(Near(state.overclockTimer, 18.0f));
+
+		// Expiration restores baseline starter gun
+		state.Update(18.5f);
+		CHECK(!state.IsOverclockActive());
+		CHECK(Near(state.overclockTimer, 0.0f));
+		const game::WeaponStats expired = state.CurrentWeaponStats();
+		CHECK(Near(expired.fireInterval, base.fireInterval));
+		CHECK(expired.projectileCount == 1);
+
+		// PulseMagnet 10s lifecycle + last-2s warning + refresh
+		state.ActivatePulseMagnet();
+		CHECK(state.IsMagnetActive());
+		CHECK(Near(state.magnetTimer, 10.0f));
+		state.Update(8.5f);
+		CHECK(state.IsMagnetWarning());
+		state.ActivatePulseMagnet();
+		CHECK(Near(state.magnetTimer, 10.0f));
+		state.Update(10.5f);
+		CHECK(!state.IsMagnetActive());
+	}
+
+	void TestChordGateSequenceTracking(int& failures) {
+		// 3-step chord sequence
+		game::ChordGateSequenceState seq3;
+		seq3.Start(1, 3);
+		CHECK(seq3.active && seq3.totalSteps == 3 && seq3.nextExpectedStep == 0);
+		CHECK(!seq3.OnGateCleared(0));
+		CHECK(seq3.nextExpectedStep == 1);
+		// Duplicate step is ignored safely
+		CHECK(!seq3.OnGateCleared(0));
+		CHECK(seq3.clearedCount == 1);
+		CHECK(!seq3.OnGateCleared(1));
+		CHECK(seq3.nextExpectedStep == 2);
+		CHECK(seq3.OnGateCleared(2));
+		CHECK(seq3.completed);
+
+		// 4-step chord sequence with a missed gate prevents completion and only fires miss once
+		game::ChordGateSequenceState seq4;
+		seq4.Start(2, 4);
+		CHECK(!seq4.OnGateCleared(0));
+		CHECK(seq4.OnGateMissed());
+		CHECK(!seq4.OnGateMissed()); // Second miss in same sequence does not double-reset streak
+		CHECK(!seq4.OnGateCleared(1));
+		CHECK(!seq4.OnGateCleared(2));
+		CHECK(!seq4.OnGateCleared(3));
+		CHECK(!seq4.completed);
+	}
+
+	void TestPulseMineBlastRadiusClearing(int& failures) {
+		struct MockHazard {
+			float x = 0.0f;
+			float y = 0.0f;
+			bool active = true;
+		};
+		std::array<MockHazard, 4> hazards = {{
+			{ 0.5f, 0.5f, true },   // Inside radius
+			{ 3.0f, 1.5f, true },   // sqrt(9 + 2.25) = 3.35 <= 3.85 (inside)
+			{ 4.5f, 0.0f, true },   // Outside radius
+			{ 0.0f, 0.0f, false }   // Already inactive
+		}};
+
+		const int cleared = game::DetonatePulseMineBlast(0.0f, 0.0f, hazards);
+		CHECK(cleared == 2);
+		CHECK(!hazards[0].active);
+		CHECK(!hazards[1].active);
+		CHECK(hazards[2].active);
+		CHECK(!hazards[3].active);
+	}
+
 } // namespace
 
 int main() {
@@ -213,6 +316,9 @@ int main() {
 	TestMultiplierLadderAndBreakdownReset(failures);
 	TestGateStreakAndTrackEvolution(failures);
 	TestPlayerScaleTuning(failures);
+	TestPowerUpTimersAndWeaponStats(failures);
+	TestChordGateSequenceTracking(failures);
+	TestPulseMineBlastRadiusClearing(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

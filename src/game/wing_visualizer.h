@@ -54,6 +54,7 @@ namespace game {
 		void Reset() noexcept;
 		void Update(float dt, const audio::AudioTelemetry& telemetry) noexcept;
 
+		void SetBreakdownVisualState(uint8_t phase, float progress) noexcept;
 		void TriggerTransition(WingMode nextMode) noexcept;
 		void TriggerNextMode() noexcept;
 		void CycleMode() noexcept;
@@ -126,6 +127,8 @@ namespace game {
 		float smoothedMid_ = 0.0f;
 		float smoothedHigh_ = 0.0f;
 		float smoothedKick_ = 0.0f;
+		uint8_t breakdownPhase_ = 0u;
+		float breakdownProgress_ = 0.0f;
 
 		std::array<float, 32> peakHold_{};
 		std::array<float, 32> peakHoldTimers_{};

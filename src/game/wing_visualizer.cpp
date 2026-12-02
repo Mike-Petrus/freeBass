@@ -86,6 +86,8 @@ namespace game {
 		smoothedMid_ = 0.0f;
 		smoothedHigh_ = 0.0f;
 		smoothedKick_ = 0.0f;
+		breakdownPhase_ = 0u;
+		breakdownProgress_ = 0.0f;
 		peakHold_.fill(0.0f);
 		peakHoldTimers_.fill(0.0f);
 	}
@@ -120,6 +122,11 @@ namespace game {
 				prevMode_ = currentMode_;
 			}
 		}
+	}
+
+	void WingVisualizer::SetBreakdownVisualState(uint8_t phase, float progress) noexcept {
+		breakdownPhase_ = phase;
+		breakdownProgress_ = std::clamp(progress, 0.0f, 1.0f);
 	}
 
 	void WingVisualizer::TriggerTransition(WingMode nextMode) noexcept {
@@ -463,15 +470,60 @@ namespace game {
 		const int qW = std::clamp((wingW + kBlockSize - 1) / kBlockSize, 4, qMaxW_);
 		const int qH = std::clamp((lane.height + kBlockSize - 1) / kBlockSize, 4, qMaxH_);
 
-		RenderModeToBuffer(currentMode_, primaryBuf_, qW, qH, pal, telemetry, wingWaveTimer, wingWaveColor);
+		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
+		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
+
+		LayerPalette effectivePal = pal;
+		audio::AudioTelemetry effectiveTelemetry = telemetry;
+
+		if (isDrop) {
+			// Strobe-safe 0.65 Hz overdrive neon sweep across Gold -> Magenta -> Cyan
+			const float phase = animTime_ * 0.65f * kTwoPi;
+			const float w0 = 0.5f + 0.5f * std::sin(phase);
+			const float w1 = 0.5f + 0.5f * std::sin(phase + 2.094395f);
+			const float w2 = 0.5f + 0.5f * std::sin(phase + 4.188790f);
+			const float wSum = std::max(0.001f, w0 + w1 + w2);
+			const float cycR = (255.0f * w0 + 255.0f * w1 + 40.0f * w2) / wSum;
+			const float cycG = (216.0f * w0 + 52.0f * w1 + 244.0f * w2) / wSum;
+			const float cycB = (72.0f * w0 + 200.0f * w1 + 255.0f * w2) / wSum;
+
+			float pR = 0.0f, pG = 0.0f, pB = 0.0f;
+			float sR = 0.0f, sG = 0.0f, sB = 0.0f;
+			UnpackColor(pal.primary, pR, pG, pB);
+			UnpackColor(pal.secondary, sR, sG, sB);
+			LerpRgb(pR, pG, pB, cycR, cycG, cycB, 0.58f, pR, pG, pB);
+			LerpRgb(sR, sG, sB, cycB, cycR * 0.6f, cycG, 0.52f, sR, sG, sB);
+			effectivePal.primary = PackBytes(ClampByte(pR), ClampByte(pG), ClampByte(pB));
+			effectivePal.secondary = PackBytes(ClampByte(sR), ClampByte(sG), ClampByte(sB));
+			effectivePal.peak = PackBytes(
+				ClampByte(cycR * 0.85f + 38.0f),
+				ClampByte(cycG * 0.85f + 38.0f),
+				ClampByte(cycB * 0.85f + 38.0f));
+
+			effectiveTelemetry.rmsEnergy = std::min(1.0f, telemetry.rmsEnergy * 1.26f);
+			effectiveTelemetry.bassEnergy = std::min(1.0f, telemetry.bassEnergy * 1.26f);
+			effectiveTelemetry.midEnergy = std::min(1.0f, telemetry.midEnergy * 1.24f);
+			effectiveTelemetry.highEnergy = std::min(1.0f, telemetry.highEnergy * 1.26f);
+			effectiveTelemetry.kickPulse = std::min(1.0f, telemetry.kickPulse * 1.25f);
+			for (float& s : effectiveTelemetry.spectrum) {
+				s = std::min(1.0f, s * 1.26f);
+			}
+		} else if (isTension) {
+			float pR = 0.0f, pG = 0.0f, pB = 0.0f;
+			UnpackColor(pal.primary, pR, pG, pB);
+			LerpRgb(pR, pG, pB, 255.0f, 168.0f, 72.0f, 0.35f * breakdownProgress_, pR, pG, pB);
+			effectivePal.primary = PackBytes(ClampByte(pR), ClampByte(pG), ClampByte(pB));
+		}
+
+		RenderModeToBuffer(currentMode_, primaryBuf_, qW, qH, effectivePal, effectiveTelemetry, wingWaveTimer, wingWaveColor);
 
 		if (transitioning_) {
-			RenderModeToBuffer(prevMode_, prevBuf_, qW, qH, pal, telemetry, wingWaveTimer, wingWaveColor);
+			RenderModeToBuffer(prevMode_, prevBuf_, qW, qH, effectivePal, effectiveTelemetry, wingWaveTimer, wingWaveColor);
 			const float progress = std::clamp(transitionTimer_ / kTransitionDuration, 0.0f, 1.0f);
 			const float easeP = progress * progress * (3.0f - 2.0f * progress);
 
 			float flashR = 0.0f, flashG = 0.0f, flashB = 0.0f;
-			UnpackColor(pal.peak, flashR, flashG, flashB);
+			UnpackColor(effectivePal.peak, flashR, flashG, flashB);
 
 			for (int qy = 0; qy < qH; ++qy) {
 				const float v = static_cast<float>(qy) / static_cast<float>(std::max(1, qH - 1));
@@ -499,17 +551,64 @@ namespace game {
 			}
 		}
 
+		// Breakdown Drop Overdrive contrast & kick luminosity boost (strobe-safe)
+		if (isDrop) {
+			const float dropLum = 1.15f + 0.16f * smoothedKick_;
+			for (int qy = 0; qy < qH; ++qy) {
+				const size_t rowBase = static_cast<size_t>(qy) * static_cast<size_t>(qW);
+				for (int qx = 0; qx < qW; ++qx) {
+					RgbaPixel& px = primaryBuf_[rowBase + static_cast<size_t>(qx)];
+					const float fr = static_cast<float>(px.r) / 255.0f;
+					const float fg = static_cast<float>(px.g) / 255.0f;
+					const float fbVal = static_cast<float>(px.b) / 255.0f;
+					const float cR = std::clamp((fr - 0.10f) * 1.20f + 0.10f, 0.0f, 1.0f) * dropLum * 255.0f;
+					const float cG = std::clamp((fg - 0.10f) * 1.20f + 0.10f, 0.0f, 1.0f) * dropLum * 255.0f;
+					const float cB = std::clamp((fbVal - 0.10f) * 1.20f + 0.10f, 0.0f, 1.0f) * dropLum * 255.0f;
+					px.r = ClampByte(cR);
+					px.g = ClampByte(cG);
+					px.b = ClampByte(cB);
+				}
+			}
+		}
+
 		// Symmetrically upscale & mirror quarter-res wing image onto Left & Right wings
 		const int leftAnchorX = lane.left - 8;
 		const int rightAnchorX = lane.right + 8;
+		const float compressScale = isTension ? (1.0f - 0.28f * breakdownProgress_) : 1.0f;
+		const float tensionBright = isTension ? (1.0f + 0.42f * breakdownProgress_) : 1.0f;
 
 		for (int qy = 0; qy < qH; ++qy) {
 			const int py0 = lane.top + qy * kBlockSize;
 			const int py1 = std::min(lane.bottom, py0 + kBlockSize);
 			const size_t rowBase = static_cast<size_t>(qy) * static_cast<size_t>(qW);
+			const float bottomUpFrac = 1.0f - static_cast<float>(qy) / static_cast<float>(std::max(1, qH - 1));
 
 			for (int qx = 0; qx < qW; ++qx) {
-				const RgbaPixel& px = primaryBuf_[rowBase + static_cast<size_t>(qx)];
+				RgbaPixel px{};
+				if (isTension) {
+					const float normX = static_cast<float>(qx) / static_cast<float>(std::max(1, qW - 1));
+					const float srcNormX = normX / std::max(0.4f, compressScale);
+					if (srcNormX <= 1.0f) {
+						const int srcQx = std::clamp(static_cast<int>(srcNormX * static_cast<float>(qW - 1)), 0, qW - 1);
+						px = primaryBuf_[rowBase + static_cast<size_t>(srcQx)];
+						const float edgeAtten = (1.0f - normX * 0.25f * breakdownProgress_) * tensionBright;
+						px.r = ClampByte(static_cast<float>(px.r) * edgeAtten);
+						px.g = ClampByte(static_cast<float>(px.g) * edgeAtten);
+						px.b = ClampByte(static_cast<float>(px.b) * edgeAtten);
+					}
+					// Rising inner rail-adjacent electric charge glow matching breakdownProgress_
+					if (normX < 0.28f && bottomUpFrac <= breakdownProgress_) {
+						const float innerFade = (1.0f - normX / 0.28f);
+						const float tipBoost = (std::abs(bottomUpFrac - breakdownProgress_) < 0.08f) ? 1.55f : 0.75f;
+						const float charge = innerFade * tipBoost * (0.45f + 0.55f * breakdownProgress_);
+						px.r = ClampByte(static_cast<float>(px.r) + 255.0f * charge);
+						px.g = ClampByte(static_cast<float>(px.g) + 175.0f * charge);
+						px.b = ClampByte(static_cast<float>(px.b) + 75.0f * charge);
+					}
+				} else {
+					px = primaryBuf_[rowBase + static_cast<size_t>(qx)];
+				}
+
 				if (px.r < 3u && px.g < 3u && px.b < 3u) {
 					continue;
 				}

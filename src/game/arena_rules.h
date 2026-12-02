@@ -213,4 +213,168 @@ namespace game {
 		}
 	};
 
+	// Tracks a staggered multi-gate chord progression sequence (3 or 4 sequential gates).
+	struct ChordGateSequenceState {
+		int id = 0;
+		int totalSteps = 0;
+		int nextExpectedStep = 0;
+		int clearedCount = 0;
+		uint8_t clearedMask = 0u;
+		bool failed = false;
+		bool missHandled = false;
+		bool completed = false;
+		bool active = false;
+
+		void Start(int seqId, int steps) noexcept {
+			id = seqId;
+			totalSteps = std::clamp(steps, 1, 4);
+			nextExpectedStep = 0;
+			clearedCount = 0;
+			clearedMask = 0u;
+			failed = false;
+			missHandled = false;
+			completed = false;
+			active = true;
+		}
+
+		// Marks stepIndex as cleared; returns true on the exact step that completes all gates cleanly.
+		bool OnGateCleared(int stepIndex) noexcept {
+			if (!active || completed || stepIndex < 0 || stepIndex >= totalSteps) {
+				return false;
+			}
+			const uint8_t bit = static_cast<uint8_t>(1u << static_cast<uint8_t>(stepIndex));
+			if ((clearedMask & bit) != 0u) {
+				return false;
+			}
+			clearedMask |= bit;
+			++clearedCount;
+			while (nextExpectedStep < totalSteps &&
+				   (clearedMask & static_cast<uint8_t>(1u << static_cast<uint8_t>(nextExpectedStep))) != 0u) {
+				++nextExpectedStep;
+			}
+			if (!failed && clearedCount >= totalSteps) {
+				completed = true;
+				return true;
+			}
+			return false;
+		}
+
+		// Marks the sequence as failed; returns true only on the first miss so streak resets once.
+		bool OnGateMissed() noexcept {
+			if (!active || completed) {
+				return false;
+			}
+			failed = true;
+			if (!missHandled) {
+				missHandled = true;
+				return true;
+			}
+			return false;
+		}
+	};
+
+	enum class PowerUpType : uint8_t {
+		Overclock = 0,
+		PulseMagnet,
+		ShieldCell
+	};
+
+	struct WeaponStats {
+		float fireInterval = 0.20f;
+		int baseDamage = 1;
+		int beatSyncedDamage = 2;
+		int projectileCount = 1;
+		float spreadAngleRad = 0.0f;
+		float projectileSpeed = 22.0f;
+	};
+
+	// Timed collectible power-up state controlling Overclock weapon upgrade and PulseMagnet orb pull.
+	struct PowerUpState {
+		static constexpr float kOverclockDuration = 12.0f;
+		static constexpr float kPulseMagnetDuration = 10.0f;
+		static constexpr float kWarningThreshold = 2.0f;
+
+		float overclockTimer = 0.0f;
+		float magnetTimer = 0.0f;
+
+		void Reset() noexcept {
+			overclockTimer = 0.0f;
+			magnetTimer = 0.0f;
+		}
+
+		void Update(float dt) noexcept {
+			const float clampedDt = std::max(0.0f, dt);
+			overclockTimer = std::max(0.0f, overclockTimer - clampedDt);
+			magnetTimer = std::max(0.0f, magnetTimer - clampedDt);
+		}
+
+		void ActivateOverclock() noexcept {
+			overclockTimer = std::min(kOverclockDuration * 1.5f, std::max(overclockTimer + 6.0f, kOverclockDuration));
+		}
+
+		void ActivatePulseMagnet() noexcept {
+			magnetTimer = std::min(kPulseMagnetDuration * 1.5f, std::max(magnetTimer + 5.0f, kPulseMagnetDuration));
+		}
+
+		bool IsOverclockActive() const noexcept { return overclockTimer > 0.0f; }
+		bool IsMagnetActive() const noexcept { return magnetTimer > 0.0f; }
+		bool IsOverclockWarning() const noexcept { return overclockTimer > 0.0f && overclockTimer <= kWarningThreshold; }
+		bool IsMagnetWarning() const noexcept { return magnetTimer > 0.0f && magnetTimer <= kWarningThreshold; }
+
+		float OverclockFrac() const noexcept {
+			return std::clamp(overclockTimer / kOverclockDuration, 0.0f, 1.0f);
+		}
+
+		float MagnetFrac() const noexcept {
+			return std::clamp(magnetTimer / kPulseMagnetDuration, 0.0f, 1.0f);
+		}
+
+		WeaponStats CurrentWeaponStats() const noexcept {
+			if (IsOverclockActive()) {
+				return WeaponStats{ 0.115f, 1, 2, 3, 0.135f, 27.5f };
+			}
+			return WeaponStats{ 0.20f, 1, 2, 1, 0.0f, 22.0f };
+		}
+	};
+
+	inline constexpr float kPulseMineBlastRadius = 3.85f;
+
+	constexpr bool IsWithinBlastRadius(float originX,
+									   float originY,
+									   float targetX,
+									   float targetY,
+									   float radius = kPulseMineBlastRadius) noexcept {
+		const float dx = targetX - originX;
+		const float dy = targetY - originY;
+		return (dx * dx + dy * dy) <= (radius * radius);
+	}
+
+	template <typename HazardRange, typename OnVaporize>
+	int DetonatePulseMineBlast(float mineX,
+							   float mineY,
+							   HazardRange& hazards,
+							   OnVaporize&& onVaporize,
+							   float blastRadius = kPulseMineBlastRadius) noexcept {
+		int clearedCount = 0;
+		for (auto& h : hazards) {
+			if (!h.active) {
+				continue;
+			}
+			if (IsWithinBlastRadius(mineX, mineY, h.x, h.y, blastRadius)) {
+				h.active = false;
+				++clearedCount;
+				onVaporize(h);
+			}
+		}
+		return clearedCount;
+	}
+
+	template <typename HazardRange>
+	int DetonatePulseMineBlast(float mineX,
+							   float mineY,
+							   HazardRange& hazards,
+							   float blastRadius = kPulseMineBlastRadius) noexcept {
+		return DetonatePulseMineBlast(mineX, mineY, hazards, [](const auto&) noexcept {}, blastRadius);
+	}
+
 } // namespace game

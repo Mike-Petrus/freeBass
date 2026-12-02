@@ -55,6 +55,7 @@ namespace game {
 			float life = 0.0f;
 			int damage = 1;
 			bool beatSynced = false;
+			bool overclocked = false;
 			bool active = false;
 		};
 
@@ -72,9 +73,13 @@ namespace game {
 		struct RhythmGate {
 			float centerX = 0.0f;
 			float y = 0.0f;
-			float gapHalfW = 1.65f;
+			float gapHalfW = 1.42f;
 			int targetChordDegree = 0;
 			int choiceGroupId = 0;
+			int seqGroupId = 0;
+			int seqStepIndex = 0;
+			int seqTotalSteps = 1;
+			uint32_t accentColor = 0xFF34B8FFu;
 			bool cleared = false;
 			bool hitPylon = false;
 			bool missedEvaluated = false;
@@ -117,6 +122,13 @@ namespace game {
 			bool active = false;
 		};
 
+		enum class TargetKind : uint8_t {
+			HarmonicCore = 0,
+			BreakdownCore,
+			ArpPrism,
+			RiffFillNode
+		};
+
 		struct HarmonicCore {
 			float x = 0.0f;
 			float y = 0.0f;
@@ -125,8 +137,29 @@ namespace game {
 			int hp = 5;
 			int maxHp = 5;
 			bool isOctahedron = false;
-			bool isBreakdownCore = false;
+			TargetKind kind = TargetKind::HarmonicCore;
 			float hitFlash = 0.0f;
+			bool active = false;
+
+			bool IsBreakdownCore() const noexcept { return kind == TargetKind::BreakdownCore; }
+		};
+
+		struct PulseMine {
+			float x = 0.0f;
+			float y = 0.0f;
+			float vx = 0.0f;
+			float rotX = 0.0f;
+			float rotY = 0.0f;
+			float hitFlash = 0.0f;
+			int hp = 2;
+			bool active = false;
+		};
+
+		struct PowerUpPickup {
+			float x = 0.0f;
+			float y = 0.0f;
+			float spin = 0.0f;
+			PowerUpType type = PowerUpType::Overclock;
 			bool active = false;
 		};
 
@@ -148,19 +181,25 @@ namespace game {
 		void HandleGateCompleted(VfxRenderer& vfx, int choiceGroupId) noexcept;
 		void HandleGateOrTunnelMissed(int choiceGroupId) noexcept;
 		int AllocateChoiceGroup(bool isTypeB) noexcept;
+		int AllocateGateSequence(int steps) noexcept;
 		void MarkChoiceGroupGateTaken(int choiceGroupId) noexcept;
 		void MarkChoiceGroupOrbCollected(int choiceGroupId) noexcept;
 		void StartBreakdownRound(VfxRenderer& vfx) noexcept;
 		void FinishBreakdownRound(VfxRenderer& vfx) noexcept;
 		void UpdateDroneAudio(bool insideAnyTunnel, int degree, float swellTarget) noexcept;
+		void DetonatePulseMine(PulseMine& mine, VfxRenderer& vfx) noexcept;
+		void ShatterTarget(HarmonicCore& target, VfxRenderer& vfx) noexcept;
 		float NextRand01() noexcept;
 
-		void SpawnProjectile(float x, float y, float dirX, float dirY, bool beatSynced) noexcept;
+		void SpawnProjectile(float x, float y, float dirX, float dirY, int damage, float speed, bool beatSynced, bool overclocked) noexcept;
 		void SpawnOrb(float x, float y, float vx, int scaleOffset, int choiceGroupId = 0, bool isBonusOrb = false) noexcept;
-		void SpawnGate(float centerX, float y, float gapHalfW, int targetChordDegree, int choiceGroupId = 0) noexcept;
+		void SpawnGate(float centerX, float y, float gapHalfW, int targetChordDegree, int choiceGroupId = 0, int seqGroupId = 0, int seqStepIndex = 0, int seqTotalSteps = 1, uint32_t accentColor = 0xFF34B8FFu) noexcept;
+		void SpawnStaggeredChordGates(int choiceGroupId) noexcept;
 		void SpawnTunnel(float centerX, float bottomY, float length, float halfWidth, int chordDegree, int choiceGroupId = 0) noexcept;
 		void SpawnShard(float x, float y, float vx, float rotSpeed) noexcept;
-		void SpawnCore(float x, float y, bool octahedron, int hp, bool isBreakdownCore = false) noexcept;
+		void SpawnTarget(float x, float y, TargetKind kind, bool octahedron, int hp) noexcept;
+		void SpawnPulseMine(float x, float y, float vx) noexcept;
+		void SpawnPowerUp(float x, float y, PowerUpType type) noexcept;
 		void SpawnAfterimage(float x, float y, float angle, bool beatSynced) noexcept;
 
 		void RenderHud(Framebuffer& fb, const VfxRenderer& vfx, const audio::AudioTelemetry& telemetry, float elapsedSeconds) const noexcept;
@@ -198,6 +237,7 @@ namespace game {
 		uint8_t lastSentLayer_ = 255u;
 
 		TrackProgressionState progression_{};
+		PowerUpState powerUpState_{};
 		bool droneActive_ = false;
 		int droneDegree_ = 0;
 		float droneSwell_ = 0.0f;
@@ -206,6 +246,7 @@ namespace game {
 		bool breakdownSeenInTelemetry_ = false;
 		uint8_t lastBreakdownPhase_ = 0u;
 		double breakdownFallbackBeats_ = 0.0;
+		float breakdownProgressDisplay_ = 0.0f;
 
 		std::array<char, 32> bannerText_{};
 		uint32_t bannerColor_ = 0xFFFFFFFFu;
@@ -227,15 +268,21 @@ namespace game {
 		float phraseDir_ = 1.0f;
 		uint32_t phraseCounter_ = 0;
 		int nextChoiceGroupId_ = 1;
+		int nextSeqGroupId_ = 1;
 		uint32_t coreHitMelodyStep_ = 0;
+		uint8_t activeArpMotif_ = 0;
+		uint32_t powerUpPhraseCooldown_ = 0;
 
 		std::array<Projectile, 64> projectiles_{};
 		std::array<MelodicOrb, 64> orbs_{};
-		std::array<RhythmGate, 12> gates_{};
+		std::array<RhythmGate, 20> gates_{};
 		std::array<DroneTunnel, 6> tunnels_{};
 		std::array<ChoiceGroup, 8> choiceGroups_{};
+		std::array<ChordGateSequenceState, 6> gateSequences_{};
 		std::array<HazardShard, 64> shards_{};
 		std::array<HarmonicCore, 16> cores_{};
+		std::array<PulseMine, 12> mines_{};
+		std::array<PowerUpPickup, 8> powerUps_{};
 		std::array<DashAfterimage, 12> afterimages_{};
 	};
 
