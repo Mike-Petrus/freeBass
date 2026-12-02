@@ -2,6 +2,7 @@
 
 #include "music_core/chords.h"
 #include "music_core/clock.h"
+#include "music_core/genre_library.h"
 #include "music_core/pitch.h"
 #include "music_core/rhythm.h"
 

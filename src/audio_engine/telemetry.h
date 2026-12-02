@@ -40,6 +40,9 @@ namespace audio {
 		uint8_t breakdownPhase = 0;
 		float breakdownProgress = 0.0f;
 		uint8_t trackSection = 0;
+		uint8_t activeGenre = 0;
+		uint8_t activeChordProgLength = 4;
+		uint8_t activeChordIndex = 0;
 		double bpm = 132.0;
 		std::array<float, 256> waveform{};
 		std::array<float, 32> spectrum{};

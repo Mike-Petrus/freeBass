@@ -33,6 +33,7 @@ namespace game {
 		int chordDegree_ = 0;
 		size_t drumPresetIndex_ = 3; // EuclideanTechno
 		size_t scaleIndex_ = 2;      // Phrygian
+		size_t genreIndex_ = 0;      // DarkTechno
 	};
 
 } // namespace game

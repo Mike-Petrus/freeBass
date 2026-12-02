@@ -494,12 +494,128 @@ namespace {
 		snap.breakdownPhase = audio::kBreakdownPhaseDrop;
 		snap.breakdownProgress = 0.625f;
 		snap.trackSection = 3u;
+		snap.activeGenre = static_cast<uint8_t>(music::GenreId::GrooveMetal);
+		snap.activeChordProgLength = 3u;
+		snap.activeChordIndex = 2u;
 		tb.Publish(snap);
 
 		const audio::AudioTelemetry readBack = tb.Read();
 		CHECK(readBack.breakdownPhase == audio::kBreakdownPhaseDrop);
 		CHECK(std::abs(readBack.breakdownProgress - 0.625f) < 1e-5f);
 		CHECK(readBack.trackSection == 3u);
+		CHECK(readBack.activeGenre == static_cast<uint8_t>(music::GenreId::GrooveMetal));
+		CHECK(readBack.activeChordProgLength == 3u);
+		CHECK(readBack.activeChordIndex == 2u);
+	}
+
+	void TestAllGenresRenderSections(int& failures) {
+		constexpr int kSampleRate = 44100;
+		constexpr uint32_t kChunkFrames = 256;
+		constexpr uint32_t kOneSecondFrames = 44100;
+
+		const std::array<music::GenreId, music::kGenreCount> genres = {
+			music::GenreId::DarkTechno,
+			music::GenreId::MelodicHouse,
+			music::GenreId::Dubstep,
+			music::GenreId::GrooveMetal
+		};
+
+		const std::array<music::SongSection, 3> targetSections = {
+			music::SongSection::MainGroove,
+			music::SongSection::BreakdownTension,
+			music::SongSection::BreakdownDrop
+		};
+
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+		std::array<music::StepEvent, 16> stepEvents{};
+
+		for (music::GenreId genre : genres) {
+			const music::GenrePack& pack = music::GetGenrePack(genre);
+
+			for (music::SongSection secId : targetSections) {
+				const music::SectionArrangement& sec = pack.Section(secId);
+
+				audio::DspSynth synth(kSampleRate);
+				synth.ApplyGenreProfile(genre);
+				synth.SetIntensityLayer(3u, true);
+				synth.SetSectionFilterOpenness(sec.filterOpenness);
+				synth.SetDoubleBassKickMode(
+					genre == music::GenreId::GrooveMetal && secId == music::SongSection::BreakdownDrop);
+
+				if (secId == music::SongSection::BreakdownTension ||
+					secId == music::SongSection::BreakdownDrop) {
+					synth.TriggerBreakdown();
+					if (secId == music::SongSection::BreakdownDrop) {
+						// Advance past tension phase into BreakdownDrop
+						while (synth.BreakdownPhase() == audio::kBreakdownPhaseTension) {
+							synth.Render(stereoBuf.data(), kChunkFrames);
+						}
+						CHECK(synth.BreakdownPhase() == audio::kBreakdownPhaseDrop);
+					}
+				}
+
+				music::BpmClock clock(static_cast<double>(kSampleRate), pack.bpm);
+				double sumSq = 0.0;
+
+				for (uint32_t rendered = 0; rendered < kOneSecondFrames; rendered += kChunkFrames) {
+					const uint32_t frames = std::min(kChunkFrames, kOneSecondFrames - rendered);
+					const size_t stepCount = clock.Advance(frames, stepEvents);
+
+					for (size_t s = 0; s < stepCount; ++s) {
+						const uint8_t stepInBar = stepEvents[s].stepInBar;
+						const uint32_t patStep = static_cast<uint32_t>((stepEvents[s].bar & 1u) * 16u + stepInBar);
+						const int8_t chordDeg = sec.progression.DegreeAt(stepEvents[s].bar);
+
+						std::array<music::DrumHit, music::kMaxDrumTracks> hits{};
+						const size_t hitCount = sec.drums.CollectStepHits(stepInBar, hits);
+						for (size_t h = 0; h < hitCount; ++h) {
+							synth.TriggerDrum(hits[h].note, hits[h].velocity);
+						}
+
+						const music::NoteStep& bassStep = sec.bass.StepAt(patStep);
+						if (bassStep.velocity > 0u) {
+							const uint8_t midi = music::DegreeToMidi(
+								pack.defaultKey,
+								static_cast<int>(chordDeg) + static_cast<int>(bassStep.scaleDegree),
+								2 + static_cast<int>(bassStep.octaveOffset));
+							synth.NoteOnBassEx(midi, bassStep.velocity, bassStep.accent, bassStep.palmMute, bassStep.wobbleRate);
+						}
+
+						const music::NoteStep& leadStep = sec.lead.StepAt(patStep);
+						if (leadStep.velocity > 0u) {
+							const uint8_t midi = music::DegreeToMidi(
+								pack.defaultKey,
+								static_cast<int>(chordDeg) + static_cast<int>(leadStep.scaleDegree),
+								4 + static_cast<int>(leadStep.octaveOffset));
+							synth.NoteOn(1u, midi, leadStep.velocity);
+						}
+
+						if (stepInBar == 0u) {
+							const music::Chord chord = music::SpreadVoicing(
+								music::BuildDiatonicChord(pack.defaultKey, chordDeg, 3, true));
+							for (uint8_t c = 0; c < chord.count; ++c) {
+								synth.NoteOn(2u, chord.notes[c], 86u);
+							}
+						}
+					}
+
+					synth.Render(stereoBuf.data(), frames);
+
+					for (uint32_t i = 0; i < frames; ++i) {
+						const float l = stereoBuf[i * 2u];
+						const float r = stereoBuf[i * 2u + 1u];
+						CHECK(std::isfinite(l) && std::isfinite(r));
+						CHECK(l >= -1.0f && l <= 1.0f);
+						CHECK(r >= -1.0f && r <= 1.0f);
+						const float mono = 0.5f * (l + r);
+						sumSq += static_cast<double>(mono * mono);
+					}
+				}
+
+				const float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(kOneSecondFrames)));
+				CHECK(rms > 0.01f);
+			}
+		}
 	}
 
 } // namespace
@@ -517,6 +633,7 @@ int main() {
 	TestDspSynthDroneVoice(failures);
 	TestDspSynthBreakdownSequence(failures);
 	TestTelemetryBreakdownAndSectionFields(failures);
+	TestAllGenresRenderSections(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

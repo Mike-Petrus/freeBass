@@ -31,7 +31,10 @@ namespace audio {
 		TriggerQuantizedArpBurst,
 		SetDroneState,
 		TriggerTrackEvolution,
-		TriggerBreakdown
+		TriggerBreakdown,
+		SetGenre,
+		SetArpMotif,
+		TriggerGenreFill
 	};
 
 	struct AudioCommand {
@@ -98,6 +101,9 @@ namespace audio {
 		void SetDroneState(bool active, int chordDegree, float swellTarget) noexcept;
 		void TriggerTrackEvolution(uint8_t sectionIndex) noexcept;
 		void TriggerBreakdown() noexcept;
+		void SetGenre(music::GenreId genre) noexcept;
+		void SetArpMotif(uint8_t motifIndex) noexcept;
+		void TriggerGenreFill() noexcept;
 		void SetTsfMixGain(float gain) noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,
@@ -147,8 +153,15 @@ namespace audio {
 		void ExecutePendingEvent(const PendingEvent& ev, bool hasStepAtCursor) noexcept;
 		void HandleStepEvent(const music::StepEvent& step) noexcept;
 		void TriggerNote(uint8_t channel, uint8_t midiNote, uint8_t velocity, uint32_t durationSamples) noexcept;
+		void TriggerBassNote(uint8_t midiNote,
+							 uint8_t velocity,
+							 uint32_t durationSamples,
+							 bool accent,
+							 bool palmMute,
+							 music::WobbleRate wobbleRate) noexcept;
 		void StopAllActiveNotes() noexcept;
 		void RebuildArpChord() noexcept;
+		const music::ChordProgression& ActiveProgression() const noexcept;
 		uint32_t DurationFromSixteenths(double sixteenths) const noexcept;
 		void PublishTelemetry(const float* stereoSamples, uint32_t frameCount) noexcept;
 
@@ -174,6 +187,14 @@ namespace audio {
 		uint8_t intensityLayer_ = 0;
 		uint8_t arpRemainingSteps_ = 0;
 		uint8_t trackSection_ = 0;
+		music::GenreId activeGenre_ = music::GenreId::DarkTechno;
+		music::SongSection activeSection_ = music::SongSection::MainGroove;
+		uint8_t activeArpMotifIndex_ = 0;
+		uint8_t activeFillIndex_ = 0;
+		uint8_t activeChordIndex_ = 0;
+		uint32_t chordBarCounter_ = 0;
+		uint8_t prevBreakdownPhase_ = kBreakdownPhaseNone;
+		bool customDrumPresetOverride_ = false;
 		bool fillPendingOnNextBar_ = false;
 		bool fillActiveThisBar_ = false;
 		uint32_t sectionBarStep_ = 0;

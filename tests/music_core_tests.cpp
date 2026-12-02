@@ -534,6 +534,190 @@ namespace {
 		CHECK(qEarly.QuantizeNext(GridDivision::Quarter, 10) == 30);
 	}
 
+	bool DrumKitsEqual(const music::DrumKitPattern& a, const music::DrumKitPattern& b) noexcept {
+		if (a.trackCount != b.trackCount) {
+			return false;
+		}
+		for (uint8_t t = 0; t < a.trackCount; ++t) {
+			if (a.tracks[t].note != b.tracks[t].note ||
+				a.tracks[t].pattern.EffectiveLength() != b.tracks[t].pattern.EffectiveLength()) {
+				return false;
+			}
+			for (uint8_t s = 0; s < a.tracks[t].pattern.EffectiveLength(); ++s) {
+				if (a.tracks[t].pattern.VelocityAt(s) != b.tracks[t].pattern.VelocityAt(s)) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	bool MelodicPatternsEqual(const music::MelodicPattern& a, const music::MelodicPattern& b) noexcept {
+		if (a.EffectiveLength() != b.EffectiveLength()) {
+			return false;
+		}
+		for (uint8_t i = 0; i < a.EffectiveLength(); ++i) {
+			const music::NoteStep& sa = a.steps[i];
+			const music::NoteStep& sb = b.steps[i];
+			if (sa.scaleDegree != sb.scaleDegree ||
+				sa.octaveOffset != sb.octaveOffset ||
+				sa.velocity != sb.velocity ||
+				sa.gateSixteenths != sb.gateSixteenths ||
+				sa.accent != sb.accent ||
+				sa.palmMute != sb.palmMute ||
+				sa.wobbleRate != sb.wobbleRate) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	uint8_t CountDrumNoteHits(const music::DrumKitPattern& kit, uint8_t targetNote) noexcept {
+		uint8_t count = 0u;
+		std::array<music::DrumHit, music::kMaxDrumTracks> hits{};
+		for (uint32_t s = 0; s < 16; ++s) {
+			const size_t n = kit.CollectStepHits(s, hits);
+			for (size_t i = 0; i < n; ++i) {
+				if (hits[i].note == targetNote && hits[i].velocity > 0u) {
+					++count;
+				}
+			}
+		}
+		return count;
+	}
+
+	void TestGenreLibrary(int& failures) {
+		using namespace music;
+
+		CHECK(kGenreCount == 4u);
+		CHECK(kSectionCount == 5u);
+		CHECK(kArpMotifCount == 4u);
+		CHECK(kGenreFillCount == 2u);
+
+		const std::array<GenreId, kGenreCount> genres = {
+			GenreId::DarkTechno,
+			GenreId::MelodicHouse,
+			GenreId::Dubstep,
+			GenreId::GrooveMetal
+		};
+
+		const std::array<SongSection, kSectionCount> allSections = {
+			SongSection::MainGroove,
+			SongSection::EvolutionA,
+			SongSection::EvolutionB,
+			SongSection::BreakdownTension,
+			SongSection::BreakdownDrop
+		};
+
+		for (size_t gIdx = 0; gIdx < genres.size(); ++gIdx) {
+			const GenreId g = genres[gIdx];
+			CHECK(GenreFromIndex(gIdx) == g);
+
+			const GenrePack& pack = GetGenrePack(g);
+			CHECK(pack.id == g);
+			CHECK(pack.name != nullptr && pack.name[0] != '\0');
+			CHECK(GenreName(g) == pack.name);
+			CHECK(pack.bpm >= 80.0 && pack.bpm <= 180.0);
+			CHECK(pack.breakdownTensionBars >= 2u && pack.breakdownTensionBars <= 4u);
+			CHECK(pack.breakdownDropBars == 6u);
+
+			// Verify all 5 sections are valid and non-empty
+			for (SongSection secId : allSections) {
+				const SectionArrangement& sec = pack.Section(secId);
+				CHECK(sec.progression.length >= 2u && sec.progression.length <= 8u);
+				CHECK(sec.progression.barsPerChord >= 1u);
+				CHECK(sec.filterOpenness >= 0.0f && sec.filterOpenness <= 1.0f);
+
+				CHECK(sec.drums.trackCount > 0u && sec.drums.trackCount <= kMaxDrumTracks);
+				uint32_t totalDrumHits = 0u;
+				std::array<DrumHit, kMaxDrumTracks> hits{};
+				for (uint32_t s = 0; s < 16u; ++s) {
+					const size_t n = sec.drums.CollectStepHits(s, hits);
+					for (size_t i = 0; i < n; ++i) {
+						CHECK(hits[i].velocity >= 1u && hits[i].velocity <= 127u);
+						++totalDrumHits;
+					}
+				}
+				CHECK(totalDrumHits > 0u);
+
+				auto checkMelodic = [&](const MelodicPattern& pat) {
+					CHECK(pat.length == 16u || pat.length == 32u);
+					CHECK(pat.EffectiveLength() == pat.length);
+					CHECK(pat.ActiveNoteCount() > 0u);
+					for (uint8_t i = 0; i < pat.length; ++i) {
+						const NoteStep& ns = pat.steps[i];
+						if (ns.velocity > 0u) {
+							CHECK(ns.velocity <= 127u);
+							CHECK(ns.gateSixteenths >= 1u && ns.gateSixteenths <= 16u);
+						}
+					}
+				};
+
+				checkMelodic(sec.bass);
+				checkMelodic(sec.lead);
+			}
+
+			// Verify MainGroove, BreakdownTension, and BreakdownDrop have distinct patterns
+			const SectionArrangement& mainSec = pack.Section(SongSection::MainGroove);
+			const SectionArrangement& tensSec = pack.Section(SongSection::BreakdownTension);
+			const SectionArrangement& dropSec = pack.Section(SongSection::BreakdownDrop);
+			CHECK(!DrumKitsEqual(mainSec.drums, tensSec.drums));
+			CHECK(!DrumKitsEqual(tensSec.drums, dropSec.drums));
+			CHECK(!MelodicPatternsEqual(mainSec.bass, tensSec.bass));
+			CHECK(!MelodicPatternsEqual(tensSec.bass, dropSec.bass));
+
+			// Verify 4 distinct valid arp motifs
+			for (size_t a = 0; a < kArpMotifCount; ++a) {
+				CHECK(pack.arpMotifs[a].length == 16u || pack.arpMotifs[a].length == 32u);
+				CHECK(pack.arpMotifs[a].ActiveNoteCount() >= 4u);
+				for (size_t b = a + 1; b < kArpMotifCount; ++b) {
+					CHECK(!MelodicPatternsEqual(pack.arpMotifs[a], pack.arpMotifs[b]));
+				}
+			}
+
+			// Verify 2 distinct valid 1-bar genre fills
+			for (size_t f = 0; f < kGenreFillCount; ++f) {
+				CHECK(pack.fills[f].drums.trackCount > 0u);
+				CHECK(pack.fills[f].riff.ActiveNoteCount() > 0u);
+			}
+			CHECK(!DrumKitsEqual(pack.fills[0].drums, pack.fills[1].drums));
+		}
+
+		// Genre-specific musical trait checks
+		const GenrePack& techno = GetGenrePack(GenreId::DarkTechno);
+		CHECK(CountDrumNoteHits(techno.Section(SongSection::BreakdownTension).drums, kKick) == 0u);
+		CHECK(CountDrumNoteHits(techno.Section(SongSection::BreakdownDrop).drums, kKick) >= 4u);
+
+		const GenrePack& house = GetGenrePack(GenreId::MelodicHouse);
+		CHECK(house.Section(SongSection::MainGroove).progression.length == 4u);
+		CHECK(CountDrumNoteHits(house.Section(SongSection::BreakdownTension).drums, kKick) == 0u);
+
+		const GenrePack& dubstep = GetGenrePack(GenreId::Dubstep);
+		CHECK(dubstep.Section(SongSection::MainGroove).halfTimeFeel);
+		CHECK(dubstep.Section(SongSection::BreakdownDrop).halfTimeFeel);
+		bool hasWobbleRate = false;
+		const MelodicPattern& dubDropBass = dubstep.Section(SongSection::BreakdownDrop).bass;
+		for (uint8_t i = 0; i < dubDropBass.EffectiveLength(); ++i) {
+			if (dubDropBass.steps[i].velocity > 0u && dubDropBass.steps[i].wobbleRate != WobbleRate::None) {
+				hasWobbleRate = true;
+			}
+		}
+		CHECK(hasWobbleRate);
+
+		const GenrePack& metal = GetGenrePack(GenreId::GrooveMetal);
+		CHECK(metal.Section(SongSection::BreakdownTension).halfTimeFeel);
+		CHECK(CountDrumNoteHits(metal.Section(SongSection::BreakdownTension).drums, kKick) >= 4u);
+		CHECK(CountDrumNoteHits(metal.Section(SongSection::BreakdownDrop).drums, kKick) == 16u);
+		bool hasPalmMute = false;
+		const MelodicPattern& metalMainRiff = metal.Section(SongSection::MainGroove).bass;
+		for (uint8_t i = 0; i < metalMainRiff.EffectiveLength(); ++i) {
+			if (metalMainRiff.steps[i].velocity > 0u && metalMainRiff.steps[i].palmMute) {
+				hasPalmMute = true;
+			}
+		}
+		CHECK(hasPalmMute);
+	}
+
 } // namespace
 
 int main() {
@@ -544,6 +728,7 @@ int main() {
 	TestChordsAndArpeggiator(failures);
 	TestRhythmAndPresets(failures);
 	TestBpmClockAndQuantizer(failures);
+	TestGenreLibrary(failures);
 
 	if (failures == 0) {
 		std::cout << "music_core_tests: all checks passed.\n";

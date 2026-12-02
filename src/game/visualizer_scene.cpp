@@ -92,6 +92,24 @@ namespace game {
 			}
 			break;
 
+		case SDLK_G:
+			if (!isRepeat) {
+				genreIndex_ = (genreIndex_ + 1u) % music::kGenreCount;
+				const music::GenreId nextGenre = music::GenreFromIndex(genreIndex_);
+				const music::GenrePack& pack = music::GetGenrePack(nextGenre);
+				bpm_ = pack.bpm;
+				chordDegree_ = pack.Section(music::SongSection::MainGroove).progression.DegreeAt(0);
+				audio_.SetGenre(nextGenre);
+				arena_.SetActiveGenre(nextGenre, vfx_);
+			}
+			break;
+
+		case SDLK_B:
+			if (!isRepeat) {
+				arena_.TriggerTestBreakdown(vfx_);
+			}
+			break;
+
 		default:
 			break;
 		}

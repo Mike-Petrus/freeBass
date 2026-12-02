@@ -34,6 +34,8 @@ namespace game {
 		void SetChordDegree(int degree) noexcept { chordDegree_ = degree; }
 		int ChordDegree() const noexcept { return chordDegree_; }
 		void SetBpm(double bpm) noexcept { bpm_ = bpm; }
+		void SetActiveGenre(music::GenreId genre, VfxRenderer& vfx) noexcept;
+		void TriggerTestBreakdown(VfxRenderer& vfx) noexcept;
 
 		float PlayerX() const noexcept { return playerX_; }
 		float PlayerY() const noexcept { return playerY_; }
@@ -164,6 +166,7 @@ namespace game {
 		void RenderHud(Framebuffer& fb, const VfxRenderer& vfx, const audio::AudioTelemetry& telemetry, float elapsedSeconds) const noexcept;
 
 		audio::AudioEngine& audio_;
+		music::GenreId activeGenre_ = music::GenreId::DarkTechno;
 		music::Key activeKey_{ music::PitchClass::D, music::ScaleType::Phrygian };
 		int chordDegree_ = 0;
 		double bpm_ = 132.0;

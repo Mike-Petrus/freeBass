@@ -61,6 +61,39 @@ namespace game {
 		SyncAudioLayer();
 	}
 
+	void ArenaGame::SetActiveGenre(music::GenreId genre, VfxRenderer& vfx) noexcept {
+		activeGenre_ = genre;
+		const music::GenrePack& pack = music::GetGenrePack(genre);
+		activeKey_ = pack.defaultKey;
+		bpm_ = pack.bpm;
+		chordDegree_ = pack.Section(music::SongSection::MainGroove).progression.DegreeAt(0);
+
+		progression_.inBreakdown = false;
+		breakdownSeenInTelemetry_ = false;
+		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
+		breakdownFallbackBeats_ = 0.0;
+		vfx.SetBreakdownVisualBoost(false);
+		vfx.TriggerRailFlash(0x48F8FFFFu, 0.75f);
+		ShowBanner(pack.name, 0x48F8FFFFu, 1.8f);
+	}
+
+	void ArenaGame::TriggerTestBreakdown(VfxRenderer& vfx) noexcept {
+		if (gameOver_) {
+			audio_.TriggerBreakdown();
+			return;
+		}
+		if (!progression_.inBreakdown) {
+			StartBreakdownRound(vfx);
+		} else {
+			breakdownSeenInTelemetry_ = false;
+			lastBreakdownPhase_ = audio::kBreakdownPhaseTension;
+			breakdownFallbackBeats_ = 0.0;
+			audio_.TriggerBreakdown();
+			vfx.TriggerRailFlash(0xFFE058FFu, 0.9f);
+			ShowBanner("20X BREAKDOWN", 0xFFE058FFu, 2.0f);
+		}
+	}
+
 	void ArenaGame::Reset(VfxRenderer& vfx) noexcept {
 		playerX_ = 0.0f;
 		playerY_ = -4.8f;
@@ -399,6 +432,11 @@ namespace game {
 
 		// Sync 20x Breakdown phase transitions with AudioTelemetry (or BPM fallback when offline)
 		if (progression_.inBreakdown) {
+			const music::GenrePack& bdPack = music::GetGenrePack(
+				audio_.IsAudioReady() ? music::GenreFromIndex(telemetry.activeGenre) : activeGenre_);
+			const double tensionBeats = static_cast<double>(bdPack.breakdownTensionBars) * 4.0;
+			const double totalBeats = tensionBeats + static_cast<double>(bdPack.breakdownDropBars) * 4.0;
+
 			breakdownFallbackBeats_ += effectiveBpm * (static_cast<double>(clampedDt) / 60.0);
 			if (audio_.IsAudioReady()) {
 				if (telemetry.breakdownPhase != audio::kBreakdownPhaseNone) {
@@ -411,18 +449,18 @@ namespace game {
 					ShowBanner("20X DROP!", 0xFFE058FFu, 1.8f);
 				}
 				if ((breakdownSeenInTelemetry_ && telemetry.breakdownPhase == audio::kBreakdownPhaseNone) ||
-					(!breakdownSeenInTelemetry_ && breakdownFallbackBeats_ >= 34.0)) {
+					(!breakdownSeenInTelemetry_ && breakdownFallbackBeats_ >= (totalBeats + 2.0))) {
 					FinishBreakdownRound(vfx);
 				} else if (telemetry.breakdownPhase != audio::kBreakdownPhaseNone) {
 					lastBreakdownPhase_ = telemetry.breakdownPhase;
 				}
 			} else {
-				if (lastBreakdownPhase_ == audio::kBreakdownPhaseTension && breakdownFallbackBeats_ >= 8.0) {
+				if (lastBreakdownPhase_ == audio::kBreakdownPhaseTension && breakdownFallbackBeats_ >= tensionBeats) {
 					lastBreakdownPhase_ = audio::kBreakdownPhaseDrop;
 					vfx.TriggerRailFlash(0xFFE058FFu, 1.0f);
 					vfx.SpawnShockwave(0.0f, 0.0f, 0xFFE058FFu);
 					ShowBanner("20X DROP!", 0xFFE058FFu, 1.8f);
-				} else if (breakdownFallbackBeats_ >= 32.0) {
+				} else if (breakdownFallbackBeats_ >= totalBeats) {
 					FinishBreakdownRound(vfx);
 				}
 			}
@@ -1568,11 +1606,15 @@ namespace game {
 			uint32_t barCol = 0xFFD850FFu;
 
 			if (progression_.inBreakdown) {
+				const music::GenrePack& bdPack = music::GetGenrePack(
+					audio_.IsAudioReady() ? music::GenreFromIndex(telemetry.activeGenre) : activeGenre_);
+				const double tensionBeats = static_cast<double>(bdPack.breakdownTensionBars) * 4.0;
+				const double dropBeats = static_cast<double>(bdPack.breakdownDropBars) * 4.0;
 				const float p = audio_.IsAudioReady()
 					? telemetry.breakdownProgress
 					: static_cast<float>(lastBreakdownPhase_ == audio::kBreakdownPhaseTension
-						? (breakdownFallbackBeats_ / 8.0)
-						: ((breakdownFallbackBeats_ - 8.0) / 24.0));
+						? (breakdownFallbackBeats_ / std::max(1.0, tensionBeats))
+						: ((breakdownFallbackBeats_ - tensionBeats) / std::max(1.0, dropBeats)));
 				fillFrac = std::clamp(p, 0.0f, 1.0f);
 				barCol = (lastBreakdownPhase_ == audio::kBreakdownPhaseTension) ? 0xFF58D8FFu : 0xFFE058FFu;
 				std::snprintf(buf.data(), buf.size(), "%s", (lastBreakdownPhase_ == audio::kBreakdownPhaseTension) ? "RISER" : "20X DROP");
@@ -1590,7 +1632,12 @@ namespace game {
 			DrawPixelTextShadowed(fb, bx - lblW - 6, by, buf.data(), 1, barCol, false);
 		}
 
-		// Subtle Wing Mode badge in bottom-right margin
+		// Subtle active Genre readout in bottom-left margin & Wing Mode badge in bottom-right margin
+		const music::GenreId displayGenre = audio_.IsAudioReady()
+			? music::GenreFromIndex(telemetry.activeGenre)
+			: activeGenre_;
+		DrawPixelTextShadowed(fb, 14, fb.Height() - 18, music::GenreName(displayGenre), 1, pal.peak, false);
+
 		std::snprintf(buf.data(), buf.size(), "V:%s", WingModeName(vfx.CurrentWingMode()));
 		const int modeW = MeasurePixelTextWidth(buf.data(), 1);
 		DrawPixelTextShadowed(fb, std::max(lane.right + 12, fb.Width() - 14 - modeW), fb.Height() - 18, buf.data(), 1, pal.peak, false);

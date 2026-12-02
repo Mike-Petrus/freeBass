@@ -2,6 +2,7 @@
 
 #include "audio_engine/telemetry.h"
 #include "music_core/chords.h"
+#include "music_core/genre_library.h"
 #include "music_core/pitch.h"
 #include "music_core/rhythm.h"
 
@@ -12,13 +13,24 @@
 
 namespace audio {
 
-	// Declarative sound-design profile allowing Phase 3C styles (Dark Techno,
+	enum class BassSynthMode : uint8_t {
+		AcidSub = 0,
+		MelodicSub,
+		DubstepWobble,
+		MetalGuitarRiff
+	};
+
+	// Declarative sound-design profile allowing Phase 4A styles (Dark Techno,
 	// Melodic House, Dubstep, Groove-Metal) to configure the DSP engine cleanly.
 	struct StyleSoundProfile {
 		// Musical defaults
+		music::GenreId genreId = music::GenreId::DarkTechno;
 		double defaultBpm = 132.0;
 		music::Key defaultKey{ music::PitchClass::D, music::ScaleType::Phrygian };
 		music::DrumPreset defaultDrumPreset = music::DrumPreset::EuclideanTechno;
+		BassSynthMode bassMode = BassSynthMode::AcidSub;
+		bool doubleBassKickMode = false;
+		bool metalBreakdownMode = false;
 
 		// Kick voice
 		float kickStartHz = 165.0f;
@@ -29,10 +41,14 @@ namespace audio {
 		float kickDrive = 1.65f;
 		float kickLevel = 0.92f;
 
-		// Snare / Clap / Hats
+		// Snare / Clap / Hats / Cymbals
 		float snareClapLevel = 0.56f;
+		float snareBodyHz = 140.0f;
+		float snareDecaySec = 0.075f;
 		float hatLevel = 0.34f;
 		float hatHpHz = 7200.0f;
+		float cymbalDecaySec = 0.36f;
+		float cymbalLevel = 0.42f;
 
 		// Acid / Sub Bass (monophonic channel 0)
 		float bassSubMix = 0.62f;
@@ -46,6 +62,20 @@ namespace audio {
 		float bassResonance = 0.58f;
 		float bassDrive = 2.10f;
 		float bassLevel = 0.68f;
+
+		// Dubstep Wobble Bass Voice
+		float wobbleDepthHz = 2800.0f;
+		float wobbleResonance = 0.72f;
+		float wobbleFmAmount = 0.42f;
+		float wobbleGritDrive = 3.0f;
+
+		// Groove-Metal Distorted Guitar Riff Voice
+		float guitarDrive = 6.2f;
+		float guitarCabLowHz = 125.0f;
+		float guitarCabHighHz = 3650.0f;
+		float guitarPalmMuteDecaySec = 0.068f;
+		float guitarOpenDecaySec = 0.48f;
+		float guitarLevel = 0.64f;
 
 		// Polyphonic Detuned Supersaw / Dark Pluck (channels 1 & 2)
 		float polyDetuneCents = 14.0f;
@@ -70,6 +100,7 @@ namespace audio {
 	};
 
 	StyleSoundProfile MakeDarkTechnoProfile() noexcept;
+	StyleSoundProfile MakeGenreProfile(music::GenreId genre) noexcept;
 
 	// Allocation-free (during Render/control calls) pure-C++ stereo DSP synthesizer.
 	// Note: DelayBuffer is allocated once in the constructor to avoid stack overflow.
@@ -88,13 +119,22 @@ namespace audio {
 
 		void Reset() noexcept;
 		void SetProfile(const StyleSoundProfile& profile) noexcept;
+		void ApplyGenreProfile(music::GenreId genre) noexcept;
 		const StyleSoundProfile& Profile() const noexcept { return profile_; }
 
 		void SetBpm(double bpm) noexcept;
 		void SetIntensityLayer(uint8_t layer, bool snapSmoothing = false) noexcept;
+		void SetSectionFilterOpenness(float openness) noexcept;
+		void SetDoubleBassKickMode(bool enabled) noexcept;
+		void SetBreakdownBars(uint8_t tensionBars, uint8_t dropBars) noexcept;
 
 		void TriggerDrum(uint8_t gmNote, uint8_t velocity) noexcept;
 		void NoteOn(uint8_t channel, uint8_t midiNote, uint8_t velocity) noexcept;
+		void NoteOnBassEx(uint8_t midiNote,
+						  uint8_t velocity,
+						  bool accent,
+						  bool palmMute,
+						  music::WobbleRate wobbleRate) noexcept;
 		void NoteOff(uint8_t channel, uint8_t midiNote) noexcept;
 		void AllNotesOff() noexcept;
 		void TriggerDashWhoosh(bool onBeat) noexcept;
@@ -156,6 +196,17 @@ namespace audio {
 			SvfFilter hpFilter{};
 		};
 
+		struct CymbalVoice {
+			bool active = false;
+			bool isRide = false;
+			float env = 0.0f;
+			float decayCoeff = 0.99f;
+			float velocity = 1.0f;
+			std::array<float, 6> metalPhases{};
+			SvfFilter bpFilter{};
+			SvfFilter hpFilter{};
+		};
+
 		struct DashWhooshVoice {
 			bool active = false;
 			bool onBeat = false;
@@ -172,11 +223,25 @@ namespace audio {
 			float targetFreqHz = 73.42f;
 			float subPhase = 0.0f;
 			float oscPhase = 0.0f;
+			float osc2Phase = 0.0f;
+			float fmPhase = 0.0f;
+			float fifthPhase = 0.0f;
+			float octPhase = 0.0f;
+			float detuneRootPhase = 0.0f;
+			float wobbleLfoPhase = 0.0f;
+			float pickTransientEnv = 0.0f;
 			float ampEnv = 0.0f;
 			float filterEnv = 0.0f;
 			float accent = 0.0f;
 			float velocity = 1.0f;
+			bool palmMute = false;
+			music::WobbleRate wobbleRate = music::WobbleRate::None;
 			SvfFilter svf{};
+			SvfFilter preHpf{};
+			SvfFilter cabHpfL{};
+			SvfFilter cabLpfL{};
+			SvfFilter cabHpfR{};
+			SvfFilter cabLpfR{};
 		};
 
 		struct PolyVoice {
@@ -219,6 +284,8 @@ namespace audio {
 			double elapsedBeats = 0.0;
 			double nextRollBeat = 0.0;
 			uint32_t rollStepCount = 0;
+			double tensionBeats = 8.0;
+			double dropBeats = 24.0;
 			SvfFilter riserFilter{};
 		};
 
@@ -226,8 +293,12 @@ namespace audio {
 		float RenderKick() noexcept;
 		float RenderSnareClap() noexcept;
 		float RenderHiHat(HiHatVoice& hat) noexcept;
+		void RenderCymbal(float& outL, float& outR) noexcept;
 		float RenderDashWhoosh() noexcept;
 		float RenderAcidBass(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz = 0.0f) noexcept;
+		void RenderWobbleBass(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz, float& outL, float& outR) noexcept;
+		void RenderMetalGuitar(float layerNorm, bool updateFilterCoeffs, float& outL, float& outR) noexcept;
+		void RenderBassOrRiff(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz, float& outL, float& outR) noexcept;
 		void RenderPolyVoices(float& outDryL, float& outDryR, float& outSendL, float& outSendR, float& outPeakEnv) noexcept;
 		void RenderDroneVoice(float& outDryL, float& outDryR, float& outSendL, float& outSendR, bool updateFilterCoeffs) noexcept;
 		float RenderBreakdownRiser(bool updateFilterCoeffs) noexcept;
@@ -240,6 +311,11 @@ namespace audio {
 		uint8_t targetLayer_ = 0;
 		float smoothedLayer_ = 0.0f;
 		float layerSmoothCoeff_ = 0.0002f;
+		float targetFilterOpenness_ = 0.5f;
+		float smoothedFilterOpenness_ = 0.5f;
+		bool doubleBassKickOverride_ = false;
+		uint8_t breakdownTensionBars_ = 2;
+		uint8_t breakdownDropBars_ = 6;
 
 		StyleSoundProfile profile_{};
 		uint32_t rngState_ = 0x5A17C0DEu;
@@ -250,6 +326,7 @@ namespace audio {
 		SnareClapVoice snareClap_{};
 		HiHatVoice closedHat_{};
 		HiHatVoice openHat_{};
+		CymbalVoice cymbal_{};
 		DashWhooshVoice whoosh_{};
 		AcidBassVoice bass_{};
 		std::array<PolyVoice, kMaxPolyVoices> polyVoices_{};
