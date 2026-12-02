@@ -87,14 +87,17 @@ namespace game {
 		bpm_ = pack.bpm;
 		chordDegree_ = pack.Section(music::SongSection::MainGroove).progression.DegreeAt(0);
 
+		breakdownRoundActive_ = false;
 		progression_.inBreakdown = false;
 		breakdownSeenInTelemetry_ = false;
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
 		breakdownFallbackBeats_ = 0.0;
 		breakdownProgressDisplay_ = 0.0f;
 		vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
-		vfx.TriggerRailFlash(0x48F8FFFFu, 0.75f);
-		ShowBanner(pack.name, 0x48F8FFFFu, 1.8f);
+		vfx.SetPalette(DefaultPaletteForGenre(genre));
+		const ColorPalette cpal = vfx.CurrentColorPalette();
+		vfx.TriggerRailFlash(cpal.primaryRail, 0.75f);
+		ShowBanner(pack.name, cpal.primaryRail, 1.8f);
 	}
 
 	void ArenaGame::TriggerTestBreakdown(VfxRenderer& vfx) noexcept {
@@ -102,7 +105,7 @@ namespace game {
 			audio_.TriggerBreakdown();
 			return;
 		}
-		if (!progression_.inBreakdown) {
+		if (!breakdownRoundActive_) {
 			StartBreakdownRound(vfx);
 		} else {
 			breakdownSeenInTelemetry_ = false;
@@ -111,9 +114,51 @@ namespace game {
 			breakdownProgressDisplay_ = 0.0f;
 			vfx.SetBreakdownState(audio::kBreakdownPhaseTension, 0.0f);
 			audio_.TriggerBreakdown();
-			vfx.TriggerRailFlash(0xFFE058FFu, 0.9f);
-			ShowBanner("BREAKDOWN BUILDUP", 0xFFE058FFu, 2.0f);
+			const ColorPalette cpal = vfx.CurrentColorPalette();
+			vfx.TriggerRailFlash(cpal.primaryRail, 0.9f);
+			ShowBanner("20X BREAKDOWN!", cpal.accentFlash, 2.0f);
 		}
+	}
+
+	void ArenaGame::OnPaletteChanged(VfxRenderer& vfx) noexcept {
+		const ColorPalette cpal = vfx.CurrentColorPalette();
+		vfx.TriggerRailFlash(cpal.primaryRail, 0.85f);
+		vfx.TriggerWingFlashWave(cpal.secondaryGlow);
+		ShowBanner(vfx.CurrentPaletteName(), cpal.primaryRail, 1.4f);
+	}
+
+	int ArenaGame::ActiveBarrierCount() const noexcept {
+		int count = 0;
+		for (const PhaseSweepBarrier& b : barriers_) {
+			if (b.active) {
+				++count;
+			}
+		}
+		return count;
+	}
+
+	void ArenaGame::SpawnPhaseSweepBarrierImmediate(float startY, float warningSec) noexcept {
+		for (PhaseSweepBarrier& b : barriers_) {
+			if (!b.active) {
+				b.y = startY;
+				b.halfThickness = 0.34f;
+				b.warningDuration = std::max(0.0f, warningSec);
+				b.warningTimer = std::max(0.0f, warningSec);
+				b.speedMul = 1.05f;
+				b.shattered = false;
+				b.hitPlayer = false;
+				b.active = true;
+				return;
+			}
+		}
+	}
+
+	void ArenaGame::SpawnBreakdownCoreAt(float x, float y, int hp) noexcept {
+		SpawnTarget(x, y, TargetKind::BreakdownCore, true, std::max(1, hp));
+	}
+
+	void ArenaGame::GrantProgressionForTest(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept {
+		AdvanceProgression(progressPoints, breakdownChargeBonus, vfx);
 	}
 
 	void ArenaGame::Reset(VfxRenderer& vfx) noexcept {
@@ -145,6 +190,7 @@ namespace game {
 		UpdateDroneAudio(false, 0, 0.0f);
 		droneUpdateAccum_ = 0.0f;
 
+		breakdownRoundActive_ = false;
 		breakdownSeenInTelemetry_ = false;
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
 		breakdownFallbackBeats_ = 0.0;
@@ -163,6 +209,9 @@ namespace game {
 		phraseCenterX_ = 0.0f;
 		phraseDir_ = 1.0f;
 		phraseCounter_ = 0;
+		nextPhraseStep_ = 0;
+		phrasesSincePowerUp_ = 0;
+		phrasesSinceBarrier_ = 0;
 		nextChoiceGroupId_ = 1;
 		nextSeqGroupId_ = 1;
 		coreHitMelodyStep_ = 0;
@@ -179,11 +228,13 @@ namespace game {
 		cores_.fill(HarmonicCore{});
 		mines_.fill(PulseMine{});
 		powerUps_.fill(PowerUpPickup{});
+		barriers_.fill(PhaseSweepBarrier{});
 		afterimages_.fill(DashAfterimage{});
 
 		vfx.Particles().Clear();
 		vfx.Camera().SetShake(0.0f, 0.0f);
 		vfx.SetStageAccentPalette(0u);
+		vfx.SetPalette(DefaultPaletteForGenre(activeGenre_));
 		vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
 		SyncAudioLayer();
 	}
@@ -202,6 +253,12 @@ namespace game {
 		if (activeLayer_ != lastSentLayer_) {
 			lastSentLayer_ = activeLayer_;
 			audio_.SetIntensityLayer(activeLayer_);
+		}
+	}
+
+	void ArenaGame::AdvanceProgression(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept {
+		if (progression_.AdvanceMultiplierProgress(progressPoints, breakdownChargeBonus)) {
+			StartBreakdownRound(vfx);
 		}
 	}
 
@@ -271,15 +328,20 @@ namespace game {
 
 	void ArenaGame::HandleGateCompleted(VfxRenderer& vfx, int choiceGroupId) noexcept {
 		MarkChoiceGroupGateTaken(choiceGroupId);
+		if (breakdownRoundActive_ || progression_.inBreakdown) {
+			return;
+		}
 		if (progression_.OnGateCompleted()) {
 			audio_.TriggerTrackEvolution(progression_.trackSection);
 			vfx.SetStageAccentPalette(progression_.trackSection);
-			vfx.TriggerNextWingMode();
-			vfx.SpawnShockwave(0.0f, 0.0f, 0xFF58E8FFu);
-			vfx.SpawnShockwave(playerX_, playerY_, 0xFFD850FFu);
-			vfx.TriggerRailFlash(0xFFFFFFFFu, 1.0f);
-			vfx.TriggerWingFlashWave(0xFFD850FFu);
-			ShowBanner("TRACK EVOLVED", 0xFFD850FFu, 2.0f);
+			vfx.TransitionToNextPalette();
+			vfx.TriggerNextNormalWingMode();
+			const ColorPalette cpal = vfx.CurrentColorPalette();
+			vfx.SpawnShockwave(0.0f, 0.0f, cpal.primaryRail);
+			vfx.SpawnShockwave(playerX_, playerY_, cpal.secondaryGlow);
+			vfx.TriggerRailFlash(cpal.accentFlash, 1.0f);
+			vfx.TriggerWingFlashWave(cpal.secondaryGlow);
+			ShowBanner("TRACK EVOLVED", cpal.primaryRail, 2.0f);
 		}
 	}
 
@@ -324,9 +386,10 @@ namespace game {
 	}
 
 	void ArenaGame::StartBreakdownRound(VfxRenderer& vfx) noexcept {
-		if (progression_.inBreakdown) {
+		if (breakdownRoundActive_) {
 			return;
 		}
+		breakdownRoundActive_ = true;
 		progression_.StartBreakdown();
 		UpdateDroneAudio(false, chordDegree_, 0.0f);
 		audio_.TriggerBreakdown();
@@ -370,20 +433,28 @@ namespace game {
 				c.active = false;
 			}
 		}
+		for (PhaseSweepBarrier& b : barriers_) {
+			if (b.active) {
+				vfx.Particles().SpawnBurst(0.0f, b.y, 24, 2.0f, 9.0f, 0.4f, 0x48F8FFFFu, 1, 3.0f);
+				b.active = false;
+			}
+		}
 
 		vfx.SetBreakdownState(audio::kBreakdownPhaseTension, 0.0f);
-		vfx.SpawnShockwave(0.0f, 0.0f, 0xFF4CD4FFu);
-		vfx.TriggerRailFlash(0xFF4CD4FFu, 0.95f);
-		vfx.TriggerWingFlashWave(0xFF4CD4FFu);
+		const ColorPalette cpal = vfx.CurrentColorPalette();
+		vfx.SpawnShockwave(0.0f, 0.0f, cpal.primaryRail);
+		vfx.TriggerRailFlash(cpal.primaryRail, 0.95f);
+		vfx.TriggerWingFlashWave(cpal.secondaryGlow);
 		shakeTimer_ = 0.30f;
 		shakeMagnitude_ = 0.22f;
-		ShowBanner("BREAKDOWN BUILDUP", 0xFFE058FFu, 2.0f);
+		ShowBanner("20X BREAKDOWN!", cpal.accentFlash, 2.0f);
 	}
 
 	void ArenaGame::FinishBreakdownRound(VfxRenderer& vfx) noexcept {
-		if (!progression_.inBreakdown) {
+		if (!breakdownRoundActive_ && !progression_.inBreakdown) {
 			return;
 		}
+		breakdownRoundActive_ = false;
 		progression_.FinishBreakdown(250);
 		breakdownSeenInTelemetry_ = false;
 		lastBreakdownPhase_ = audio::kBreakdownPhaseNone;
@@ -401,6 +472,9 @@ namespace game {
 				vfx.Particles().SpawnBurst(m.x, m.y, 16, 1.5f, 7.0f, 0.35f, 0xFF9430FFu, 1, 3.2f);
 				m.active = false;
 			}
+		}
+		for (PhaseSweepBarrier& b : barriers_) {
+			b.active = false;
 		}
 
 		vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
@@ -430,9 +504,7 @@ namespace game {
 
 		AddCombo(3);
 		progression_.AddScore(60);
-		if (progression_.AdvanceMultiplierProgress(3 + vaporized, 16.0f + static_cast<float>(vaporized) * 6.0f)) {
-			StartBreakdownRound(vfx);
-		}
+		AdvanceProgression(3 + vaporized, 16.0f + static_cast<float>(vaporized) * 6.0f, vfx);
 		if (vaporized >= 2) {
 			ShowBanner("EMP BLAST!", 0xFF9430FFu, 1.3f);
 		}
@@ -447,7 +519,7 @@ namespace game {
 		if (kind == TargetKind::BreakdownCore) {
 			AddCombo(6);
 			progression_.AddScore(150);
-			const bool meterTriggered = progression_.AdvanceMultiplierProgress(5, 100.0f);
+			progression_.AdvanceMultiplierProgress(5, 100.0f);
 			shakeTimer_ = 0.28f;
 			shakeMagnitude_ = 0.25f;
 			vfx.Particles().SpawnBurst(tx, ty, 84, 2.5f, 14.5f, 0.90f, 0x48FFFFFFu, 2, 2.5f);
@@ -455,19 +527,13 @@ namespace game {
 			vfx.SpawnShockwave(tx, ty, 0xFFE058FFu);
 			vfx.TriggerRailFlash(0xFFE058FFu, 0.95f);
 			vfx.TriggerWingFlashWave(0xFFE058FFu);
-			chordDegree_ = (chordDegree_ + 1) % 6;
-			audio_.SetChordDegree(chordDegree_);
-			audio_.TriggerQuantizedArpBurst(8, music::GridDivision::Sixteenth);
-			if (meterTriggered || !progression_.inBreakdown) {
-				StartBreakdownRound(vfx);
-			}
+			StartBreakdownRound(vfx);
 			return;
 		}
 
 		if (kind == TargetKind::ArpPrism) {
 			AddCombo(5);
 			progression_.AddScore(110);
-			const bool meterTriggered = progression_.AdvanceMultiplierProgress(4, 24.0f);
 			shakeTimer_ = 0.22f;
 			shakeMagnitude_ = 0.18f;
 			vfx.Particles().SpawnBurst(tx, ty, 64, 2.5f, 12.5f, 0.80f, 0x28F4FFFFu, 2, 2.6f);
@@ -480,16 +546,13 @@ namespace game {
 			audio_.SetArpMotif(activeArpMotif_);
 			audio_.TriggerQuantizedArpBurst(8, music::GridDivision::Sixteenth);
 			ShowBanner("NEW ARP MELODY", 0xC864FFFFu, 1.6f);
-			if (meterTriggered) {
-				StartBreakdownRound(vfx);
-			}
+			AdvanceProgression(4, 24.0f, vfx);
 			return;
 		}
 
 		if (kind == TargetKind::RiffFillNode) {
 			AddCombo(6);
 			progression_.AddScore(140);
-			const bool meterTriggered = progression_.AdvanceMultiplierProgress(5, 30.0f);
 			shakeTimer_ = 0.30f;
 			shakeMagnitude_ = 0.26f;
 			vfx.Particles().SpawnBurst(tx, ty, 78, 2.5f, 14.0f, 0.86f, 0xFFD850FFu, 2, 2.5f);
@@ -499,22 +562,19 @@ namespace game {
 			vfx.TriggerWingFlashWave(0xFFD850FFu);
 
 			audio_.TriggerGenreFill();
-			for (int i = 0; i < 5; ++i) {
-				const float fanVx = -2.2f + static_cast<float>(i) * 1.1f;
+			for (int i = 0; i < 4; ++i) {
+				const float fanVx = -1.8f + static_cast<float>(i) * 1.2f;
 				const int offset = kOrbMelodyOffsets[static_cast<size_t>(orbWavePhase_++) % kOrbMelodyOffsets.size()];
 				SpawnOrb(tx, ty, fanVx, offset, 0, true);
 			}
 			ShowBanner("GENRE FILL!", 0xFFD850FFu, 1.6f);
-			if (meterTriggered) {
-				StartBreakdownRound(vfx);
-			}
+			AdvanceProgression(5, 30.0f, vfx);
 			return;
 		}
 
 		// Standard HarmonicCore
 		AddCombo(6);
 		progression_.AddScore(100);
-		const bool meterTriggered = progression_.AdvanceMultiplierProgress(5, 28.0f);
 		shakeTimer_ = 0.28f;
 		shakeMagnitude_ = 0.25f;
 		vfx.Particles().SpawnBurst(tx, ty, 84, 2.5f, 14.5f, 0.90f, 0x48FFFFFFu, 2, 2.5f);
@@ -525,9 +585,7 @@ namespace game {
 		chordDegree_ = (chordDegree_ + 1) % 6;
 		audio_.SetChordDegree(chordDegree_);
 		audio_.TriggerQuantizedArpBurst(8, music::GridDivision::Sixteenth);
-		if (meterTriggered) {
-			StartBreakdownRound(vfx);
-		}
+		AdvanceProgression(5, 28.0f, vfx);
 	}
 
 	void ArenaGame::AddCombo(int amount) noexcept {
@@ -555,10 +613,11 @@ namespace game {
 			combo_ = 0;
 			activeLayer_ = 0;
 			lastSentLayer_ = 0;
+			breakdownRoundActive_ = false;
 			progression_.OnShieldDamage();
 			progression_.inBreakdown = false;
 			UpdateDroneAudio(false, chordDegree_, 0.0f);
-			vfx.SetBreakdownVisualBoost(false);
+			vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
 			shakeTimer_ = 0.65f;
 			shakeMagnitude_ = 0.55f;
 			vfx.Particles().SpawnBurst(playerX_, playerY_, 220, 2.5f, 15.0f, 1.15f, 0xFF3E6EFFu, 2, 2.2f);
@@ -711,8 +770,8 @@ namespace game {
 			}
 
 			dashBeatSynced_ = onBeat;
-			dashTimer_ = dashBeatSynced_ ? 0.19f : 0.15f;
-			dashCooldown_ = 0.72f;
+			dashTimer_ = dashBeatSynced_ ? 0.22f : 0.18f;
+			dashCooldown_ = kDashCooldownSec;
 			afterimageAccum_ = 0.0f;
 			SpawnAfterimage(playerX_, playerY_, playerAngle_, dashBeatSynced_);
 			audio_.TriggerDashWhoosh(dashBeatSynced_);
@@ -749,6 +808,7 @@ namespace game {
 			playerVy_ *= damp;
 		}
 
+		const float prevPlayerY = playerY_;
 		playerX_ = std::clamp(playerX_ + playerVx_ * clampedDt, -kArenaHalfW + kPlayerMarginX, kArenaHalfW - kPlayerMarginX);
 		playerY_ = std::clamp(playerY_ + playerVy_ * clampedDt, -kArenaHalfH + kPlayerMarginY, kArenaHalfH - kPlayerMarginY);
 
@@ -904,9 +964,7 @@ namespace game {
 						s.active = false;
 						AddCombo(1);
 						progression_.AddScore(15);
-						if (progression_.AdvanceMultiplierProgress(1, 5.0f)) {
-							StartBreakdownRound(vfx);
-						}
+						AdvanceProgression(1, 5.0f, vfx);
 						vfx.Particles().SpawnBurst(s.x, s.y, 32, 2.0f, 9.5f, 0.50f, 0xFF3448FFu, 2, 3.0f);
 						audio_.TriggerQuantizedNote(music::kDrumChannel, music::kRimshot, 64u, 1u, music::GridDivision::Sixteenth);
 					}
@@ -955,9 +1013,7 @@ namespace game {
 				AddCombo(1);
 				progression_.AddScore(orb.isBonusOrb ? 18 : 10);
 				MarkChoiceGroupOrbCollected(orb.choiceGroupId);
-				if (progression_.AdvanceMultiplierProgress(1, 10.0f)) {
-					StartBreakdownRound(vfx);
-				}
+				AdvanceProgression(1, 10.0f, vfx);
 
 				const uint32_t orbBurstCol = orb.isBonusOrb ? 0xFFE058FFu : 0x28F4FFFFu;
 				vfx.Particles().SpawnBurst(orb.x, orb.y, 22, 2.0f, 7.5f, 0.42f, orbBurstCol, 2, 3.4f);
@@ -1063,9 +1119,7 @@ namespace game {
 					gate.missedEvaluated = true;
 					AddCombo(3);
 					progression_.AddScore(45);
-					if (progression_.AdvanceMultiplierProgress(2, 12.0f)) {
-						StartBreakdownRound(vfx);
-					}
+					AdvanceProgression(2, 12.0f, vfx);
 					beatDashFlash_ = std::max(beatDashFlash_, 0.55f);
 					vfx.Particles().SpawnBurst(gate.centerX, playerY_, 42, 2.5f, 11.0f, 0.55f, gate.accentColor, 2, 2.7f);
 					vfx.TriggerRailFlash(gate.accentColor, 0.85f);
@@ -1077,9 +1131,7 @@ namespace game {
 						if (seq->OnGateCleared(gate.seqStepIndex)) {
 							AddCombo(4);
 							progression_.AddScore(110);
-							if (progression_.AdvanceMultiplierProgress(3, 20.0f)) {
-								StartBreakdownRound(vfx);
-							}
+							AdvanceProgression(3, 20.0f, vfx);
 							vfx.SpawnShockwave(playerX_, playerY_, 0xFFD850FFu);
 							vfx.TriggerWingFlashWave(0xFFD850FFu);
 							ShowBanner("CHORD PROGRESSION!", 0xFFD850FFu, 1.6f);
@@ -1165,9 +1217,7 @@ namespace game {
 					t.missedEvaluated = true;
 					AddCombo(5);
 					progression_.AddScore(75);
-					if (progression_.AdvanceMultiplierProgress(4, 22.0f)) {
-						StartBreakdownRound(vfx);
-					}
+					AdvanceProgression(4, 22.0f, vfx);
 					chordDegree_ = t.chordDegree;
 					audio_.SetChordDegree(chordDegree_);
 					audio_.TriggerQuantizedChordStab(chordDegree_, music::GridDivision::Eighth);
@@ -1210,9 +1260,7 @@ namespace game {
 					s.active = false;
 					AddCombo(2);
 					progression_.AddScore(30);
-					if (progression_.AdvanceMultiplierProgress(1, 8.0f)) {
-						StartBreakdownRound(vfx);
-					}
+					AdvanceProgression(1, 8.0f, vfx);
 					vfx.Particles().SpawnBurst(s.x, s.y, 26, 2.5f, 9.0f, 0.45f, 0xFF8844FFu, 2, 3.0f);
 					audio_.TriggerQuantizedNote(music::kDrumChannel, music::kRimshot, 74u, 1u, music::GridDivision::Sixteenth);
 				} else {
@@ -1226,9 +1274,7 @@ namespace game {
 				s.grazed = true;
 				AddCombo(2);
 				progression_.AddScore(25);
-				if (progression_.AdvanceMultiplierProgress(2, 10.0f)) {
-					StartBreakdownRound(vfx);
-				}
+				AdvanceProgression(2, 10.0f, vfx);
 				vfx.Particles().SpawnBurst((playerX_ + s.x) * 0.5f, (playerY_ + s.y) * 0.5f, 20, 2.5f, 8.5f, 0.36f, 0xFFF8E8FFu, 1, 3.8f);
 				audio_.TriggerQuantizedNote(music::kDrumChannel, music::kOpenHat, 86u, 1u, music::GridDivision::Sixteenth);
 			}
@@ -1293,12 +1339,76 @@ namespace game {
 				}
 			}
 		}
+
+		// 11. Update Full-Lane PhaseSweepBarriers (dash invulnerability shatters them cleanly)
+		const ColorPalette cpal = vfx.CurrentColorPalette();
+		for (PhaseSweepBarrier& b : barriers_) {
+			if (!b.active) {
+				continue;
+			}
+			if (b.warningTimer > 0.0f) {
+				b.warningTimer = std::max(0.0f, b.warningTimer - clampedDt);
+				continue;
+			}
+
+			const float prevBarY = b.y;
+			b.y -= scrollSpeed * b.speedMul * clampedDt;
+			if (b.y < kDespawnY) {
+				b.active = false;
+				continue;
+			}
+
+			const BarrierCollisionResult colRes = EvaluatePhaseBarrierCollision(
+				prevPlayerY,
+				playerY_,
+				kPlayerHitRadius,
+				prevBarY,
+				b.y,
+				b.halfThickness,
+				b.IsWarning(),
+				b.shattered,
+				b.hitPlayer,
+				dashTimer_ > 0.0f);
+
+			if (colRes == BarrierCollisionResult::ShatteredByDash) {
+				b.shattered = true;
+				b.active = false;
+				beatDashFlash_ = 0.95f;
+				shakeTimer_ = 0.24f;
+				shakeMagnitude_ = 0.22f;
+
+				// Explosive horizontal curtain of neon pixels spanning the full 3:4 lane
+				constexpr int kCurtainNodes = 14;
+				for (int n = 0; n < kCurtainNodes; ++n) {
+					const float frac = static_cast<float>(n) / static_cast<float>(kCurtainNodes - 1);
+					const float bx = -kArenaHalfW + 0.35f + frac * (2.0f * kArenaHalfW - 0.70f);
+					const uint32_t col = ((n & 1) == 0) ? cpal.primaryRail : cpal.accentFlash;
+					vfx.Particles().SpawnBurst(bx, b.y, 12, 2.5f, 11.5f, 0.56f, col, 2, 2.8f);
+				}
+				vfx.SpawnShockwave(playerX_, playerY_, cpal.accentFlash);
+				vfx.TriggerRailFlash(cpal.accentFlash, 1.0f);
+				vfx.TriggerWingFlashWave(cpal.primaryRail);
+
+				AddCombo(4);
+				progression_.AddScore(85);
+				AdvanceProgression(3, 18.0f, vfx);
+				ShowBanner("PHASE DASH", cpal.accentFlash, 1.4f);
+
+				audio_.TriggerQuantizedNote(music::kDrumChannel, music::kClap, 114u, 1u, music::GridDivision::Sixteenth);
+				const music::MidiNote accentNote = music::DegreeToMidi(activeKey_, chordDegree_ + 4, 5);
+				audio_.TriggerQuantizedNote(audio::AudioEngine::kLeadChannel, accentNote, 112u, 2u, music::GridDivision::Sixteenth);
+			} else if (colRes == BarrierCollisionResult::DamagedPlayer) {
+				b.hitPlayer = true;
+				vfx.Particles().SpawnBurst(playerX_, b.y, 38, 2.5f, 10.5f, 0.50f, 0xFF3448FFu, 2, 2.8f);
+				ApplyDamage(vfx);
+			}
+		}
 	}
 
 	void ArenaGame::OnBeatStep(uint64_t step, VfxRenderer& vfx) noexcept {
 		const uint64_t stepInBar = step & 15ull;
 
-		// Count active entities to enforce clean 3:4 corridor readability caps
+		// Count active entities to enforce clean, de-cluttered 3:4 corridor readability caps
 		int activeOrbs = 0;
 		for (const MelodicOrb& o : orbs_) {
 			if (o.active) {
@@ -1345,185 +1455,173 @@ namespace game {
 				++activePowerUps;
 			}
 		}
-
-		// 1. 20x Breakdown Bonus Round Phrasing (no choice gates or tunnels)
-		if (progression_.inBreakdown) {
-			if (lastBreakdownPhase_ == audio::kBreakdownPhaseTension) {
-				if ((stepInBar & 3u) == 0u) {
-					vfx.TriggerRailFlash(0xFFE058FFu, 0.45f + 0.40f * breakdownProgressDisplay_);
-				}
-				return;
-			}
-
-			// 6-bar chaotic 20x drop climax: dense bonus orb streams + weaveable red hazard bursts + occasional PulseMine/PowerUp
-			if ((stepInBar & 1u) == 0u && activeOrbs < 20) {
-				const float wave = std::sin(static_cast<float>(step) * 0.42f);
-				const float ox = std::clamp(wave * (kArenaHalfW - 1.35f), -kArenaHalfW + 0.95f, kArenaHalfW - 0.95f);
-				const int offset = kOrbMelodyOffsets[static_cast<size_t>(orbWavePhase_++) % kOrbMelodyOffsets.size()];
-				SpawnOrb(ox, kSpawnY, 0.0f, offset, 0, true);
-			}
-			if ((stepInBar == 2ull || stepInBar == 6ull || stepInBar == 10ull || stepInBar == 14ull) && activeShards < 6) {
-				const float sx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 1.15f);
-				const float drift = (NextRand01() - 0.5f) * 2.4f;
-				SpawnShard(sx, kSpawnY, drift, (NextRand01() > 0.5f ? 1.0f : -1.0f) * 3.4f);
-			}
-			if (stepInBar == 8ull && activeMines < 1) {
-				const float mx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 2.0f);
-				SpawnPulseMine(mx, kSpawnY + 0.25f, (NextRand01() - 0.5f) * 1.4f);
-			}
-			if (stepInBar == 4ull && activePowerUps == 0 && (step & 31ull) == 4ull) {
-				const PowerUpType puType = ((step / 32ull) % 2ull == 0ull) ? PowerUpType::PulseMagnet : PowerUpType::Overclock;
-				SpawnPowerUp((NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 2.2f), kSpawnY, puType);
-			}
-			return;
-		}
-
-		// 2. Normal Active Track Control Phrasing (2-bar choice cycles)
-		const uint64_t phraseBar = (step / 16ull) % 2ull;
-		if (stepInBar == 0ull && phraseBar == 0ull) {
-			++phraseCounter_;
-			phraseDir_ = ((phraseCounter_ & 1u) == 0u) ? 1.0f : -1.0f;
-			phraseCenterX_ = phraseDir_ * (1.8f + NextRand01() * 1.4f);
-			if (powerUpPhraseCooldown_ > 0u) {
-				--powerUpPhraseCooldown_;
+		int activeBarriers = 0;
+		for (const PhaseSweepBarrier& b : barriers_) {
+			if (b.active) {
+				++activeBarriers;
 			}
 		}
 
 		const float scrollSpeed = ComputeScrollSpeed(bpm_);
 		const float beatSec = static_cast<float>(60.0 / std::clamp(bpm_, 40.0, 240.0));
-		// Snappy ~0.85 bar Drone Tunnel length
-		const float tunnelLen = std::clamp(scrollSpeed * beatSec * 3.4f, 3.0f, 4.4f);
-		const int nextChord = kGateChordTargets[(phraseCounter_ + progression_.trackSection) % kGateChordTargets.size()];
+		const float barrierWarnSec = std::clamp(beatSec, 0.38f, 0.62f);
 
-		// Spawn an Armored Breakdown Core promptly whenever player reaches 8x
-		if (progression_.IsAtMaxLadderTier() && !hasBreakdownCore && activeCores < 1 && phraseBar == 1ull && stepInBar == 2ull) {
-			const float cx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 2.3f);
-			SpawnTarget(cx, kSpawnY + 0.45f, TargetKind::BreakdownCore, true, 10);
+		// 1. 20x Breakdown Bonus Round Phrasing (readable streams + periodic PhaseSweepBarrier)
+		if (progression_.inBreakdown) {
+			if (lastBreakdownPhase_ == audio::kBreakdownPhaseTension) {
+				if ((stepInBar & 3u) == 0u) {
+					vfx.TriggerRailFlash(vfx.CurrentColorPalette().primaryRail, 0.45f + 0.40f * breakdownProgressDisplay_);
+				}
+				return;
+			}
+
+			if ((stepInBar % 3ull) == 0ull && activeOrbs < 12) {
+				const float wave = std::sin(static_cast<float>(step) * 0.42f);
+				const float ox = std::clamp(wave * (kArenaHalfW - 1.45f), -kArenaHalfW + 1.0f, kArenaHalfW - 1.0f);
+				const int offset = kOrbMelodyOffsets[static_cast<size_t>(orbWavePhase_++) % kOrbMelodyOffsets.size()];
+				SpawnOrb(ox, kSpawnY, 0.0f, offset, 0, true);
+			}
+			if ((stepInBar == 4ull || stepInBar == 12ull) && activeShards < 3 && activeBarriers == 0) {
+				const float sx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 1.25f);
+				const float drift = (NextRand01() - 0.5f) * 1.8f;
+				SpawnShard(sx, kSpawnY, drift, (NextRand01() > 0.5f ? 1.0f : -1.0f) * 3.0f);
+			}
+			if (stepInBar == 0ull && (step & 31ull) == 16ull && activeBarriers == 0) {
+				SpawnPhaseSweepBarrier(barrierWarnSec);
+				vfx.TriggerRailFlash(0xFF4878FFu, 0.70f);
+			}
+			if (stepInBar == 8ull && activeMines < 1 && (step & 31ull) == 0ull) {
+				const float mx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 2.0f);
+				SpawnPulseMine(mx, kSpawnY + 0.25f, (NextRand01() - 0.5f) * 1.1f);
+			}
+			return;
 		}
 
-		// Periodic collectible Power-Ups (~every 3 phrases, balanced between Overclock, PulseMagnet, and rare ShieldCell)
-		if (phraseBar == 1ull && stepInBar == 4ull && powerUpPhraseCooldown_ == 0u && activePowerUps == 0) {
-			powerUpPhraseCooldown_ = 3u;
-			const float roll = NextRand01();
+		// 2. Calm, Deliberate Phrase Scheduler (~2-3 beats of clear lane between distinct events)
+		if (step < nextPhraseStep_) {
+			return;
+		}
+		if (activeGates > 0 || activeTunnels > 0 || activeBarriers > 0) {
+			// Wait a beat if a major gate sequence, tunnel, or sweep barrier is still entering/active
+			nextPhraseStep_ = step + 4ull;
+			return;
+		}
+
+		++phraseCounter_;
+		++phrasesSincePowerUp_;
+		++phrasesSinceBarrier_;
+		phraseDir_ = ((phraseCounter_ & 1u) == 0u) ? 1.0f : -1.0f;
+		phraseCenterX_ = phraseDir_ * (1.2f + NextRand01() * 1.2f);
+
+		// A. Prioritize Armored Breakdown Core cleanly in open space when at 8x
+		if (progression_.IsAtMaxLadderTier() && !hasBreakdownCore && activeCores == 0) {
+			const float cx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 2.4f);
+			SpawnTarget(cx, kSpawnY + 0.45f, TargetKind::BreakdownCore, true, 10);
+			ShowBanner("BREAKDOWN CORE!", 0xFFE058FFu, 1.5f);
+			nextPhraseStep_ = step + 16ull; // 4 beats clear window around the core
+			return;
+		}
+
+		// B. Deliberate Power-Up Window (completely isolated in open lane so player consciously chooses it)
+		const bool lowShieldWindow = (shields_ <= 2 && phrasesSincePowerUp_ >= 3u);
+		if (activePowerUps == 0 && activeCores == 0 && (phrasesSincePowerUp_ >= 5u || lowShieldWindow)) {
+			phrasesSincePowerUp_ = 0u;
 			PowerUpType puType = PowerUpType::Overclock;
-			if (roll > 0.84f || (shields_ < kMaxShields && roll > 0.72f)) {
+			const float roll = NextRand01();
+			if (lowShieldWindow || roll > 0.72f) {
 				puType = PowerUpType::ShieldCell;
-			} else if (roll > 0.42f) {
+			} else if (roll > 0.38f) {
 				puType = PowerUpType::PulseMagnet;
 			}
-			const float px = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 1.9f);
+			const float px = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 2.5f);
 			SpawnPowerUp(px, kSpawnY, puType);
+			nextPhraseStep_ = step + 12ull; // 3 full beats of uncluttered lane around the pickup
+			return;
 		}
 
-		const int choiceType = static_cast<int>(phraseCounter_ % 4u);
-		const int shardCap = (activeLayer_ >= 4u) ? 5 : ((activeLayer_ >= 2u) ? 4 : 3);
+		// C. Dash-Essential Full-Lane Phase Sweep Barrier (~every 4 phrases, isolated)
+		if (phrasesSinceBarrier_ >= 4u && activeCores == 0 && activeMines == 0) {
+			phrasesSinceBarrier_ = 0u;
+			SpawnPhaseSweepBarrier(barrierWarnSec);
+			vfx.TriggerRailFlash(0xFF4878FFu, 0.72f);
+			const music::MidiNote warnPing = music::DegreeToMidi(activeKey_, chordDegree_ + 4, 5);
+			audio_.TriggerQuantizedNote(audio::AudioEngine::kLeadChannel, warnPing, 76u, 1u, music::GridDivision::Sixteenth);
+			nextPhraseStep_ = step + 16ull; // 4 beats: 1 beat telegraph + clean recovery window
+			return;
+		}
 
-		if (phraseBar == 0ull) {
-			switch (choiceType) {
-			case 0: {
-				// Phrase 0: Staggered 3/4-Gate Chord Progression Slalom Run
-				if (stepInBar == 0ull && activeGates <= 2 && activeTunnels == 0) {
-					const int groupId = AllocateChoiceGroup(false);
-					SpawnStaggeredChordGates(groupId);
-				}
-				if (stepInBar == 10ull && activeCores < 1) {
-					const float tx = std::clamp(-phraseDir_ * 2.2f, -kArenaHalfW + 2.0f, kArenaHalfW - 2.0f);
-					SpawnTarget(tx, kSpawnY + 0.35f, TargetKind::ArpPrism, true, 4);
-				}
-				break;
-			}
+		// D. Clean Alternating Musical Phrases (strictly capped object counts, 2-3 beats breathing room)
+		const float tunnelLen = std::clamp(scrollSpeed * beatSec * 3.4f, 3.0f, 4.4f);
+		const int nextChord = kGateChordTargets[(phraseCounter_ + progression_.trackSection) % kGateChordTargets.size()];
+		const int shardCap = (activeLayer_ >= 4u) ? 3 : 2;
+		const int phraseKind = static_cast<int>(phraseCounter_ % 5u);
 
-			case 1: {
-				// Phrase 1: Shorter 0.85-bar Drone Tunnel vs. Arpeggiator Orb Stream (Type B choice)
-				if (stepInBar == 0ull && activeTunnels < 2) {
-					const int groupId = AllocateChoiceGroup(true);
-					const float mainX = std::clamp(phraseDir_ * 2.75f, -kArenaHalfW + 2.0f, kArenaHalfW - 2.0f);
-					SpawnTunnel(mainX, kSpawnY, tunnelLen, 1.18f, nextChord, groupId);
-				}
-				if ((stepInBar == 0ull || stepInBar == 2ull || stepInBar == 4ull || stepInBar == 6ull || stepInBar == 8ull) && activeOrbs < 12) {
-					const int groupId = (nextChoiceGroupId_ > 1) ? (nextChoiceGroupId_ - 1) : 0;
-					const float streamIdx = static_cast<float>(stepInBar / 2ull);
-					const float orbX = std::clamp(-phraseDir_ * (2.6f + 0.35f * std::sin(streamIdx * 1.1f)), -kArenaHalfW + 1.0f, kArenaHalfW - 1.0f);
+		switch (phraseKind) {
+		case 0:
+		case 2: {
+			// Smooth Staggered 3/4-Gate Chord Progression Slalom Run
+			const int groupId = AllocateChoiceGroup(false);
+			SpawnStaggeredChordGates(groupId);
+			// Reserve time for all staggered gates to spawn + 2.5 beats breathing room
+			const uint64_t gateCountSteps = (music::GetGenrePack(activeGenre_).Section(SongSectionForTrack(progression_.trackSection)).progression.length <= 3u) ? 20ull : 28ull;
+			nextPhraseStep_ = step + gateCountSteps;
+			break;
+		}
+
+		case 1: {
+			// Snappy Drone Tunnel on one side vs. gentle 3-orb arpeggio line on opposite side
+			const int groupId = AllocateChoiceGroup(true);
+			const float mainX = std::clamp(phraseDir_ * 2.55f, -kArenaHalfW + 2.0f, kArenaHalfW - 2.0f);
+			SpawnTunnel(mainX, kSpawnY, tunnelLen, 1.22f, nextChord, groupId);
+
+			if (activeOrbs < 5) {
+				const float orbBaseX = std::clamp(-phraseDir_ * 2.55f, -kArenaHalfW + 1.1f, kArenaHalfW - 1.1f);
+				for (int i = 0; i < 3; ++i) {
 					const int offset = kOrbMelodyOffsets[static_cast<size_t>(orbWavePhase_++) % kOrbMelodyOffsets.size()];
-					SpawnOrb(orbX, kSpawnY, 0.0f, offset, groupId, false);
+					SpawnOrb(orbBaseX, kSpawnY + static_cast<float>(i) * (scrollSpeed * beatSec * 0.65f), 0.0f, offset, groupId, false);
 				}
-				break;
 			}
+			nextPhraseStep_ = step + 20ull; // ~1 bar tunnel + 2.5 beats breathing room
+			break;
+		}
 
-			case 2: {
-				// Phrase 2: Staggered Chord Progression Run OR RiffFillNode / ArpPrism musical target showcase
-				if (stepInBar == 0ull && activeGates <= 2 && activeTunnels == 0) {
-					const int groupId = AllocateChoiceGroup(false);
-					SpawnStaggeredChordGates(groupId);
-				}
-				if (stepInBar == 8ull && activeMines < 2) {
-					const float mx = std::clamp(-phraseDir_ * 2.5f, -kArenaHalfW + 1.5f, kArenaHalfW - 1.5f);
-					SpawnPulseMine(mx, kSpawnY, phraseDir_ * 0.85f);
-				}
-				break;
+		case 3: {
+			// Clean Shootable Musical Trigger (ArpPrism or RiffFillNode) + optional single flanking hazard
+			if (activeCores == 0) {
+				const float cx = std::clamp(phraseCenterX_ * 0.7f, -kArenaHalfW + 2.3f, kArenaHalfW - 2.3f);
+				const TargetKind kind = ((phraseCounter_ / 5u) % 2u == 0u) ? TargetKind::ArpPrism : TargetKind::RiffFillNode;
+				const bool octa = (kind == TargetKind::ArpPrism);
+				const int hp = (kind == TargetKind::RiffFillNode) ? 6 : 4;
+				SpawnTarget(cx, kSpawnY + 0.35f, kind, octa, hp);
 			}
+			if (activeShards < shardCap) {
+				const float sx = std::clamp(-phraseDir_ * 3.1f, -kArenaHalfW + 1.0f, kArenaHalfW - 1.0f);
+				SpawnShard(sx, kSpawnY + 0.8f, 0.0f, phraseDir_ * 2.6f);
+			}
+			nextPhraseStep_ = step + 14ull; // 3.5 beats
+			break;
+		}
 
-			case 3:
-			default: {
-				// Phrase 3: RiffFillNode / ArpPrism + PulseMine tactical cluster vs. Shorter Drone Tunnel
-				const bool spawnTriggerShowcase = ((phraseCounter_ / 4u) & 1u) == 0u;
-				if (spawnTriggerShowcase) {
-					if (stepInBar == 0ull && activeCores < 1) {
-						const float cx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 2.4f);
-						const TargetKind kind = ((phraseCounter_ % 2u) == 0u) ? TargetKind::RiffFillNode : TargetKind::ArpPrism;
-						const bool octa = (kind == TargetKind::ArpPrism);
-						const int hp = (kind == TargetKind::RiffFillNode) ? 7 : 4;
-						SpawnTarget(cx, kSpawnY + 0.35f, kind, octa, hp);
-					}
-					if ((stepInBar == 4ull || stepInBar == 8ull) && activeShards < shardCap) {
-						const float side = (stepInBar == 4ull) ? -1.0f : 1.0f;
-						const float sx = std::clamp(side * 2.9f, -kArenaHalfW + 1.0f, kArenaHalfW - 1.0f);
-						SpawnShard(sx, kSpawnY, 0.0f, side * 2.8f);
-					}
-					if (stepInBar == 6ull && activeMines < 2) {
-						const float mx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 2.1f);
-						SpawnPulseMine(mx, kSpawnY, (NextRand01() - 0.5f) * 1.1f);
-					}
-				} else {
-					if (stepInBar == 0ull && activeTunnels < 2) {
-						const int groupId = AllocateChoiceGroup(false);
-						const float tx = (NextRand01() * 2.0f - 1.0f) * 1.4f;
-						SpawnTunnel(tx, kSpawnY, tunnelLen, 1.16f, nextChord, groupId);
-					}
-					if ((stepInBar == 4ull || stepInBar == 10ull) && activeShards < shardCap) {
-						const float side = (stepInBar == 4ull) ? -1.0f : 1.0f;
-						const float sx = std::clamp(side * (kArenaHalfW - 1.3f), -kArenaHalfW + 0.9f, kArenaHalfW - 0.9f);
-						SpawnShard(sx, kSpawnY, 0.0f, side * 2.9f);
-					}
+		case 4:
+		default: {
+			// Gentle 3-orb melodic curve + single tactical PulseMine or Shard
+			if (activeOrbs < 5) {
+				for (int i = 0; i < 3; ++i) {
+					const float ox = std::clamp(-phraseDir_ * 1.4f + phraseDir_ * static_cast<float>(i) * 1.35f, -kArenaHalfW + 1.0f, kArenaHalfW - 1.0f);
+					const int offset = kOrbMelodyOffsets[static_cast<size_t>(orbWavePhase_++) % kOrbMelodyOffsets.size()];
+					SpawnOrb(ox, kSpawnY + static_cast<float>(i) * (scrollSpeed * beatSec * 0.60f), 0.0f, offset, 0, false);
 				}
-				break;
 			}
+			if (activeMines == 0 && ((phraseCounter_ / 5u) % 2u == 0u)) {
+				const float mx = std::clamp(-phraseDir_ * 2.3f, -kArenaHalfW + 1.8f, kArenaHalfW - 1.8f);
+				SpawnPulseMine(mx, kSpawnY + 1.2f, phraseDir_ * 0.75f);
+			} else if (activeShards < shardCap) {
+				const float sx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 1.3f);
+				SpawnShard(sx, kSpawnY + 1.1f, 0.0f, -2.6f);
 			}
-		} else {
-			// Bar 1: Breathing room + melodic orb arc, periodic shootable trigger, or tactical PulseMine
-			if ((stepInBar == 0ull || stepInBar == 3ull || stepInBar == 6ull) && activeOrbs < 10) {
-				const int idx = static_cast<int>(stepInBar / 3ull);
-				const float arcX = std::clamp(
-					-phraseCenterX_ * 0.5f + phraseDir_ * static_cast<float>(idx) * 1.25f,
-					-kArenaHalfW + 1.05f,
-					kArenaHalfW - 1.05f);
-				const int offset = kOrbMelodyOffsets[static_cast<size_t>(orbWavePhase_++) % kOrbMelodyOffsets.size()];
-				SpawnOrb(arcX, kSpawnY, 0.0f, offset, 0, false);
-			}
-			if (stepInBar == 4ull && !progression_.IsAtMaxLadderTier() && activeCores < 1 && (phraseCounter_ % 2u) == 1u) {
-				const TargetKind kind = ((phraseCounter_ % 4u) == 1u) ? TargetKind::ArpPrism : TargetKind::RiffFillNode;
-				const float cx = std::clamp(-phraseDir_ * 2.0f, -kArenaHalfW + 2.2f, kArenaHalfW - 2.2f);
-				SpawnTarget(cx, kSpawnY + 0.35f, kind, kind == TargetKind::ArpPrism, kind == TargetKind::RiffFillNode ? 7 : 4);
-			}
-			if (stepInBar == 8ull && activeShards < shardCap) {
-				const float sx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 1.15f);
-				const float drift = (activeLayer_ >= 2u) ? ((NextRand01() - 0.5f) * 1.6f) : 0.0f;
-				SpawnShard(sx, kSpawnY, drift, -2.8f);
-			}
-			if (stepInBar == 12ull && activeMines < 2 && (phraseCounter_ % 2u) == 0u) {
-				const float mx = (NextRand01() * 2.0f - 1.0f) * (kArenaHalfW - 1.8f);
-				SpawnPulseMine(mx, kSpawnY, (NextRand01() - 0.5f) * 1.2f);
-			}
+			nextPhraseStep_ = step + 12ull; // 3 beats breathing room
+			break;
+		}
 		}
 	}
 
@@ -1604,21 +1702,31 @@ namespace game {
 
 		const float scrollSpeed = ComputeScrollSpeed(bpm_);
 		const float beatSec = static_cast<float>(60.0 / std::clamp(bpm_, 40.0, 240.0));
-		const float staggerY = scrollSpeed * beatSec * 1.25f;
-		constexpr float kGateGapHalfW = 1.42f;
+		// Smooth 2.25-beat vertical spacing between consecutive gates
+		const float staggerY = scrollSpeed * beatSec * 2.25f;
+		constexpr float kGateGapHalfW = 1.48f;
 		constexpr float kMaxGateX = kArenaHalfW - 1.92f;
 
-		const std::array<float, 4> slalom3 = { -2.85f * phraseDir_, 0.0f, 2.85f * phraseDir_, 0.0f };
-		const std::array<float, 4> slalom4 = { -2.95f * phraseDir_, -0.95f * phraseDir_, 0.95f * phraseDir_, 2.95f * phraseDir_ };
+		// Max horizontal step <= 2.40f (~19.5% of 12.3 lane width) for silky musical slalom
+		const std::array<float, 4> slalom3 = { -1.95f * phraseDir_, 0.0f, 1.95f * phraseDir_, 0.0f };
+		const std::array<float, 4> slalom4Diag = { -2.40f * phraseDir_, -0.80f * phraseDir_, 0.80f * phraseDir_, 2.40f * phraseDir_ };
+		const std::array<float, 4> slalom4Wave = { -1.80f * phraseDir_, 0.0f, 1.80f * phraseDir_, 0.0f };
+		const bool useWave4 = ((phraseCounter_ & 2u) != 0u);
 
 		for (int i = 0; i < count; ++i) {
-			const float rawX = (count == 3) ? slalom3[static_cast<size_t>(i)] : slalom4[static_cast<size_t>(i)];
+			const float rawX = (count == 3)
+				? slalom3[static_cast<size_t>(i)]
+				: (useWave4 ? slalom4Wave[static_cast<size_t>(i)] : slalom4Diag[static_cast<size_t>(i)]);
 			const float gx = std::clamp(rawX, -kMaxGateX, kMaxGateX);
 			const float gy = kSpawnY + static_cast<float>(i) * staggerY;
 			const int degree = static_cast<int>(prog.DegreeAt(static_cast<uint32_t>(i)));
 			const uint32_t col = kGateStepColors[static_cast<size_t>(i) % kGateStepColors.size()];
 			SpawnGate(gx, gy, kGateGapHalfW, degree, choiceGroupId, seqId, i, count, col);
 		}
+	}
+
+	void ArenaGame::SpawnPhaseSweepBarrier(float warningDurationSec) noexcept {
+		SpawnPhaseSweepBarrierImmediate(kArenaHalfH - 0.15f, warningDurationSec);
 	}
 
 	void ArenaGame::SpawnTunnel(float centerX, float bottomY, float length, float halfWidth, int chordDegree, int choiceGroupId) noexcept {
@@ -1886,7 +1994,7 @@ namespace game {
 			vfx.DrawWireframe(fb, vfx.DiamondWire(), model, col, true);
 		}
 
-		// 4B. Collectible Power-Ups (Distinct glowing geometric silhouettes + icons)
+		// 4B. Collectible Power-Ups (Distinct bright pulsing halo + geometric silhouettes + icons)
 		for (const PowerUpPickup& pu : powerUps_) {
 			if (!pu.active) {
 				continue;
@@ -1895,7 +2003,21 @@ namespace game {
 			if (!vfx.Camera().WorldToScreen(math::Vec3f{ pu.x, pu.y, 0.0f }, scr)) {
 				continue;
 			}
+			const float haloPulse = 0.5f + 0.5f * std::sin(elapsedSeconds * 8.5f);
 			const float bob = 1.0f + 0.14f * std::sin(elapsedSeconds * 6.0f);
+			const float haloR = 23.0f + 6.0f * haloPulse;
+			uint32_t haloCol = 0x58FF88FFu;
+			const char* tag = "OC";
+			if (pu.type == PowerUpType::PulseMagnet) {
+				haloCol = 0x38A8FFFFu;
+				tag = "MAG";
+			} else if (pu.type == PowerUpType::ShieldCell) {
+				haloCol = 0xD8FFFFFFu;
+				tag = "SHD";
+			}
+			DrawCircle2D(fb, scr.x, scr.y, haloR, 20, ScaleColor(haloCol, 0.45f + 0.50f * haloPulse), true);
+			DrawCircle2D(fb, scr.x, scr.y, haloR + 4.0f, 20, ScaleColor(0xFFFFFFFFu, 0.25f + 0.35f * haloPulse), true);
+
 			if (pu.type == PowerUpType::Overclock) {
 				const uint32_t outerCol = LerpColor(0x38FF88FFu, 0xFFE058FFu, 0.35f + 0.45f * beatDecay);
 				const math::Mat4f model = mul(
@@ -1904,7 +2026,6 @@ namespace game {
 					math::Scale(math::Vec3f{ 1.45f * bob, 1.45f * bob, 1.45f }));
 				vfx.DrawWireframe(fb, vfx.DiamondWire(), model, outerCol, true);
 				DrawDiamond2D(fb, static_cast<int>(scr.x), static_cast<int>(scr.y), 14, 0x58FF88FFu, true);
-				// Glowing double upward chevrons
 				for (int c = 0; c < 2; ++c) {
 					const float cy = scr.y - 3.0f + static_cast<float>(c) * 6.0f;
 					DrawLineClipped(fb, scr.x - 6.0f, cy + 4.0f, scr.x, cy - 2.0f, 0xFFE878FFu, true);
@@ -1926,7 +2047,6 @@ namespace game {
 				}
 				DrawPixelText(fb, static_cast<int>(scr.x) - 2, static_cast<int>(scr.y) - 3, "M", 1, 0xFFFFFFFFu, true);
 			} else {
-				// ShieldCell: White/Cyan rotating diamond + cross
 				const math::Mat4f model = mul(
 					math::Translate(math::Vec3f{ pu.x, pu.y, 0.0f }),
 					math::RotateZ(pu.spin * 0.8f),
@@ -1935,6 +2055,51 @@ namespace game {
 				DrawDiamond2D(fb, static_cast<int>(scr.x), static_cast<int>(scr.y), 14, 0x48F8FFFFu, true);
 				DrawLineClipped(fb, scr.x - 5.0f, scr.y, scr.x + 5.0f, scr.y, 0xFFFFFFFFu, true);
 				DrawLineClipped(fb, scr.x, scr.y - 5.0f, scr.x, scr.y + 5.0f, 0xFFFFFFFFu, true);
+			}
+			const int tagW = MeasurePixelTextWidth(tag, 1);
+			DrawPixelTextShadowed(fb, static_cast<int>(scr.x) - tagW / 2, static_cast<int>(scr.y - haloR - 10.0f), tag, 1, haloCol, true);
+		}
+
+		// 4C. Full-Lane Horizontal PhaseSweepBarriers (Dash-Essential Telegraph & Electric Curtain)
+		for (const PhaseSweepBarrier& b : barriers_) {
+			if (!b.active) {
+				continue;
+			}
+			math::Vec3f bLeft{}, bRight{};
+			if (!vfx.Camera().WorldToScreen(math::Vec3f{ -kArenaHalfW, b.y, 0.0f }, bLeft) ||
+				!vfx.Camera().WorldToScreen(math::Vec3f{ kArenaHalfW, b.y, 0.0f }, bRight)) {
+				continue;
+			}
+			const float sx0 = static_cast<float>(lane.left + 2);
+			const float sx1 = static_cast<float>(lane.right - 2);
+			const float sy = std::clamp(bLeft.y, static_cast<float>(lane.top + 8), static_cast<float>(lane.bottom - 8));
+
+			if (b.IsWarning()) {
+				const float warnPulse = 0.45f + 0.55f * std::sin(elapsedSeconds * 28.0f);
+				const uint32_t warnCol = LerpColor(0xFF4468FFu, 0xFFE868FFu, warnPulse);
+				for (int seg = 0; seg < 12; ++seg) {
+					if ((seg & 1) == 0) {
+						const float t0 = static_cast<float>(seg) / 12.0f;
+						const float t1 = static_cast<float>(seg + 1) / 12.0f;
+						const float x0 = sx0 + (sx1 - sx0) * t0;
+						const float x1 = sx0 + (sx1 - sx0) * t1;
+						DrawLineClippedRect(fb, x0, sy, x1, sy, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, warnCol, true);
+						DrawLineClippedRect(fb, x0, sy + 4.0f, x1, sy + 4.0f, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, ScaleColor(warnCol, 0.65f), true);
+					}
+				}
+				const char* warnLbl = "DASH BARRIER";
+				const int warnW = MeasurePixelTextWidth(warnLbl, 1);
+				DrawPixelTextShadowed(fb, (lane.left + lane.right - warnW) / 2, static_cast<int>(sy) + 10, warnLbl, 1, warnCol, true);
+			} else {
+				const uint32_t coreCol = LerpColor(0xFF3878FFu, 0xFFFFFFFFu, 0.45f + 0.45f * beatDecay);
+				const uint32_t glowCol = LerpColor(0xFF2858FFu, pal.secondary, 0.40f);
+				DrawLineClippedRect(fb, sx0, sy, sx1, sy, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, coreCol, true);
+				DrawLineClippedRect(fb, sx0, sy - 2.0f, sx1, sy - 2.0f, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, glowCol, true);
+				DrawLineClippedRect(fb, sx0, sy + 2.0f, sx1, sy + 2.0f, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, glowCol, true);
+				DrawLineClippedRect(fb, sx0, sy - 5.0f, sx1, sy - 5.0f, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, ScaleColor(glowCol, 0.45f), true);
+				DrawLineClippedRect(fb, sx0, sy + 5.0f, sx1, sy + 5.0f, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, ScaleColor(glowCol, 0.45f), true);
+				DrawDiamond2D(fb, static_cast<int>(sx0) + 6, static_cast<int>(sy), 6, 0xFFFFFFFFu, true);
+				DrawDiamond2D(fb, static_cast<int>(sx1) - 6, static_cast<int>(sy), 6, 0xFFFFFFFFu, true);
 			}
 		}
 
@@ -2131,6 +2296,10 @@ namespace game {
 					const float span = kTwoPi * powerUpState_.MagnetFrac();
 					DrawArc2D(fb, playerScreen.x, playerScreen.y, 36.0f, -kPi * 0.5f, -kPi * 0.5f + span, 22, 0x38A8FFFFu, true);
 				}
+				if (dashCooldown_ > 0.0f) {
+					const float readyFrac = std::clamp(1.0f - (dashCooldown_ / kDashCooldownSec), 0.0f, 1.0f);
+					DrawArc2D(fb, playerScreen.x, playerScreen.y, 17.0f, -kPi * 0.5f, -kPi * 0.5f + kTwoPi * readyFrac, 14, ScaleColor(pal.peak, 0.65f), true);
+				}
 
 				math::Vec3f aimScreen{};
 				if (vfx.Camera().WorldToScreen(math::Vec3f{ playerX_ + aimX_ * 2.1f, playerY_ + aimY_ * 2.1f, 0.0f }, aimScreen)) {
@@ -2249,22 +2418,40 @@ namespace game {
 			}
 		}
 
-		// Breakdown Charge Bar (visible at 8X or during active Breakdown)
-		if (progression_.IsAtMaxLadderTier() || progression_.inBreakdown) {
+		// Breakdown / Multiplier Ladder Charge Bar (clear 1x -> 2x -> 4x -> 8x -> BD% / Core -> 20x)
+		{
 			const int barW = 132;
 			const int barH = 8;
 			const int bx = lane.right - 14 - barW;
 			const int by = lane.top + 52;
 			float fillFrac = 0.0f;
-			uint32_t barCol = 0xFFD850FFu;
+			uint32_t barCol = pal.primary;
 
 			if (progression_.inBreakdown) {
 				fillFrac = std::clamp(breakdownProgressDisplay_, 0.0f, 1.0f);
 				barCol = (lastBreakdownPhase_ == audio::kBreakdownPhaseTension) ? 0xFF58D8FFu : 0xFFE058FFu;
 				std::snprintf(buf.data(), buf.size(), "%s", (lastBreakdownPhase_ == audio::kBreakdownPhaseTension) ? "RISER" : "20X DROP");
-			} else {
+			} else if (progression_.IsAtMaxLadderTier()) {
 				fillFrac = std::clamp(progression_.breakdownCharge / kBreakdownChargeTarget, 0.0f, 1.0f);
-				std::snprintf(buf.data(), buf.size(), "BD %d%%", static_cast<int>(fillFrac * 100.0f));
+				barCol = 0xFFD850FFu;
+				bool coreVisible = false;
+				for (const HarmonicCore& c : cores_) {
+					if (c.active && c.IsBreakdownCore()) {
+						coreVisible = true;
+						break;
+					}
+				}
+				if (coreVisible) {
+					std::snprintf(buf.data(), buf.size(), "SHATTER CORE");
+				} else {
+					std::snprintf(buf.data(), buf.size(), "BD %d%%", static_cast<int>(fillFrac * 100.0f));
+				}
+			} else {
+				fillFrac = progression_.TierProgressNorm();
+				const int nextMult = (progression_.multiplierTier + 1 < static_cast<int>(kMultiplierTiers.size()))
+					? kMultiplierTiers[static_cast<size_t>(progression_.multiplierTier + 1)]
+					: 8;
+				std::snprintf(buf.data(), buf.size(), "TO %dX", nextMult);
 			}
 
 			DrawRectOutline2D(fb, bx, by, barW, barH, 0x586A88FFu);
@@ -2300,11 +2487,15 @@ namespace game {
 			}
 		}
 
-		// Subtle active Genre readout in bottom-left margin & Wing Mode badge in bottom-right margin
+		// Subtle active Genre readout in bottom-left margin & Palette/Wing Mode badges in bottom-right margin
 		const music::GenreId displayGenre = audio_.IsAudioReady()
 			? music::GenreFromIndex(telemetry.activeGenre)
 			: activeGenre_;
 		DrawPixelTextShadowed(fb, 14, fb.Height() - 18, music::GenreName(displayGenre), 1, pal.peak, false);
+
+		std::snprintf(buf.data(), buf.size(), "C:%s", vfx.CurrentPaletteName());
+		const int palW = MeasurePixelTextWidth(buf.data(), 1);
+		DrawPixelTextShadowed(fb, std::max(lane.right + 12, fb.Width() - 14 - palW), fb.Height() - 30, buf.data(), 1, pal.primary, false);
 
 		std::snprintf(buf.data(), buf.size(), "V:%s", WingModeName(vfx.CurrentWingMode()));
 		const int modeW = MeasurePixelTextWidth(buf.data(), 1);

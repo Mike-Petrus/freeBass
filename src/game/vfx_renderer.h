@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_engine/telemetry.h"
+#include "game/color_palette.h"
 #include "game/game_meshes.h"
 #include "game/wing_visualizer.h"
 #include "math/math_types.h"
@@ -133,15 +134,26 @@ namespace game {
 		void SpawnShockwave(float worldX, float worldY, uint32_t color) noexcept;
 
 		void CycleWingMode() noexcept { wings_.CycleMode(); }
-		void TriggerNextWingMode() noexcept { wings_.TriggerNextMode(); }
+		void TriggerNextWingMode() noexcept { wings_.TriggerNextNormalMode(); }
+		void TriggerNextNormalWingMode() noexcept { wings_.TriggerNextNormalMode(); }
+		void TriggerBreakdownWingMode() noexcept { wings_.TriggerBreakdownMode(); }
+		void ExitBreakdownWingMode() noexcept { wings_.ExitBreakdownToNormalMode(); }
 		void TriggerWingMode(WingMode mode) noexcept { wings_.TriggerTransition(mode); }
 		WingMode CurrentWingMode() const noexcept { return wings_.CurrentMode(); }
+
+		void CyclePalette() noexcept { paletteCtrl_.CycleNext(); }
+		void SetPalette(PaletteId id) noexcept { paletteCtrl_.TransitionTo(id); }
+		void TransitionToNextPalette() noexcept { paletteCtrl_.AdvanceDistinct(paletteRng_); }
+		PaletteId CurrentPaletteId() const noexcept { return paletteCtrl_.TargetId(); }
+		const char* CurrentPaletteName() const noexcept { return PaletteName(paletteCtrl_.TargetId()); }
+
 		void SetStageAccentPalette(uint8_t section) noexcept;
 		void SetBreakdownVisualBoost(bool active) noexcept { breakdownVisualActive_ = active; }
 		void SetBreakdownState(uint8_t phase, float progress) noexcept;
 		void TriggerBreakdownDropImpact() noexcept;
 		void TriggerBreakdownExhale() noexcept;
 
+		ColorPalette CurrentColorPalette() const noexcept;
 		LayerPalette CurrentPalette() const noexcept;
 		LaneRect CurrentLaneRect() const noexcept { return camera_.ComputeLaneRect(); }
 
@@ -213,6 +225,8 @@ namespace game {
 
 		ArenaCamera camera_;
 		WingVisualizer wings_;
+		PaletteController paletteCtrl_{};
+		uint32_t paletteRng_ = 0x51A7BEEFu;
 		ParticlePool particles_{};
 		std::array<SpeedStreak, 36> streaks_{};
 		std::array<DepthPulse, 8> depthPulses_{};

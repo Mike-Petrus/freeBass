@@ -139,7 +139,47 @@ namespace audio {
 		}
 
 		// Pre-initialize static genre pack library on the main thread before starting the audio callback.
-		activeGenre_ = music::GenreId::DarkTechno;
+		InitSequencerState(music::GenreId::DarkTechno);
+
+		SDL_AudioSpec spec{};
+		spec.format = SDL_AUDIO_F32;
+		spec.channels = kChannels;
+		spec.freq = kSampleRate;
+
+		stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, AudioStreamCallback, this);
+		if (stream_ == nullptr) {
+			std::cerr << "[AudioEngine] SDL_OpenAudioDeviceStream failed: " << SDL_GetError()
+					  << ". Continuing without audio.\n";
+			if (synth_ != nullptr) {
+				tsf_close(synth_);
+				synth_ = nullptr;
+			}
+			return false;
+		}
+
+		if (!SDL_ResumeAudioStreamDevice(stream_)) {
+			std::cerr << "[AudioEngine] SDL_ResumeAudioStreamDevice failed: " << SDL_GetError()
+					  << ". Continuing without audio.\n";
+			SDL_DestroyAudioStream(stream_);
+			stream_ = nullptr;
+			if (synth_ != nullptr) {
+				tsf_close(synth_);
+				synth_ = nullptr;
+			}
+			return false;
+		}
+
+		audioReady_ = true;
+		return true;
+	}
+
+	void AudioEngine::InitOffline(music::GenreId genre) noexcept {
+		Shutdown();
+		InitSequencerState(genre);
+	}
+
+	void AudioEngine::InitSequencerState(music::GenreId genre) noexcept {
+		activeGenre_ = genre;
 		activeSection_ = music::SongSection::MainGroove;
 		const music::GenrePack& initialPack = music::GetGenrePack(activeGenre_);
 		const music::SectionArrangement& initialSection = initialPack.Section(activeSection_);
@@ -191,37 +231,6 @@ namespace audio {
 		initialTelemetry.activeChordProgLength = initialSection.progression.length;
 		initialTelemetry.activeChordIndex = 0;
 		telemetryBuffer_.Reset(initialTelemetry);
-
-		SDL_AudioSpec spec{};
-		spec.format = SDL_AUDIO_F32;
-		spec.channels = kChannels;
-		spec.freq = kSampleRate;
-
-		stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, AudioStreamCallback, this);
-		if (stream_ == nullptr) {
-			std::cerr << "[AudioEngine] SDL_OpenAudioDeviceStream failed: " << SDL_GetError()
-					  << ". Continuing without audio.\n";
-			if (synth_ != nullptr) {
-				tsf_close(synth_);
-				synth_ = nullptr;
-			}
-			return false;
-		}
-
-		if (!SDL_ResumeAudioStreamDevice(stream_)) {
-			std::cerr << "[AudioEngine] SDL_ResumeAudioStreamDevice failed: " << SDL_GetError()
-					  << ". Continuing without audio.\n";
-			SDL_DestroyAudioStream(stream_);
-			stream_ = nullptr;
-			if (synth_ != nullptr) {
-				tsf_close(synth_);
-				synth_ = nullptr;
-			}
-			return false;
-		}
-
-		audioReady_ = true;
-		return true;
 	}
 
 	void AudioEngine::Shutdown() {
@@ -501,8 +510,10 @@ namespace audio {
 				break;
 
 			case AudioCommandType::SetChordDegree:
-				activeChordDegree_ = cmd.intValue;
-				RebuildArpChord();
+				if (!IsBreakdownActive()) {
+					activeChordDegree_ = cmd.intValue;
+					RebuildArpChord();
+				}
 				break;
 
 			case AudioCommandType::SetDrumPreset: {
@@ -515,7 +526,9 @@ namespace audio {
 			case AudioCommandType::SetIntensityLayer:
 				intensityLayer_ = ClampIntensityLayer(cmd.intValue);
 				failMode_ = false;
-				dspSynth_.SetIntensityLayer(intensityLayer_);
+				if (!IsBreakdownActive()) {
+					dspSynth_.SetIntensityLayer(intensityLayer_);
+				}
 				break;
 
 			case AudioCommandType::TriggerFailPulse: {
@@ -541,29 +554,39 @@ namespace audio {
 				break;
 
 			case AudioCommandType::SetDroneState:
-				dspSynth_.SetDroneChord(cmd.flag, activeKey_, cmd.intValue, cmd.floatValue);
+				if (IsBreakdownActive()) {
+					dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
+				} else {
+					dspSynth_.SetDroneChord(cmd.flag, activeKey_, cmd.intValue, cmd.floatValue);
+				}
 				break;
 
 			case AudioCommandType::TriggerTrackEvolution: {
 				trackSection_ = static_cast<uint8_t>(cmd.intValue & 3);
-				activeSection_ = SectionFromTrackIndex(trackSection_);
-				customDrumPresetOverride_ = false;
-				fillPendingOnNextBar_ = true;
-				activeFillIndex_ = static_cast<uint8_t>((activeFillIndex_ + 1u) % music::kGenreFillCount);
-				sectionBarStep_ = 0u;
-				activeChordIndex_ = 0u;
-				chordBarCounter_ = 0u;
-				const music::SectionArrangement& sec = music::GetGenrePack(activeGenre_).Section(activeSection_);
-				drumPattern_ = sec.drums;
-				activeChordDegree_ = sec.progression.DegreeAt(0);
-				dspSynth_.SetSectionFilterOpenness(sec.filterOpenness);
-				RebuildArpChord();
+				if (!IsBreakdownActive()) {
+					activeSection_ = SectionFromTrackIndex(trackSection_);
+					customDrumPresetOverride_ = false;
+					fillPendingOnNextBar_ = true;
+					activeFillIndex_ = static_cast<uint8_t>((activeFillIndex_ + 1u) % music::kGenreFillCount);
+					sectionBarStep_ = 0u;
+					activeChordIndex_ = 0u;
+					chordBarCounter_ = 0u;
+					const music::SectionArrangement& sec = music::GetGenrePack(activeGenre_).Section(activeSection_);
+					drumPattern_ = sec.drums;
+					activeChordDegree_ = sec.progression.DegreeAt(0);
+					dspSynth_.SetSectionFilterOpenness(sec.filterOpenness);
+					RebuildArpChord();
+				}
 				break;
 			}
 
 			case AudioCommandType::TriggerBreakdown:
 				failMode_ = false;
+				fillPendingOnNextBar_ = false;
+				fillActiveThisBar_ = false;
+				prevBreakdownPhase_ = kBreakdownPhaseNone;
 				dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
+				dspSynth_.SetIntensityLayer(4u);
 				dspSynth_.TriggerBreakdown();
 				break;
 
@@ -604,8 +627,10 @@ namespace audio {
 				break;
 
 			case AudioCommandType::TriggerGenreFill:
-				fillPendingOnNextBar_ = true;
-				activeFillIndex_ = static_cast<uint8_t>((activeFillIndex_ + 1u) % music::kGenreFillCount);
+				if (!IsBreakdownActive()) {
+					fillPendingOnNextBar_ = true;
+					activeFillIndex_ = static_cast<uint8_t>((activeFillIndex_ + 1u) % music::kGenreFillCount);
+				}
 				break;
 
 			case AudioCommandType::TriggerQuantizedNote: {
@@ -707,6 +732,7 @@ namespace audio {
 				const music::SectionArrangement& mainSec = pack.Section(activeSection_);
 				drumPattern_ = mainSec.drums;
 				activeChordDegree_ = mainSec.progression.DegreeAt(0);
+				dspSynth_.SetIntensityLayer(intensityLayer_);
 				RebuildArpChord();
 			} else if (bdPhase == kBreakdownPhaseTension || bdPhase == kBreakdownPhaseDrop) {
 				const music::SongSection bdSecId = (bdPhase == kBreakdownPhaseTension)

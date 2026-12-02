@@ -36,6 +36,14 @@ namespace game {
 		void SetBpm(double bpm) noexcept { bpm_ = bpm; }
 		void SetActiveGenre(music::GenreId genre, VfxRenderer& vfx) noexcept;
 		void TriggerTestBreakdown(VfxRenderer& vfx) noexcept;
+		void OnPaletteChanged(VfxRenderer& vfx) noexcept;
+
+		// Clean inspection & deterministic simulation helpers
+		int Shields() const noexcept { return shields_; }
+		int ActiveBarrierCount() const noexcept;
+		void SpawnPhaseSweepBarrierImmediate(float startY, float warningSec = 0.0f) noexcept;
+		void SpawnBreakdownCoreAt(float x, float y, int hp = 4) noexcept;
+		void GrantProgressionForTest(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept;
 
 		float PlayerX() const noexcept { return playerX_; }
 		float PlayerY() const noexcept { return playerY_; }
@@ -173,10 +181,24 @@ namespace game {
 			bool active = false;
 		};
 
+		struct PhaseSweepBarrier {
+			float y = 0.0f;
+			float halfThickness = 0.34f;
+			float warningTimer = 0.0f;
+			float warningDuration = 0.45f;
+			float speedMul = 1.05f;
+			bool shattered = false;
+			bool hitPlayer = false;
+			bool active = false;
+
+			bool IsWarning() const noexcept { return warningTimer > 0.0f; }
+		};
+
 		void OnBeatStep(uint64_t step, VfxRenderer& vfx) noexcept;
 		void AddCombo(int amount) noexcept;
 		void ApplyDamage(VfxRenderer& vfx) noexcept;
 		void SyncAudioLayer() noexcept;
+		void AdvanceProgression(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept;
 		void ShowBanner(const char* text, uint32_t color, float duration = 1.8f) noexcept;
 		void HandleGateCompleted(VfxRenderer& vfx, int choiceGroupId) noexcept;
 		void HandleGateOrTunnelMissed(int choiceGroupId) noexcept;
@@ -200,6 +222,7 @@ namespace game {
 		void SpawnTarget(float x, float y, TargetKind kind, bool octahedron, int hp) noexcept;
 		void SpawnPulseMine(float x, float y, float vx) noexcept;
 		void SpawnPowerUp(float x, float y, PowerUpType type) noexcept;
+		void SpawnPhaseSweepBarrier(float warningDurationSec) noexcept;
 		void SpawnAfterimage(float x, float y, float angle, bool beatSynced) noexcept;
 
 		void RenderHud(Framebuffer& fb, const VfxRenderer& vfx, const audio::AudioTelemetry& telemetry, float elapsedSeconds) const noexcept;
@@ -243,6 +266,7 @@ namespace game {
 		float droneSwell_ = 0.0f;
 		float droneUpdateAccum_ = 0.0f;
 
+		bool breakdownRoundActive_ = false;
 		bool breakdownSeenInTelemetry_ = false;
 		uint8_t lastBreakdownPhase_ = 0u;
 		double breakdownFallbackBeats_ = 0.0;
@@ -269,6 +293,9 @@ namespace game {
 		uint32_t phraseCounter_ = 0;
 		int nextChoiceGroupId_ = 1;
 		int nextSeqGroupId_ = 1;
+		uint64_t nextPhraseStep_ = 0;
+		uint32_t phrasesSincePowerUp_ = 0;
+		uint32_t phrasesSinceBarrier_ = 0;
 		uint32_t coreHitMelodyStep_ = 0;
 		uint8_t activeArpMotif_ = 0;
 		uint32_t powerUpPhraseCooldown_ = 0;
@@ -283,6 +310,7 @@ namespace game {
 		std::array<HarmonicCore, 16> cores_{};
 		std::array<PulseMine, 12> mines_{};
 		std::array<PowerUpPickup, 8> powerUps_{};
+		std::array<PhaseSweepBarrier, 4> barriers_{};
 		std::array<DashAfterimage, 12> afterimages_{};
 	};
 

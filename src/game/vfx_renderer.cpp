@@ -857,6 +857,7 @@ namespace game {
 			s.speedMul = 0.85f + nextRand() * 0.85f;
 			s.brightness = static_cast<uint8_t>(38 + static_cast<int>(nextRand() * 44.0f));
 		}
+		paletteCtrl_.Reset(PaletteId::CyberNeon);
 	}
 
 	void VfxRenderer::BeginFrame(Framebuffer& fb, Depthbuffer& db, float decayFactor) noexcept {
@@ -902,46 +903,52 @@ namespace game {
 
 	void VfxRenderer::TriggerBreakdownDropImpact() noexcept {
 		dropWaveTimer_ = 1.0f;
-		wings_.TriggerNextMode();
-		TriggerWingFlashWave(0xFFE058FFu);
-		TriggerRailFlash(0xFFE058FFu, 1.0f);
-		SpawnShockwave(0.0f, 0.0f, 0xFFE058FFu);
-		SpawnShockwave(0.0f, 0.0f, 0xFF34C8FFu);
+		const ColorPalette cpal = CurrentColorPalette();
+		TriggerWingFlashWave(cpal.accentFlash);
+		TriggerRailFlash(cpal.primaryRail, 1.0f);
+		SpawnShockwave(0.0f, 0.0f, cpal.primaryRail);
+		SpawnShockwave(0.0f, 0.0f, cpal.secondaryGlow);
 	}
 
 	void VfxRenderer::TriggerBreakdownExhale() noexcept {
 		exhaleWaveTimer_ = 1.0f;
-		wings_.TriggerNextMode();
-		TriggerWingFlashWave(0x48F8FFFFu);
-		TriggerRailFlash(0x48F8FFFFu, 0.95f);
-		SpawnShockwave(0.0f, 0.0f, 0x48F8FFFFu);
+		wings_.ExitBreakdownToNormalMode();
+		const ColorPalette cpal = CurrentColorPalette();
+		TriggerWingFlashWave(cpal.primaryRail);
+		TriggerRailFlash(cpal.primaryRail, 0.95f);
+		SpawnShockwave(0.0f, 0.0f, cpal.primaryRail);
+	}
+
+	ColorPalette VfxRenderer::CurrentColorPalette() const noexcept {
+		ColorPalette cpal = paletteCtrl_.CurrentPalette();
+		const float layerBoost = std::clamp(smoothedLayer_ / 4.0f, 0.0f, 1.0f) * 0.14f;
+		if (layerBoost > 0.001f) {
+			cpal.primaryRail = LerpRgbaClamped(cpal.primaryRail, cpal.accentFlash, layerBoost);
+			cpal.wingMid = LerpRgbaClamped(cpal.wingMid, cpal.wingHigh, layerBoost);
+		}
+		if (stageSection_ > 0u) {
+			const uint32_t accent = kSectionAccentColors[stageSection_ & 3u];
+			cpal.secondaryGlow = LerpRgbaClamped(cpal.secondaryGlow, accent, 0.16f);
+		}
+		const uint8_t effectiveBdPhase = (breakdownPhase_ != 0u)
+			? breakdownPhase_
+			: (breakdownVisualActive_ ? audio::kBreakdownPhaseDrop : audio::kBreakdownPhaseNone);
+		return ApplyBreakdownOverdrive(cpal, effectiveBdPhase, breakdownProgress_, breakdownCycleTime_);
 	}
 
 	LayerPalette VfxRenderer::CurrentPalette() const noexcept {
-		LayerPalette pal = SampleLayerPalette(smoothedLayer_);
-		if (stageSection_ > 0u) {
-			const uint32_t accent = kSectionAccentColors[stageSection_ & 3u];
-			pal.primary = LerpColor(pal.primary, accent, 0.28f);
-			pal.peak = LerpColor(pal.peak, accent, 0.18f);
-		}
-		if (breakdownPhase_ == audio::kBreakdownPhaseTension) {
-			const float t = 0.25f + 0.45f * breakdownProgress_;
-			pal.primary = LerpColor(pal.primary, 0xFF4CD4FFu, t);
-			pal.secondary = LerpColor(pal.secondary, 0xFFB830FFu, 0.35f * breakdownProgress_);
-			pal.peak = LerpColor(pal.peak, 0xFFE868FFu, t);
-		} else if (breakdownVisualActive_ || breakdownPhase_ == audio::kBreakdownPhaseDrop) {
-			const float cyc = 0.5f + 0.5f * std::sin(breakdownCycleTime_ * 2.8f);
-			const uint32_t cyclePrimary = LerpColor(0xFFE058FFu, 0xFF34C8FFu, cyc);
-			const uint32_t cycleSecondary = LerpColor(0x28F4FFFFu, 0xFF5838FFu, cyc);
-			pal.primary = LerpColor(pal.primary, cyclePrimary, 0.56f);
-			pal.secondary = LerpColor(pal.secondary, cycleSecondary, 0.48f);
-			pal.peak = LerpColor(pal.peak, 0xFFF2D8FFu, 0.42f);
-		}
-		return pal;
+		const ColorPalette cpal = CurrentColorPalette();
+		return LayerPalette{
+			cpal.primaryRail,
+			cpal.secondaryGlow,
+			cpal.accentFlash,
+			cpal.bgPulseTint
+		};
 	}
 
 	void VfxRenderer::UpdateBackdrop(float dt, double bpm, const audio::AudioTelemetry& telemetry) noexcept {
 		const float clampedDt = std::clamp(dt, 0.0f, 0.05f);
+		paletteCtrl_.Update(clampedDt);
 		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
 		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
 		const float streakSpeedScale = isDrop ? 2.65f : (isTension ? (1.0f + 0.65f * breakdownProgress_) : 1.0f);
@@ -1048,13 +1055,19 @@ namespace game {
 									 float damageFlash,
 									 float beatDashFlash) const noexcept {
 		const LaneRect lane = camera_.ComputeLaneRect();
-		const LayerPalette pal = CurrentPalette();
+		const ColorPalette cpal = CurrentColorPalette();
+		const LayerPalette pal{ cpal.primaryRail, cpal.secondaryGlow, cpal.accentFlash, cpal.bgPulseTint };
 		const float kickSig = std::max(telemetry.kickPulse, std::pow(1.0f - std::clamp(telemetry.beatPhase, 0.0f, 1.0f), 4.0f) * 0.55f);
 		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
 		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
 
 		// 1. Left & Right Full-Height Procedural Visualizer Wings (outside the 3:4 rails)
-		wings_.Render(fb, lane, pal, telemetry, wingWaveTimer_, wingWaveColor_);
+		wings_.Render(fb, lane, cpal, telemetry, wingWaveTimer_, wingWaveColor_);
+
+		// 1B. Subtle palette background pulse wash inside the 3:4 lane
+		const float bgPulseStrength = (0.14f + 0.34f * kickSig + (isDrop ? 0.22f : 0.0f));
+		const uint32_t laneBgTint = ScaleColor(cpal.bgPulseTint, bgPulseStrength);
+		FillRectAdditive2D(fb, lane.left + 2, lane.top + 2, lane.width - 4, lane.height - 4, laneBgTint);
 
 		// 2. Dynamic Playfield Atmosphere (Inside the 3:4 Corridor, clipped cleanly to lane rect)
 		const float streakLenMul = isDrop ? 2.2f : 1.0f;
@@ -1177,7 +1190,7 @@ namespace game {
 			const float cx = static_cast<float>(fb.Width()) * 0.5f;
 			const float cy = static_cast<float>(fb.Height()) * 0.5f;
 			const float fade = dropWaveTimer_ * dropWaveTimer_;
-			const std::array<uint32_t, 3> waveCols = { 0xFFE058FFu, 0xFF34C8FFu, 0x28F4FFFFu };
+			const std::array<uint32_t, 3> waveCols = { cpal.primaryRail, cpal.secondaryGlow, cpal.accentFlash };
 			for (size_t w = 0; w < 3; ++w) {
 				const float r = std::max(8.0f, (p - static_cast<float>(w) * 0.08f) * maxR);
 				const uint32_t col = ScaleColor(waveCols[w], fade);

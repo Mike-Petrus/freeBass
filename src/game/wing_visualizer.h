@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_engine/telemetry.h"
+#include "game/color_palette.h"
 #include "renderer/framebuffer.h"
 
 #include <array>
@@ -29,21 +30,42 @@ namespace game {
 		SpectrumBars = 0,
 		MetaballBlobs = 1,
 		PlasmaClouds = 2,
-		AudioFractals = 3
+		AudioFractals = 3,
+		HypnoticVortex = 4,
+		HarmonicInterference = 5,
+		AuroraRibbons = 6,
+		SupernovaKaleidoscope = 7,
+		HyperStormGrid = 8
 	};
+
+	inline constexpr uint8_t kNormalWingModeCount = 7u;
+	inline constexpr uint8_t kBreakdownWingModeCount = 2u;
+	inline constexpr uint8_t kTotalWingModeCount = 9u;
+
+	constexpr bool IsBreakdownWingMode(WingMode mode) noexcept {
+		return static_cast<uint8_t>(mode) >= kNormalWingModeCount;
+	}
 
 	inline constexpr const char* WingModeName(WingMode mode) noexcept {
 		switch (mode) {
-		case WingMode::SpectrumBars:  return "BARS";
-		case WingMode::MetaballBlobs: return "BLOBS";
-		case WingMode::PlasmaClouds:  return "PLASMA";
-		case WingMode::AudioFractals: return "FRACTAL";
-		default:                      return "BARS";
+		case WingMode::SpectrumBars:          return "BARS";
+		case WingMode::MetaballBlobs:         return "BLOBS";
+		case WingMode::PlasmaClouds:          return "PLASMA";
+		case WingMode::AudioFractals:         return "FRACTAL";
+		case WingMode::HypnoticVortex:        return "VORTEX";
+		case WingMode::HarmonicInterference:  return "MOIRE";
+		case WingMode::AuroraRibbons:         return "AURORA";
+		case WingMode::SupernovaKaleidoscope: return "SUPERNOVA";
+		case WingMode::HyperStormGrid:        return "HYPERSTORM";
+		default:                              return "BARS";
 		}
 	}
 
+	WingMode SelectNextNormalWingMode(WingMode current, uint32_t& rngState) noexcept;
+	WingMode SelectBreakdownWingMode(WingMode lastBreakdownMode, uint32_t& rngState) noexcept;
+
 	// Zero-allocation (after construction) quarter-resolution procedural wing visualizer
-	// rendering mirrored audio-reactive modes with dramatic ~0.8s wipe+crossfade transitions.
+	// rendering 7 normal + 2 breakdown-exclusive mirrored audio-reactive modes with ~0.8s wipes.
 	class WingVisualizer {
 	public:
 		static constexpr int kBlockSize = 4;
@@ -56,7 +78,10 @@ namespace game {
 
 		void SetBreakdownVisualState(uint8_t phase, float progress) noexcept;
 		void TriggerTransition(WingMode nextMode) noexcept;
-		void TriggerNextMode() noexcept;
+		void TriggerNextNormalMode() noexcept;
+		void TriggerBreakdownMode() noexcept;
+		void ExitBreakdownToNormalMode() noexcept;
+		void TriggerNextMode() noexcept { TriggerNextNormalMode(); }
 		void CycleMode() noexcept;
 
 		WingMode CurrentMode() const noexcept { return currentMode_; }
@@ -64,7 +89,7 @@ namespace game {
 
 		void Render(Framebuffer& fb,
 					const LaneRect& lane,
-					const LayerPalette& pal,
+					const ColorPalette& pal,
 					const audio::AudioTelemetry& telemetry,
 					float wingWaveTimer,
 					uint32_t wingWaveColor) const noexcept;
@@ -81,7 +106,7 @@ namespace game {
 								std::vector<RgbaPixel>& outBuf,
 								int qW,
 								int qH,
-								const LayerPalette& pal,
+								const ColorPalette& pal,
 								const audio::AudioTelemetry& telemetry,
 								float wingWaveTimer,
 								uint32_t wingWaveColor) const noexcept;
@@ -89,7 +114,7 @@ namespace game {
 		void RenderSpectrumBars(std::vector<RgbaPixel>& outBuf,
 								int qW,
 								int qH,
-								const LayerPalette& pal,
+								const ColorPalette& pal,
 								const audio::AudioTelemetry& telemetry,
 								float wingWaveTimer,
 								uint32_t wingWaveColor) const noexcept;
@@ -97,20 +122,50 @@ namespace game {
 		void RenderMetaballs(std::vector<RgbaPixel>& outBuf,
 							 int qW,
 							 int qH,
-							 const LayerPalette& pal,
+							 const ColorPalette& pal,
 							 const audio::AudioTelemetry& telemetry) const noexcept;
 
 		void RenderPlasma(std::vector<RgbaPixel>& outBuf,
 						  int qW,
 						  int qH,
-						  const LayerPalette& pal,
+						  const ColorPalette& pal,
 						  const audio::AudioTelemetry& telemetry) const noexcept;
 
 		void RenderFractals(std::vector<RgbaPixel>& outBuf,
 							int qW,
 							int qH,
-							const LayerPalette& pal,
+							const ColorPalette& pal,
 							const audio::AudioTelemetry& telemetry) const noexcept;
+
+		void RenderHypnoticVortex(std::vector<RgbaPixel>& outBuf,
+								  int qW,
+								  int qH,
+								  const ColorPalette& pal,
+								  const audio::AudioTelemetry& telemetry) const noexcept;
+
+		void RenderHarmonicInterference(std::vector<RgbaPixel>& outBuf,
+										int qW,
+										int qH,
+										const ColorPalette& pal,
+										const audio::AudioTelemetry& telemetry) const noexcept;
+
+		void RenderAuroraRibbons(std::vector<RgbaPixel>& outBuf,
+								 int qW,
+								 int qH,
+								 const ColorPalette& pal,
+								 const audio::AudioTelemetry& telemetry) const noexcept;
+
+		void RenderSupernovaKaleidoscope(std::vector<RgbaPixel>& outBuf,
+										 int qW,
+										 int qH,
+										 const ColorPalette& pal,
+										 const audio::AudioTelemetry& telemetry) const noexcept;
+
+		void RenderHyperStormGrid(std::vector<RgbaPixel>& outBuf,
+								  int qW,
+								  int qH,
+								  const ColorPalette& pal,
+								  const audio::AudioTelemetry& telemetry) const noexcept;
 
 		int qMaxW_ = 128;
 		int qMaxH_ = 180;
@@ -119,6 +174,11 @@ namespace game {
 
 		WingMode currentMode_ = WingMode::SpectrumBars;
 		WingMode prevMode_ = WingMode::SpectrumBars;
+		WingMode lastNormalMode_ = WingMode::SpectrumBars;
+		WingMode lastBreakdownMode_ = WingMode::HyperStormGrid;
+		uint8_t prevBreakdownPhase_ = 0u;
+		uint32_t rngState_ = 0x7A39C5D1u;
+
 		bool transitioning_ = false;
 		bool wipeRadial_ = false;
 		float transitionTimer_ = 0.0f;

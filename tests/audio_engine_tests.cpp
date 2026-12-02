@@ -1,3 +1,4 @@
+#include "audio_engine/audio_engine.h"
 #include "audio_engine/dsp_synth.h"
 #include "audio_engine/fft.h"
 #include "audio_engine/spsc_queue.h"
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <memory>
 #include <numbers>
 #include <thread>
 
@@ -618,6 +620,58 @@ namespace {
 		}
 	}
 
+	void TestAudioEngineBreakdownProtection(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::DarkTechno);
+
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> stereoBuf{};
+
+		engine->SetIntensityLayer(3u);
+		engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+		CHECK(engine->ReadTelemetry().intensityLayer == 3u);
+		CHECK(engine->ReadTelemetry().breakdownPhase == audio::kBreakdownPhaseNone);
+
+		// Trigger breakdown and verify immediate tension phase
+		engine->TriggerBreakdown();
+		engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+		CHECK(engine->IsBreakdownActive());
+		CHECK(engine->ReadTelemetry().breakdownPhase == audio::kBreakdownPhaseTension);
+
+		// Concurrent gameplay commands must NOT cancel or overwrite the active breakdown
+		engine->SetIntensityLayer(0u);
+		engine->SetChordDegree(4);
+		engine->TriggerTrackEvolution(2u);
+		engine->SetDroneState(true, 1, 1.0f);
+		engine->TriggerGenreFill();
+
+		bool sawDrop = false;
+		bool sawComplete = false;
+		// DarkTechno 8 bars @ 132 BPM ~ 14.55s (~2510 chunks of 256 frames)
+		for (int chunk = 0; chunk < 2800; ++chunk) {
+			if (chunk == 1200) {
+				// Hammer commands again mid-sequence
+				engine->SetIntensityLayer(0u);
+				engine->SetChordDegree(2);
+				engine->TriggerTrackEvolution(3u);
+			}
+			engine->RenderChunk(stereoBuf.data(), kChunkFrames);
+			const audio::AudioTelemetry t = engine->ReadTelemetry();
+			if (t.breakdownPhase == audio::kBreakdownPhaseDrop) {
+				sawDrop = true;
+			} else if (sawDrop && t.breakdownPhase == audio::kBreakdownPhaseNone) {
+				sawComplete = true;
+				break;
+			}
+		}
+
+		CHECK(sawDrop);
+		CHECK(sawComplete);
+		CHECK(!engine->IsBreakdownActive());
+		// Stored layer 0 is cleanly reflected in telemetry once breakdown finishes
+		CHECK(engine->ReadTelemetry().intensityLayer == 0u);
+	}
+
 } // namespace
 
 int main() {
@@ -634,6 +688,7 @@ int main() {
 	TestDspSynthBreakdownSequence(failures);
 	TestTelemetryBreakdownAndSectionFields(failures);
 	TestAllGenresRenderSections(failures);
+	TestAudioEngineBreakdownProtection(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

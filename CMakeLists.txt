@@ -42,21 +42,36 @@ add_test(NAME music_core_tests COMMAND music_core_tests)
 
 add_executable(audio_engine_tests
 	tests/audio_engine_tests.cpp
+	src/audio_engine/audio_engine.cpp
 	src/audio_engine/dsp_synth.cpp
+	src/audio_engine/tsf_impl.cpp
 )
-target_link_libraries(audio_engine_tests PRIVATE music_core)
+target_link_libraries(audio_engine_tests PRIVATE music_core SDL3::SDL3)
 target_include_directories(audio_engine_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(audio_engine_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
 freebass_apply_warnings(audio_engine_tests)
 
 add_test(NAME audio_engine_tests COMMAND audio_engine_tests)
 
 add_executable(game_tests
 	tests/game_tests.cpp
+	src/game/arena_game.cpp
+	src/game/color_palette.cpp
+	src/game/vfx_renderer.cpp
+	src/game/wing_visualizer.cpp
+	src/audio_engine/audio_engine.cpp
+	src/audio_engine/dsp_synth.cpp
+	src/audio_engine/tsf_impl.cpp
+	renderer/draw.cpp
+	renderer/rasterizer.cpp
+	scene/mesh.cpp
 )
+target_link_libraries(game_tests PRIVATE music_core SDL3::SDL3)
 target_include_directories(game_tests PRIVATE
 	${CMAKE_SOURCE_DIR}
 	${CMAKE_SOURCE_DIR}/src
 )
+target_include_directories(game_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
 freebass_apply_warnings(game_tests)
 
 add_test(NAME game_tests COMMAND game_tests)
@@ -68,6 +83,7 @@ add_executable(freebass
 	src/audio_engine/dsp_synth.cpp
 	src/audio_engine/tsf_impl.cpp
 	src/game/arena_game.cpp
+	src/game/color_palette.cpp
 	src/game/demo_sandbox_scene.cpp
 	src/game/input_state.cpp
 	src/game/vfx_renderer.cpp

@@ -92,6 +92,13 @@ namespace game {
 			}
 			break;
 
+		case SDLK_C:
+			if (!isRepeat) {
+				vfx_.CyclePalette();
+				arena_.OnPaletteChanged(vfx_);
+			}
+			break;
+
 		case SDLK_G:
 			if (!isRepeat) {
 				genreIndex_ = (genreIndex_ + 1u) % music::kGenreCount;

@@ -63,6 +63,7 @@ namespace game {
 	inline constexpr float kPlayerHitRadius = 0.44f * kPlayerScaleFactor;
 	inline constexpr float kPlayerMeshScale = 0.78f * kPlayerScaleFactor;
 	inline constexpr float kPlayerAfterimageScale = 0.75f * kPlayerScaleFactor;
+	inline constexpr float kDashCooldownSec = 1.05f;
 
 	// Track Evolution & Multiplier Ladder rules
 	inline constexpr int kGatesForEvolution = 3;
@@ -375,6 +376,63 @@ namespace game {
 							   HazardRange& hazards,
 							   float blastRadius = kPulseMineBlastRadius) noexcept {
 		return DetonatePulseMineBlast(mineX, mineY, hazards, [](const auto&) noexcept {}, blastRadius);
+	}
+
+	enum class BarrierCollisionResult : uint8_t {
+		None = 0,
+		ShatteredByDash,
+		DamagedPlayer
+	};
+
+	// Swept relative-Y overlap check between the player and a full-lane horizontal PhaseSweepBarrier.
+	constexpr BarrierCollisionResult EvaluatePhaseBarrierCollision(float prevPlayerY,
+																 float currPlayerY,
+																 float playerHitRadius,
+																 float prevBarrierY,
+																 float currBarrierY,
+																 float barrierHalfThickness,
+																 bool isWarning,
+																 bool alreadyShattered,
+																 bool alreadyHitPlayer,
+																 bool isDashing) noexcept {
+		if (isWarning || alreadyShattered) {
+			return BarrierCollisionResult::None;
+		}
+		const float hitSum = std::max(0.0f, playerHitRadius) + std::max(0.0f, barrierHalfThickness);
+		const float d0 = prevPlayerY - prevBarrierY;
+		const float d1 = currPlayerY - currBarrierY;
+		const float dMin = (d0 < d1) ? d0 : d1;
+		const float dMax = (d0 > d1) ? d0 : d1;
+		if (dMin > hitSum || dMax < -hitSum) {
+			return BarrierCollisionResult::None;
+		}
+		if (isDashing) {
+			return BarrierCollisionResult::ShatteredByDash;
+		}
+		if (alreadyHitPlayer) {
+			return BarrierCollisionResult::None;
+		}
+		return BarrierCollisionResult::DamagedPlayer;
+	}
+
+	constexpr BarrierCollisionResult EvaluatePhaseBarrierCollision(float playerY,
+																 float playerHitRadius,
+																 float barrierY,
+																 float barrierHalfThickness,
+																 bool isWarning,
+																 bool alreadyShattered,
+																 bool alreadyHitPlayer,
+																 bool isDashing) noexcept {
+		return EvaluatePhaseBarrierCollision(playerY,
+											 playerY,
+											 playerHitRadius,
+											 barrierY,
+											 barrierY,
+											 barrierHalfThickness,
+											 isWarning,
+											 alreadyShattered,
+											 alreadyHitPlayer,
+											 isDashing);
 	}
 
 } // namespace game

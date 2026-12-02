@@ -84,10 +84,14 @@ namespace audio {
 		// so the application can continue running visually.
 		bool Init(const std::string& soundFontPath = "");
 
+		// Initializes sequencer & DSP state for deterministic offline rendering/testing without SDL audio.
+		void InitOffline(music::GenreId genre = music::GenreId::DarkTechno) noexcept;
+
 		// Stops the SDL3 audio stream and releases TinySoundFont resources.
 		void Shutdown();
 
 		bool IsAudioReady() const noexcept { return audioReady_; }
+		bool IsBreakdownActive() const noexcept { return dspSynth_.BreakdownPhase() != kBreakdownPhaseNone; }
 
 		// Main-thread lock-free control API
 		void SetPlaying(bool playing) noexcept;
@@ -148,6 +152,7 @@ namespace audio {
 			bool active = false;
 		};
 
+		void InitSequencerState(music::GenreId genre) noexcept;
 		void ProcessCommands() noexcept;
 		void SchedulePendingEvent(const PendingEvent& ev) noexcept;
 		void ExecutePendingEvent(const PendingEvent& ev, bool hasStepAtCursor) noexcept;

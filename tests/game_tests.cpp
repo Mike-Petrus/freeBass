@@ -1,9 +1,18 @@
+#include "audio_engine/audio_engine.h"
+#include "game/arena_game.h"
 #include "game/arena_rules.h"
+#include "game/color_palette.h"
 #include "game/game_meshes.h"
 #include "game/input_state.h"
+#include "game/vfx_renderer.h"
+#include "game/wing_visualizer.h"
+#include "renderer/framebuffer.h"
 
+#include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <memory>
 
 namespace {
 
@@ -305,6 +314,219 @@ namespace {
 		CHECK(!hazards[3].active);
 	}
 
+	void TestNaturalBreakdownTriggersAudio(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::DarkTechno);
+
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+		arena->Reset(*vfx);
+
+		std::array<float, audio::AudioEngine::kRenderChunkFrames * 2u> stereoBuf{};
+
+		// Path A: Natural 1x -> 2x -> 4x -> 8x -> fill breakdown charge to 100% -> 20x
+		arena->GrantProgressionForTest(30, 0.0f, *vfx); // 6 + 10 + 14 = 30 -> 8x
+		CHECK(arena->ActiveMultiplier() == 8);
+		CHECK(!arena->InBreakdown());
+
+		arena->GrantProgressionForTest(0, 100.0f, *vfx);
+		CHECK(arena->InBreakdown());
+		CHECK(arena->ActiveMultiplier() == 20);
+		CHECK(game::IsBreakdownWingMode(vfx->CurrentWingMode()));
+
+		engine->RenderChunk(stereoBuf.data(), audio::AudioEngine::kRenderChunkFrames);
+		CHECK(engine->IsBreakdownActive());
+		CHECK(engine->ReadTelemetry().breakdownPhase == audio::kBreakdownPhaseTension);
+
+		// Subsequent gameplay audio commands must NOT cancel the active breakdown
+		engine->SetIntensityLayer(1u);
+		engine->SetChordDegree(3);
+		engine->TriggerTrackEvolution(1u);
+		for (int c = 0; c < 12; ++c) {
+			engine->RenderChunk(stereoBuf.data(), audio::AudioEngine::kRenderChunkFrames);
+		}
+		CHECK(engine->IsBreakdownActive());
+		CHECK(engine->ReadTelemetry().breakdownPhase == audio::kBreakdownPhaseTension);
+
+		// Path B: Shattering an Armored Breakdown Core also triggers 20x + AudioEngine Breakdown
+		engine->InitOffline(music::GenreId::DarkTechno);
+		arena->Reset(*vfx);
+		CHECK(!arena->InBreakdown());
+
+		arena->SpawnBreakdownCoreAt(arena->PlayerX(), arena->PlayerY(), 4);
+		game::InputState dashInput{};
+		dashInput.aimX = 0.0f;
+		dashInput.aimY = 1.0f;
+		dashInput.dashPressed = true;
+		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
+
+		CHECK(arena->InBreakdown());
+		CHECK(arena->ActiveMultiplier() == 20);
+		engine->RenderChunk(stereoBuf.data(), audio::AudioEngine::kRenderChunkFrames);
+		CHECK(engine->IsBreakdownActive());
+		CHECK(engine->ReadTelemetry().breakdownPhase == audio::kBreakdownPhaseTension);
+	}
+
+	void TestPhaseSweepBarrierCollisionAndDash(int& failures) {
+		// Pure collision rule checks
+		CHECK(game::EvaluatePhaseBarrierCollision(-4.8f, 0.37f, -4.8f, 0.34f, true, false, false, false) ==
+			  game::BarrierCollisionResult::None);
+		CHECK(game::EvaluatePhaseBarrierCollision(-4.8f, 0.37f, -4.8f, 0.34f, false, false, false, false) ==
+			  game::BarrierCollisionResult::DamagedPlayer);
+		CHECK(game::EvaluatePhaseBarrierCollision(-4.8f, 0.37f, -4.8f, 0.34f, false, false, false, true) ==
+			  game::BarrierCollisionResult::ShatteredByDash);
+		// Swept crossing in one fast dash step
+		CHECK(game::EvaluatePhaseBarrierCollision(-5.2f, -4.1f, 0.37f, -4.5f, -4.6f, 0.34f, false, false, false, true) ==
+			  game::BarrierCollisionResult::ShatteredByDash);
+
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::DarkTechno);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Non-dashing collision deals 1 shield damage
+		arena->Reset(*vfx);
+		for (int i = 0; i < 45; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx); // Expire initial 0.6s invuln
+		}
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
+		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY() + 0.05f, 0.0f);
+		CHECK(arena->ActiveBarrierCount() == 1);
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields - 1);
+
+		// 2. Dashing through a PhaseSweepBarrier takes zero damage, shatters it, and awards score
+		arena->Reset(*vfx);
+		for (int i = 0; i < 45; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		const int64_t scoreBefore = arena->Score();
+		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY() + 0.15f, 0.0f);
+		CHECK(arena->ActiveBarrierCount() == 1);
+
+		game::InputState dashInput{};
+		dashInput.moveY = 1.0f;
+		dashInput.aimX = 0.0f;
+		dashInput.aimY = 1.0f;
+		dashInput.dashPressed = true;
+		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
+
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
+		CHECK(arena->ActiveBarrierCount() == 0);
+		CHECK(arena->Score() > scoreBefore);
+	}
+
+	void TestColorPalettesAndWingModes(int& failures) {
+		// Verify all 8 curated palettes and clamped channel interpolation
+		CHECK(game::kColorPaletteCount == 8u);
+		for (size_t i = 0; i < game::kColorPaletteCount; ++i) {
+			const game::ColorPalette& p = game::GetColorPalette(game::PaletteFromIndex(i));
+			CHECK(p.name != nullptr && p.name[0] != '\0');
+			CHECK((p.primaryRail & 0xFFu) == 0xFFu);
+			CHECK((p.secondaryGlow & 0xFFu) == 0xFFu);
+			CHECK((p.wingLow & 0xFFu) == 0xFFu);
+			CHECK((p.wingMid & 0xFFu) == 0xFFu);
+			CHECK((p.wingHigh & 0xFFu) == 0xFFu);
+			CHECK((p.accentFlash & 0xFFu) == 0xFFu);
+		}
+
+		// Edge / NaN / overdrive clamp safety
+		const uint32_t cNeg = game::LerpRgbaClamped(0x102030FFu, 0xF0E0D0FFu, -2.5f);
+		const uint32_t cOver = game::LerpRgbaClamped(0x102030FFu, 0xF0E0D0FFu, 3.5f);
+		const uint32_t cNan = game::LerpRgbaClamped(0x102030FFu, 0xF0E0D0FFu, std::numeric_limits<float>::quiet_NaN());
+		CHECK(cNeg == 0x102030FFu);
+		CHECK(cOver == 0xF0E0D0FFu);
+		CHECK(cNan == 0x102030FFu);
+
+		const game::ColorPalette& pA = game::GetColorPalette(game::PaletteId::CyberNeon);
+		const game::ColorPalette& pB = game::GetColorPalette(game::PaletteId::MoltenObsidian);
+		const game::ColorPalette pMid = game::LerpColorPalette(pA, pB, 0.5f);
+		CHECK((pMid.primaryRail & 0xFFu) == 0xFFu);
+		const game::ColorPalette pOver = game::ApplyBreakdownOverdrive(pB, audio::kBreakdownPhaseDrop, 0.5f, 1.25f);
+		CHECK((pOver.primaryRail & 0xFFu) == 0xFFu);
+		CHECK((pOver.wingHigh & 0xFFu) == 0xFFu);
+
+		game::PaletteController ctrl;
+		ctrl.Reset(game::PaletteId::CyberNeon);
+		CHECK(ctrl.TargetId() == game::PaletteId::CyberNeon);
+		ctrl.CycleNext(1.5f);
+		CHECK(ctrl.IsTransitioning());
+		CHECK(ctrl.TargetId() == game::PaletteId::MoltenObsidian);
+		for (int step = 0; step < 15; ++step) {
+			ctrl.Update(0.05f); // 0.75s
+		}
+		CHECK(ctrl.IsTransitioning());
+		for (int step = 0; step < 16; ++step) {
+			ctrl.Update(0.05f); // +0.80s -> 1.55s >= 1.5s
+		}
+		CHECK(!ctrl.IsTransitioning());
+		CHECK(ctrl.CurrentPalette().primaryRail == pB.primaryRail);
+
+		// Wing mode counts, non-repeating normal selection, and breakdown-exclusive enforcement
+		CHECK(game::kNormalWingModeCount == 7u);
+		CHECK(game::kBreakdownWingModeCount == 2u);
+		CHECK(game::kTotalWingModeCount == 9u);
+
+		game::WingVisualizer wings(1280, 720, game::LaneRect{});
+		wings.Reset();
+		CHECK(!game::IsBreakdownWingMode(wings.CurrentMode()));
+
+		for (int i = 0; i < 25; ++i) {
+			const game::WingMode prev = wings.CurrentMode();
+			wings.TriggerNextNormalMode();
+			const game::WingMode next = wings.CurrentMode();
+			CHECK(next != prev);
+			CHECK(!game::IsBreakdownWingMode(next));
+		}
+
+		// Entering breakdown strictly picks a breakdown-exclusive mode
+		wings.SetBreakdownVisualState(audio::kBreakdownPhaseTension, 0.25f);
+		CHECK(game::IsBreakdownWingMode(wings.CurrentMode()));
+		wings.SetBreakdownVisualState(audio::kBreakdownPhaseDrop, 0.5f);
+		CHECK(game::IsBreakdownWingMode(wings.CurrentMode()));
+		wings.SetBreakdownVisualState(audio::kBreakdownPhaseNone, 0.0f);
+		CHECK(!game::IsBreakdownWingMode(wings.CurrentMode()));
+
+		// Smoke-render all 9 wing modes into a framebuffer
+		Framebuffer fb(320, 180);
+		const game::LaneRect smallLane{ 100, 10, 220, 170, 120, 160 };
+		audio::AudioTelemetry tel{};
+		tel.rmsEnergy = 0.65f;
+		tel.bassEnergy = 0.72f;
+		tel.midEnergy = 0.55f;
+		tel.highEnergy = 0.48f;
+		tel.kickPulse = 0.80f;
+		tel.beatPhase = 0.25f;
+		tel.spectrum.fill(0.5f);
+		for (size_t i = 0; i < tel.waveform.size(); ++i) {
+			tel.waveform[i] = std::sin(static_cast<float>(i) * 0.15f) * 0.5f;
+		}
+
+		for (uint8_t m = 0; m < game::kTotalWingModeCount; ++m) {
+			fb.Clear(0x000000FFu);
+			const game::WingMode mode = static_cast<game::WingMode>(m);
+			wings.TriggerTransition(mode);
+			wings.SetBreakdownVisualState(game::IsBreakdownWingMode(mode) ? audio::kBreakdownPhaseDrop : audio::kBreakdownPhaseNone, 0.5f);
+			wings.Update(0.016f, tel);
+			wings.Render(fb, smallLane, pA, tel, 0.5f, pA.accentFlash);
+
+			bool hasLitPixel = false;
+			const uint32_t* pixels = fb.Data();
+			const size_t pixelCount = static_cast<size_t>(fb.Width()) * static_cast<size_t>(fb.Height());
+			for (size_t pxIdx = 0; pxIdx < pixelCount; ++pxIdx) {
+				if ((pixels[pxIdx] & 0xFFFFFF00u) != 0u) {
+					hasLitPixel = true;
+					break;
+				}
+			}
+			CHECK(hasLitPixel);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -319,6 +541,9 @@ int main() {
 	TestPowerUpTimersAndWeaponStats(failures);
 	TestChordGateSequenceTracking(failures);
 	TestPulseMineBlastRadiusClearing(failures);
+	TestNaturalBreakdownTriggersAudio(failures);
+	TestPhaseSweepBarrierCollisionAndDash(failures);
+	TestColorPalettesAndWingModes(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

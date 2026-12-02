@@ -12,6 +12,9 @@ namespace game {
 		constexpr float kTwoPi = 2.0f * kPi;
 
 		uint8_t ClampByte(float v) noexcept {
+			if (!std::isfinite(v)) {
+				return 0u;
+			}
 			const int iv = static_cast<int>(v);
 			if (iv <= 0) {
 				return 0u;
@@ -42,6 +45,18 @@ namespace game {
 			outB = b0 + (b1 - b0) * k;
 		}
 
+		uint32_t StepRng(uint32_t& state) noexcept {
+			if (state == 0u) {
+				state = 0x7A39C5D1u;
+			}
+			uint32_t x = state;
+			x ^= x << 13;
+			x ^= x >> 17;
+			x ^= x << 5;
+			state = x;
+			return x;
+		}
+
 		// Phosphor-friendly additive blend that keeps trail warmth without saturating to pure white
 		void BlendWingPixel(Framebuffer& fb, int x, int y, uint8_t r, uint8_t g, uint8_t b) noexcept {
 			const int w = fb.Width();
@@ -64,6 +79,22 @@ namespace game {
 
 	} // namespace
 
+	WingMode SelectNextNormalWingMode(WingMode current, uint32_t& rngState) noexcept {
+		const uint8_t curIdx = IsBreakdownWingMode(current)
+			? static_cast<uint8_t>(StepRng(rngState) % kNormalWingModeCount)
+			: static_cast<uint8_t>(current);
+		const uint8_t offset = static_cast<uint8_t>(1u + (StepRng(rngState) % (kNormalWingModeCount - 1u)));
+		const uint8_t nextIdx = static_cast<uint8_t>((curIdx + offset) % kNormalWingModeCount);
+		return static_cast<WingMode>(nextIdx);
+	}
+
+	WingMode SelectBreakdownWingMode(WingMode lastBreakdownMode, uint32_t& rngState) noexcept {
+		(void)rngState;
+		return (lastBreakdownMode == WingMode::SupernovaKaleidoscope)
+			? WingMode::HyperStormGrid
+			: WingMode::SupernovaKaleidoscope;
+	}
+
 	WingVisualizer::WingVisualizer(int screenWidth, int screenHeight, const LaneRect& initialLane) {
 		const int leftSpan = std::max(32, initialLane.left - 8);
 		const int rightSpan = std::max(32, screenWidth - initialLane.right - 8);
@@ -79,6 +110,9 @@ namespace game {
 	void WingVisualizer::Reset() noexcept {
 		currentMode_ = WingMode::SpectrumBars;
 		prevMode_ = WingMode::SpectrumBars;
+		lastNormalMode_ = WingMode::SpectrumBars;
+		lastBreakdownMode_ = WingMode::HyperStormGrid;
+		prevBreakdownPhase_ = 0u;
 		transitioning_ = false;
 		transitionTimer_ = 0.0f;
 		animTime_ = 0.0f;
@@ -127,33 +161,63 @@ namespace game {
 	void WingVisualizer::SetBreakdownVisualState(uint8_t phase, float progress) noexcept {
 		breakdownPhase_ = phase;
 		breakdownProgress_ = std::clamp(progress, 0.0f, 1.0f);
+
+		if (phase != audio::kBreakdownPhaseNone && prevBreakdownPhase_ == audio::kBreakdownPhaseNone) {
+			if (!IsBreakdownWingMode(currentMode_)) {
+				TriggerBreakdownMode();
+			}
+		} else if (phase == audio::kBreakdownPhaseNone && prevBreakdownPhase_ != audio::kBreakdownPhaseNone) {
+			if (IsBreakdownWingMode(currentMode_)) {
+				ExitBreakdownToNormalMode();
+			}
+		}
+		prevBreakdownPhase_ = phase;
 	}
 
 	void WingVisualizer::TriggerTransition(WingMode nextMode) noexcept {
 		if (nextMode == currentMode_ && !transitioning_) {
 			return;
 		}
+		if (!IsBreakdownWingMode(currentMode_)) {
+			lastNormalMode_ = currentMode_;
+		} else {
+			lastBreakdownMode_ = currentMode_;
+		}
 		prevMode_ = currentMode_;
 		currentMode_ = nextMode;
+		if (!IsBreakdownWingMode(nextMode)) {
+			lastNormalMode_ = nextMode;
+		} else {
+			lastBreakdownMode_ = nextMode;
+		}
 		transitioning_ = true;
 		transitionTimer_ = 0.0f;
 		wipeRadial_ = !wipeRadial_;
 	}
 
-	void WingVisualizer::TriggerNextMode() noexcept {
-		const uint8_t next = static_cast<uint8_t>((static_cast<uint8_t>(currentMode_) + 1u) & 3u);
-		TriggerTransition(static_cast<WingMode>(next));
+	void WingVisualizer::TriggerNextNormalMode() noexcept {
+		const WingMode reference = IsBreakdownWingMode(currentMode_) ? lastNormalMode_ : currentMode_;
+		TriggerTransition(SelectNextNormalWingMode(reference, rngState_));
+	}
+
+	void WingVisualizer::TriggerBreakdownMode() noexcept {
+		TriggerTransition(SelectBreakdownWingMode(lastBreakdownMode_, rngState_));
+	}
+
+	void WingVisualizer::ExitBreakdownToNormalMode() noexcept {
+		TriggerTransition(SelectNextNormalWingMode(lastNormalMode_, rngState_));
 	}
 
 	void WingVisualizer::CycleMode() noexcept {
-		TriggerNextMode();
+		const uint8_t next = static_cast<uint8_t>((static_cast<uint8_t>(currentMode_) + 1u) % kTotalWingModeCount);
+		TriggerTransition(static_cast<WingMode>(next));
 	}
 
 	void WingVisualizer::RenderModeToBuffer(WingMode mode,
 											  std::vector<RgbaPixel>& outBuf,
 											  int qW,
 											  int qH,
-											  const LayerPalette& pal,
+											  const ColorPalette& pal,
 											  const audio::AudioTelemetry& telemetry,
 											  float wingWaveTimer,
 											  uint32_t wingWaveColor) const noexcept {
@@ -170,23 +234,38 @@ namespace game {
 		case WingMode::AudioFractals:
 			RenderFractals(outBuf, qW, qH, pal, telemetry);
 			break;
+		case WingMode::HypnoticVortex:
+			RenderHypnoticVortex(outBuf, qW, qH, pal, telemetry);
+			break;
+		case WingMode::HarmonicInterference:
+			RenderHarmonicInterference(outBuf, qW, qH, pal, telemetry);
+			break;
+		case WingMode::AuroraRibbons:
+			RenderAuroraRibbons(outBuf, qW, qH, pal, telemetry);
+			break;
+		case WingMode::SupernovaKaleidoscope:
+			RenderSupernovaKaleidoscope(outBuf, qW, qH, pal, telemetry);
+			break;
+		case WingMode::HyperStormGrid:
+			RenderHyperStormGrid(outBuf, qW, qH, pal, telemetry);
+			break;
 		}
 	}
 
 	void WingVisualizer::RenderSpectrumBars(std::vector<RgbaPixel>& outBuf,
 											int qW,
 											int qH,
-											const LayerPalette& pal,
+											const ColorPalette& pal,
 											const audio::AudioTelemetry& telemetry,
 											float wingWaveTimer,
 											uint32_t wingWaveColor) const noexcept {
-		float secR = 0.0f, secG = 0.0f, secB = 0.0f;
-		float priR = 0.0f, priG = 0.0f, priB = 0.0f;
-		float peakR = 0.0f, peakG = 0.0f, peakB = 0.0f;
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
 		float waveR = 0.0f, waveG = 0.0f, waveB = 0.0f;
-		UnpackColor(pal.secondary, secR, secG, secB);
-		UnpackColor(pal.primary, priR, priG, priB);
-		UnpackColor(pal.peak, peakR, peakG, peakB);
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
 		UnpackColor(wingWaveColor, waveR, waveG, waveB);
 
 		const float waveProgress = 1.0f - wingWaveTimer;
@@ -214,26 +293,25 @@ namespace game {
 			const int barLenQx = static_cast<int>(energy * static_cast<float>(qW) * 0.88f);
 			const int peakQx = std::clamp(static_cast<int>(peak * static_cast<float>(qW) * 0.88f), 0, qW - 1);
 
-			// Vertical waveform ribbon sample mapped along wing height
 			const size_t waveIdx = static_cast<size_t>(std::clamp(static_cast<int>(v * 255.0f), 0, 255));
 			const float ribbonNormX = 0.50f + telemetry.waveform[waveIdx] * ribbonAmp;
 			const int ribbonQx = static_cast<int>(ribbonNormX * static_cast<float>(qW));
 
 			float barR = 0.0f, barG = 0.0f, barB = 0.0f;
-			LerpRgb(secR, secG, secB, priR, priG, priB, bandFrac * 0.85f + energy * 0.15f, barR, barG, barB);
-			const float barScale = 0.42f + 0.58f * energy;
+			LerpRgb(lowR, lowG, lowB, midR, midG, midB, bandFrac * 0.85f + energy * 0.15f, barR, barG, barB);
+			const float barScale = 0.48f + 0.58f * energy;
 			barR *= barScale;
 			barG *= barScale;
 			barB *= barScale;
 			if (waveBoost > 0.0f) {
 				LerpRgb(barR, barG, barB, waveR, waveG, waveB, waveBoost * 0.7f, barR, barG, barB);
 			}
-			const float capScale = 0.48f + 0.52f * peak;
+			const float capScale = 0.52f + 0.48f * peak;
 
 			for (int qx = 0; qx < qW; ++qx) {
-				float r = secR * 0.06f;
-				float g = secG * 0.06f;
-				float b = secB * 0.08f;
+				float r = lowR * 0.08f;
+				float g = lowG * 0.08f;
+				float b = lowB * 0.10f;
 
 				if (!inBarGap) {
 					if (qx < barLenQx) {
@@ -242,18 +320,18 @@ namespace game {
 						g += barG * edgeFade;
 						b += barB * edgeFade;
 					} else if (qx == peakQx || qx == peakQx + 1) {
-						r += peakR * capScale;
-						g += peakG * capScale;
-						b += peakB * capScale;
+						r += highR * capScale;
+						g += highG * capScale;
+						b += highB * capScale;
 					}
 				}
 
 				const int distRibbon = std::abs(qx - ribbonQx);
 				if (distRibbon <= 1) {
 					const float ribBright = (distRibbon == 0 ? 0.55f : 0.24f) * (0.35f + 0.65f * std::max(smoothedHigh_, telemetry.rmsEnergy));
-					r += peakR * ribBright;
-					g += peakG * ribBright;
-					b += peakB * ribBright;
+					r += highR * ribBright;
+					g += highG * ribBright;
+					b += highB * ribBright;
 				}
 
 				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
@@ -268,14 +346,14 @@ namespace game {
 	void WingVisualizer::RenderMetaballs(std::vector<RgbaPixel>& outBuf,
 										 int qW,
 										 int qH,
-										 const LayerPalette& pal,
+										 const ColorPalette& pal,
 										 const audio::AudioTelemetry& telemetry) const noexcept {
-		float secR = 0.0f, secG = 0.0f, secB = 0.0f;
-		float priR = 0.0f, priG = 0.0f, priB = 0.0f;
-		float peakR = 0.0f, peakG = 0.0f, peakB = 0.0f;
-		UnpackColor(pal.secondary, secR, secG, secB);
-		UnpackColor(pal.primary, priR, priG, priB);
-		UnpackColor(pal.peak, peakR, peakG, peakB);
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
 
 		constexpr int kNumBalls = 7;
 		struct Ball {
@@ -317,17 +395,13 @@ namespace game {
 					field += b.r2 / (dx * dx + dy * dy + 0.0045f);
 				}
 
-				// Glow halo + bright threshold membrane contour
 				const float core = std::clamp((field - 0.85f) * 1.15f, 0.0f, 1.0f);
 				const float contour = std::exp(-std::abs(field - 1.05f) * 8.5f);
-				const float aura = std::clamp(field * 0.28f, 0.0f, 0.55f);
+				const float aura = std::clamp(field * 0.30f, 0.0f, 0.58f);
 
-				float r = secR * aura;
-				float g = secG * aura;
-				float b = secB * aura;
-				r += priR * core * 0.85f + peakR * contour * 0.95f;
-				g += priG * core * 0.85f + peakG * contour * 0.95f;
-				b += priB * core * 0.85f + peakB * contour * 0.95f;
+				float r = lowR * aura + midR * core * 0.85f + highR * contour * 0.95f;
+				float g = lowG * aura + midG * core * 0.85f + highG * contour * 0.95f;
+				float b = lowB * aura + midB * core * 0.85f + highB * contour * 0.95f;
 
 				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
 				px.r = ClampByte(r);
@@ -341,18 +415,18 @@ namespace game {
 	void WingVisualizer::RenderPlasma(std::vector<RgbaPixel>& outBuf,
 									  int qW,
 									  int qH,
-									  const LayerPalette& pal,
+									  const ColorPalette& pal,
 									  const audio::AudioTelemetry& telemetry) const noexcept {
-		float secR = 0.0f, secG = 0.0f, secB = 0.0f;
-		float priR = 0.0f, priG = 0.0f, priB = 0.0f;
-		float peakR = 0.0f, peakG = 0.0f, peakB = 0.0f;
-		UnpackColor(pal.secondary, secR, secG, secB);
-		UnpackColor(pal.primary, priR, priG, priB);
-		UnpackColor(pal.peak, peakR, peakG, peakB);
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
 
 		const float t = animTime_ * 1.35f;
 		const float beatWarp = std::sin(telemetry.beatPhase * kTwoPi) * (0.28f + 0.45f * smoothedBass_);
-		const float bright = 0.55f + telemetry.rmsEnergy * 0.70f + smoothedHigh_ * 0.45f;
+		const float bright = 0.58f + telemetry.rmsEnergy * 0.70f + smoothedHigh_ * 0.45f;
 		const float invQW = 1.0f / static_cast<float>(std::max(1, qW - 1));
 		const float invQH = 1.0f / static_cast<float>(std::max(1, qH - 1));
 
@@ -373,10 +447,10 @@ namespace game {
 				const float ridge = std::pow(std::sin(norm * kPi), 2.0f);
 
 				float r = 0.0f, g = 0.0f, b = 0.0f;
-				LerpRgb(secR, secG, secB, priR, priG, priB, norm, r, g, b);
-				r = (r * 0.65f + peakR * ridge * 0.55f) * bright;
-				g = (g * 0.65f + peakG * ridge * 0.55f) * bright;
-				b = (b * 0.65f + peakB * ridge * 0.55f) * bright;
+				LerpRgb(lowR, lowG, lowB, midR, midG, midB, norm, r, g, b);
+				r = (r * 0.65f + highR * ridge * 0.55f) * bright;
+				g = (g * 0.65f + highG * ridge * 0.55f) * bright;
+				b = (b * 0.65f + highB * ridge * 0.55f) * bright;
 
 				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
 				px.r = ClampByte(r);
@@ -390,14 +464,14 @@ namespace game {
 	void WingVisualizer::RenderFractals(std::vector<RgbaPixel>& outBuf,
 										int qW,
 										int qH,
-										const LayerPalette& pal,
+										const ColorPalette& pal,
 										const audio::AudioTelemetry& telemetry) const noexcept {
-		float secR = 0.0f, secG = 0.0f, secB = 0.0f;
-		float priR = 0.0f, priG = 0.0f, priB = 0.0f;
-		float peakR = 0.0f, peakG = 0.0f, peakB = 0.0f;
-		UnpackColor(pal.secondary, secR, secG, secB);
-		UnpackColor(pal.primary, priR, priG, priB);
-		UnpackColor(pal.peak, peakR, peakG, peakB);
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
 
 		const float orbitAngle = animTime_ * 0.62f + telemetry.beatPhase * 0.35f;
 		const float cr = -0.72f + 0.14f * std::cos(orbitAngle) + smoothedBass_ * 0.06f;
@@ -412,7 +486,6 @@ namespace game {
 		constexpr int kMaxIter = 16;
 
 		for (int qy = 0; qy < qH; ++qy) {
-			// Kaleidoscope vertical symmetry
 			const float ny = std::abs(static_cast<float>(qy) * invQH * 2.0f - 1.0f);
 			for (int qx = 0; qx < qW; ++qx) {
 				const float nx = (static_cast<float>(qx) * invQW * 2.0f - 1.0f) * aspect;
@@ -440,10 +513,313 @@ namespace game {
 				const float lum = std::clamp((iterFrac * 0.72f + filament * 0.58f) * energyGlow, 0.0f, 1.35f);
 
 				float r = 0.0f, g = 0.0f, b = 0.0f;
-				LerpRgb(secR, secG, secB, priR, priG, priB, iterFrac, r, g, b);
-				r = r * lum + peakR * filament * 0.50f * energyGlow;
-				g = g * lum + peakG * filament * 0.50f * energyGlow;
-				b = b * lum + peakB * filament * 0.50f * energyGlow;
+				LerpRgb(lowR, lowG, lowB, midR, midG, midB, iterFrac, r, g, b);
+				r = r * lum + highR * filament * 0.52f * energyGlow;
+				g = g * lum + highG * filament * 0.52f * energyGlow;
+				b = b * lum + highB * filament * 0.52f * energyGlow;
+
+				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
+				px.r = ClampByte(r);
+				px.g = ClampByte(g);
+				px.b = ClampByte(b);
+				px.a = 255u;
+			}
+		}
+	}
+
+	void WingVisualizer::RenderHypnoticVortex(std::vector<RgbaPixel>& outBuf,
+											  int qW,
+											  int qH,
+											  const ColorPalette& pal,
+											  const audio::AudioTelemetry& telemetry) const noexcept {
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
+
+		const float invQW = 1.0f / static_cast<float>(std::max(1, qW - 1));
+		const float invQH = 1.0f / static_cast<float>(std::max(1, qH - 1));
+		const float aspect = static_cast<float>(qW) / static_cast<float>(std::max(1, qH));
+
+		const float spin = animTime_ * (1.8f + smoothedMid_ * 1.4f) + telemetry.beatPhase * kTwoPi * 0.25f;
+		const float pulseAmp = 1.0f + smoothedKick_ * 0.42f + smoothedBass_ * 0.28f;
+		const float bright = 0.56f + telemetry.rmsEnergy * 0.55f + smoothedKick_ * 0.35f;
+
+		for (int qy = 0; qy < qH; ++qy) {
+			const float ny = (static_cast<float>(qy) * invQH - 0.5f) * 2.0f;
+			for (int qx = 0; qx < qW; ++qx) {
+				// Center vortex origin near the playfield rail so mirrored wings form a giant symmetric portal
+				const float nx = static_cast<float>(qx) * invQW * aspect * 1.85f;
+				const float rDist = std::sqrt(nx * nx + ny * ny) + 0.045f;
+				const float theta = std::atan2(ny, nx);
+
+				const float logR = std::log(rDist);
+				const float spiralA = std::sin(theta * 5.0f - logR * (7.5f + smoothedBass_ * 2.0f) + spin);
+				const float spiralB = std::sin(theta * 3.0f + logR * 5.0f - spin * 0.7f);
+				const float ringWave = 0.5f + 0.5f * std::sin(logR * 12.0f * pulseAmp - animTime_ * 4.2f);
+
+				const float armIntensity = std::clamp((spiralA * 0.62f + spiralB * 0.38f) * 0.5f + 0.5f, 0.0f, 1.0f);
+				const float ridge = std::pow(armIntensity, 2.2f);
+				const float coreGlow = std::exp(-rDist * 1.65f) * (0.45f + 0.55f * smoothedKick_);
+
+				float r = 0.0f, g = 0.0f, b = 0.0f;
+				LerpRgb(lowR, lowG, lowB, midR, midG, midB, std::clamp(ringWave * 0.65f + armIntensity * 0.35f, 0.0f, 1.0f), r, g, b);
+				r = (r * (0.35f + 0.75f * ridge) + highR * (ridge * 0.60f + coreGlow * 0.65f)) * bright;
+				g = (g * (0.35f + 0.75f * ridge) + highG * (ridge * 0.60f + coreGlow * 0.65f)) * bright;
+				b = (b * (0.35f + 0.75f * ridge) + highB * (ridge * 0.60f + coreGlow * 0.65f)) * bright;
+
+				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
+				px.r = ClampByte(r);
+				px.g = ClampByte(g);
+				px.b = ClampByte(b);
+				px.a = 255u;
+			}
+		}
+	}
+
+	void WingVisualizer::RenderHarmonicInterference(std::vector<RgbaPixel>& outBuf,
+													int qW,
+													int qH,
+													const ColorPalette& pal,
+													const audio::AudioTelemetry& telemetry) const noexcept {
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
+
+		const float invQW = 1.0f / static_cast<float>(std::max(1, qW - 1));
+		const float invQH = 1.0f / static_cast<float>(std::max(1, qH - 1));
+		const float aspect = static_cast<float>(qW) / static_cast<float>(std::max(1, qH));
+
+		const float t = animTime_ * 1.4f;
+		const float freq1 = 18.0f + smoothedMid_ * 16.0f;
+		const float freq2 = 22.0f + smoothedHigh_ * 18.0f;
+		const float phaseShift = telemetry.beatPhase * kTwoPi * 0.5f;
+
+		const float s0x = (0.35f + 0.18f * std::sin(t * 0.7f)) * aspect;
+		const float s0y = 0.30f + 0.14f * std::cos(t * 0.9f);
+		const float s1x = (0.58f + 0.20f * std::cos(t * 0.6f)) * aspect;
+		const float s1y = 0.70f + 0.14f * std::sin(t * 0.8f);
+		const float s2x = 0.12f * aspect;
+		const float s2y = 0.50f + 0.16f * std::sin(t * 1.1f);
+
+		const float lumScale = 0.54f + telemetry.rmsEnergy * 0.62f + smoothedHigh_ * 0.30f;
+
+		for (int qy = 0; qy < qH; ++qy) {
+			const float v = static_cast<float>(qy) * invQH;
+			for (int qx = 0; qx < qW; ++qx) {
+				const float u = static_cast<float>(qx) * invQW * aspect;
+
+				const float d0 = std::sqrt((u - s0x) * (u - s0x) + (v - s0y) * (v - s0y));
+				const float d1 = std::sqrt((u - s1x) * (u - s1x) + (v - s1y) * (v - s1y));
+				const float d2 = std::sqrt((u - s2x) * (u - s2x) + (v - s2y) * (v - s2y));
+
+				const float w0 = std::sin(d0 * freq1 - t * 2.2f);
+				const float w1 = std::sin(d1 * freq2 - t * 2.6f + phaseShift);
+				const float w2 = std::sin(d2 * (freq1 * 0.85f) + t * 1.9f);
+
+				const float sum = (w0 + w1 + w2) / 3.0f;
+				const float interference = std::abs(sum);
+				const float crest = std::pow(std::clamp(1.0f - std::abs(w0 - w1) * 0.5f, 0.0f, 1.0f), 3.0f);
+
+				float r = 0.0f, g = 0.0f, b = 0.0f;
+				LerpRgb(lowR, lowG, lowB, midR, midG, midB, interference, r, g, b);
+				r = (r * (0.35f + 0.85f * interference) + highR * crest * 0.65f) * lumScale;
+				g = (g * (0.35f + 0.85f * interference) + highG * crest * 0.65f) * lumScale;
+				b = (b * (0.35f + 0.85f * interference) + highB * crest * 0.65f) * lumScale;
+
+				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
+				px.r = ClampByte(r);
+				px.g = ClampByte(g);
+				px.b = ClampByte(b);
+				px.a = 255u;
+			}
+		}
+	}
+
+	void WingVisualizer::RenderAuroraRibbons(std::vector<RgbaPixel>& outBuf,
+											 int qW,
+											 int qH,
+											 const ColorPalette& pal,
+											 const audio::AudioTelemetry& telemetry) const noexcept {
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
+
+		const float invQW = 1.0f / static_cast<float>(std::max(1, qW - 1));
+		const float invQH = 1.0f / static_cast<float>(std::max(1, qH - 1));
+		const float t = animTime_ * 1.15f;
+		const float waveScale = 0.14f + telemetry.rmsEnergy * 0.22f + smoothedMid_ * 0.14f;
+		const float shimmer = 0.58f + telemetry.rmsEnergy * 0.65f + smoothedHigh_ * 0.35f;
+
+		for (int qy = 0; qy < qH; ++qy) {
+			const float v = static_cast<float>(qy) * invQH;
+			const size_t waveIdx0 = static_cast<size_t>(std::clamp(static_cast<int>(v * 255.0f), 0, 255));
+			const size_t waveIdx1 = (waveIdx0 + 64u) & 255u;
+			const size_t waveIdx2 = (waveIdx0 + 148u) & 255u;
+
+			const float disp0 = telemetry.waveform[waveIdx0] * waveScale;
+			const float disp1 = telemetry.waveform[waveIdx1] * waveScale * 0.85f;
+			const float disp2 = telemetry.waveform[waveIdx2] * waveScale * 0.70f;
+
+			const float cx0 = 0.26f + 0.10f * std::sin(v * 4.2f - t * 1.4f) + disp0;
+			const float cx1 = 0.52f + 0.13f * std::cos(v * 3.5f + t * 1.1f) + disp1;
+			const float cx2 = 0.76f + 0.10f * std::sin(v * 5.0f - t * 1.7f + 1.2f) + disp2;
+
+			const float vertStreak = 0.72f + 0.28f * std::sin(v * 14.0f - t * 3.2f);
+
+			for (int qx = 0; qx < qW; ++qx) {
+				const float u = static_cast<float>(qx) * invQW;
+
+				const float b0 = std::exp(-std::abs(u - cx0) * 14.0f);
+				const float b1 = std::exp(-std::abs(u - cx1) * 12.0f);
+				const float b2 = std::exp(-std::abs(u - cx2) * 15.0f);
+
+				const float curtain = std::clamp((b0 * 0.90f + b1 * 0.95f + b2 * 0.80f) * vertStreak, 0.0f, 1.35f);
+				const float coreLine = std::clamp(b0 * b0 + b1 * b1 + b2 * b2, 0.0f, 1.0f);
+
+				float r = lowR * (0.18f + 0.45f * (1.0f - u)) + (midR * b0 + highR * b1 + midR * b2) * 0.58f * shimmer;
+				float g = lowG * (0.18f + 0.45f * (1.0f - u)) + (midG * b0 + highG * b1 + midG * b2) * 0.58f * shimmer;
+				float b = lowB * (0.18f + 0.45f * (1.0f - u)) + (midB * b0 + highB * b1 + midB * b2) * 0.58f * shimmer;
+
+				r += highR * coreLine * 0.45f * curtain;
+				g += highG * coreLine * 0.45f * curtain;
+				b += highB * coreLine * 0.45f * curtain;
+
+				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
+				px.r = ClampByte(r);
+				px.g = ClampByte(g);
+				px.b = ClampByte(b);
+				px.a = 255u;
+			}
+		}
+	}
+
+	void WingVisualizer::RenderSupernovaKaleidoscope(std::vector<RgbaPixel>& outBuf,
+													 int qW,
+													 int qH,
+													 const ColorPalette& pal,
+													 const audio::AudioTelemetry& telemetry) const noexcept {
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		float flashR = 0.0f, flashG = 0.0f, flashB = 0.0f;
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
+		UnpackColor(pal.accentFlash, flashR, flashG, flashB);
+
+		const float invQW = 1.0f / static_cast<float>(std::max(1, qW - 1));
+		const float invQH = 1.0f / static_cast<float>(std::max(1, qH - 1));
+		const float aspect = static_cast<float>(qW) / static_cast<float>(std::max(1, qH));
+
+		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
+		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
+
+		const float rot = animTime_ * (isTension ? (1.2f + 2.6f * breakdownProgress_) : 2.1f) + telemetry.beatPhase * 0.25f;
+		const float radialScale = isTension
+			? (1.0f + 1.85f * breakdownProgress_)
+			: (0.85f - 0.24f * smoothedKick_);
+		const float burstDir = isTension ? (animTime_ * 3.5f) : (-animTime_ * (5.2f + 2.8f * smoothedKick_));
+		const float overdrive = isDrop
+			? (0.95f + 0.55f * smoothedKick_ + 0.20f * telemetry.rmsEnergy)
+			: (0.72f + 0.55f * breakdownProgress_ + 0.18f * telemetry.rmsEnergy);
+
+		constexpr float kSector = kTwoPi / 8.0f;
+
+		for (int qy = 0; qy < qH; ++qy) {
+			const float ny = (static_cast<float>(qy) * invQH - 0.5f) * 2.0f;
+			for (int qx = 0; qx < qW; ++qx) {
+				const float nx = static_cast<float>(qx) * invQW * aspect * 1.8f;
+				const float rDist = std::sqrt(nx * nx + ny * ny) * radialScale;
+				float ang = std::atan2(ny, nx) + rot;
+				ang = std::fmod(ang + kTwoPi * 4.0f, kSector);
+				const float foldAng = std::abs(ang - kSector * 0.5f);
+
+				const float kx = std::cos(foldAng) * rDist;
+				const float ky = std::sin(foldAng) * rDist;
+
+				const float ray = std::exp(-std::abs(ky) * (isDrop ? 8.5f : 11.0f));
+				const float star = 0.5f + 0.5f * std::sin((kx * 10.0f + burstDir) + std::cos(ky * 12.0f));
+				const float shock = std::exp(-std::abs(rDist - (0.35f + 0.65f * smoothedKick_)) * 7.0f) * (isDrop ? 1.0f : 0.4f);
+
+				float r = 0.0f, g = 0.0f, b = 0.0f;
+				LerpRgb(lowR, lowG, lowB, midR, midG, midB, std::clamp(star * 0.7f + ray * 0.3f, 0.0f, 1.0f), r, g, b);
+				const float energy = (0.32f + 0.72f * star * ray + shock * 0.65f) * overdrive;
+				r = r * energy + highR * ray * 0.52f * overdrive + flashR * shock * 0.45f;
+				g = g * energy + highG * ray * 0.52f * overdrive + flashG * shock * 0.45f;
+				b = b * energy + highB * ray * 0.52f * overdrive + flashB * shock * 0.45f;
+
+				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
+				px.r = ClampByte(r);
+				px.g = ClampByte(g);
+				px.b = ClampByte(b);
+				px.a = 255u;
+			}
+		}
+	}
+
+	void WingVisualizer::RenderHyperStormGrid(std::vector<RgbaPixel>& outBuf,
+											  int qW,
+											  int qH,
+											  const ColorPalette& pal,
+											  const audio::AudioTelemetry& telemetry) const noexcept {
+		float lowR = 0.0f, lowG = 0.0f, lowB = 0.0f;
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		float flashR = 0.0f, flashG = 0.0f, flashB = 0.0f;
+		UnpackColor(pal.wingLow, lowR, lowG, lowB);
+		UnpackColor(pal.wingMid, midR, midG, midB);
+		UnpackColor(pal.wingHigh, highR, highG, highB);
+		UnpackColor(pal.accentFlash, flashR, flashG, flashB);
+
+		const float invQW = 1.0f / static_cast<float>(std::max(1, qW - 1));
+		const float invQH = 1.0f / static_cast<float>(std::max(1, qH - 1));
+		const float aspect = static_cast<float>(qW) / static_cast<float>(std::max(1, qH));
+
+		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
+		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
+		const float warpSpeed = isTension
+			? (animTime_ * (2.6f + 4.4f * breakdownProgress_))
+			: (-animTime_ * (6.2f + 2.8f * smoothedKick_));
+		const float overdrive = isDrop ? (1.0f + 0.45f * smoothedKick_) : (0.76f + 0.48f * breakdownProgress_);
+
+		for (int qy = 0; qy < qH; ++qy) {
+			const float ny = (static_cast<float>(qy) * invQH - 0.5f) * 2.0f;
+			const size_t waveIdx = static_cast<size_t>(std::clamp(static_cast<int>((static_cast<float>(qy) * invQH) * 255.0f), 0, 255));
+			const float boltWarp = telemetry.waveform[waveIdx] * (0.22f + 0.30f * smoothedHigh_);
+
+			for (int qx = 0; qx < qW; ++qx) {
+				const float nx = static_cast<float>(qx) * invQW * aspect * 1.65f + 0.05f;
+				const float rDist = std::sqrt(nx * nx + ny * ny) + 0.08f;
+				const float depth = 1.15f / rDist;
+				const float theta = std::atan2(ny, nx);
+
+				const float gridZ = std::abs(std::sin((depth * 2.4f + warpSpeed) * kPi));
+				const float gridA = std::abs(std::sin((theta * 6.0f + animTime_ * 1.4f) * kPi));
+				const float cellLine = std::max(
+					std::exp(-gridZ * 10.0f),
+					std::exp(-gridA * 9.0f));
+
+				// Crackling lightning vein
+				const float veinOffset = std::sin(nx * 14.0f - animTime_ * 9.5f) * 0.16f + boltWarp;
+				const float lightning = std::exp(-std::abs(ny - veinOffset) * 18.0f) * (0.55f + 0.45f * smoothedHigh_);
+				const float horizon = std::clamp(rDist * 0.72f, 0.0f, 1.0f);
+
+				float r = lowR * 0.25f + midR * cellLine * horizon * overdrive;
+				float g = lowG * 0.25f + midG * cellLine * horizon * overdrive;
+				float b = lowB * 0.25f + midB * cellLine * horizon * overdrive;
+
+				r += highR * lightning * 0.85f * overdrive + flashR * cellLine * lightning * 0.45f;
+				g += highG * lightning * 0.85f * overdrive + flashG * cellLine * lightning * 0.45f;
+				b += highB * lightning * 0.85f * overdrive + flashB * cellLine * lightning * 0.45f;
 
 				RgbaPixel& px = outBuf[static_cast<size_t>(qy) * static_cast<size_t>(qW) + static_cast<size_t>(qx)];
 				px.r = ClampByte(r);
@@ -456,7 +832,7 @@ namespace game {
 
 	void WingVisualizer::Render(Framebuffer& fb,
 								const LaneRect& lane,
-								const LayerPalette& pal,
+								const ColorPalette& pal,
 								const audio::AudioTelemetry& telemetry,
 								float wingWaveTimer,
 								uint32_t wingWaveColor) const noexcept {
@@ -473,33 +849,10 @@ namespace game {
 		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
 		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
 
-		LayerPalette effectivePal = pal;
+		const ColorPalette effectivePal = ApplyBreakdownOverdrive(pal, breakdownPhase_, breakdownProgress_, animTime_);
 		audio::AudioTelemetry effectiveTelemetry = telemetry;
 
 		if (isDrop) {
-			// Strobe-safe 0.65 Hz overdrive neon sweep across Gold -> Magenta -> Cyan
-			const float phase = animTime_ * 0.65f * kTwoPi;
-			const float w0 = 0.5f + 0.5f * std::sin(phase);
-			const float w1 = 0.5f + 0.5f * std::sin(phase + 2.094395f);
-			const float w2 = 0.5f + 0.5f * std::sin(phase + 4.188790f);
-			const float wSum = std::max(0.001f, w0 + w1 + w2);
-			const float cycR = (255.0f * w0 + 255.0f * w1 + 40.0f * w2) / wSum;
-			const float cycG = (216.0f * w0 + 52.0f * w1 + 244.0f * w2) / wSum;
-			const float cycB = (72.0f * w0 + 200.0f * w1 + 255.0f * w2) / wSum;
-
-			float pR = 0.0f, pG = 0.0f, pB = 0.0f;
-			float sR = 0.0f, sG = 0.0f, sB = 0.0f;
-			UnpackColor(pal.primary, pR, pG, pB);
-			UnpackColor(pal.secondary, sR, sG, sB);
-			LerpRgb(pR, pG, pB, cycR, cycG, cycB, 0.58f, pR, pG, pB);
-			LerpRgb(sR, sG, sB, cycB, cycR * 0.6f, cycG, 0.52f, sR, sG, sB);
-			effectivePal.primary = PackBytes(ClampByte(pR), ClampByte(pG), ClampByte(pB));
-			effectivePal.secondary = PackBytes(ClampByte(sR), ClampByte(sG), ClampByte(sB));
-			effectivePal.peak = PackBytes(
-				ClampByte(cycR * 0.85f + 38.0f),
-				ClampByte(cycG * 0.85f + 38.0f),
-				ClampByte(cycB * 0.85f + 38.0f));
-
 			effectiveTelemetry.rmsEnergy = std::min(1.0f, telemetry.rmsEnergy * 1.26f);
 			effectiveTelemetry.bassEnergy = std::min(1.0f, telemetry.bassEnergy * 1.26f);
 			effectiveTelemetry.midEnergy = std::min(1.0f, telemetry.midEnergy * 1.24f);
@@ -508,11 +861,6 @@ namespace game {
 			for (float& s : effectiveTelemetry.spectrum) {
 				s = std::min(1.0f, s * 1.26f);
 			}
-		} else if (isTension) {
-			float pR = 0.0f, pG = 0.0f, pB = 0.0f;
-			UnpackColor(pal.primary, pR, pG, pB);
-			LerpRgb(pR, pG, pB, 255.0f, 168.0f, 72.0f, 0.35f * breakdownProgress_, pR, pG, pB);
-			effectivePal.primary = PackBytes(ClampByte(pR), ClampByte(pG), ClampByte(pB));
 		}
 
 		RenderModeToBuffer(currentMode_, primaryBuf_, qW, qH, effectivePal, effectiveTelemetry, wingWaveTimer, wingWaveColor);
@@ -523,7 +871,7 @@ namespace game {
 			const float easeP = progress * progress * (3.0f - 2.0f * progress);
 
 			float flashR = 0.0f, flashG = 0.0f, flashB = 0.0f;
-			UnpackColor(effectivePal.peak, flashR, flashG, flashB);
+			UnpackColor(effectivePal.accentFlash, flashR, flashG, flashB);
 
 			for (int qy = 0; qy < qH; ++qy) {
 				const float v = static_cast<float>(qy) / static_cast<float>(std::max(1, qH - 1));
@@ -577,6 +925,9 @@ namespace game {
 		const float compressScale = isTension ? (1.0f - 0.28f * breakdownProgress_) : 1.0f;
 		const float tensionBright = isTension ? (1.0f + 0.42f * breakdownProgress_) : 1.0f;
 
+		float chargeR = 0.0f, chargeG = 0.0f, chargeB = 0.0f;
+		UnpackColor(effectivePal.primaryRail, chargeR, chargeG, chargeB);
+
 		for (int qy = 0; qy < qH; ++qy) {
 			const int py0 = lane.top + qy * kBlockSize;
 			const int py1 = std::min(lane.bottom, py0 + kBlockSize);
@@ -601,9 +952,9 @@ namespace game {
 						const float innerFade = (1.0f - normX / 0.28f);
 						const float tipBoost = (std::abs(bottomUpFrac - breakdownProgress_) < 0.08f) ? 1.55f : 0.75f;
 						const float charge = innerFade * tipBoost * (0.45f + 0.55f * breakdownProgress_);
-						px.r = ClampByte(static_cast<float>(px.r) + 255.0f * charge);
-						px.g = ClampByte(static_cast<float>(px.g) + 175.0f * charge);
-						px.b = ClampByte(static_cast<float>(px.b) + 75.0f * charge);
+						px.r = ClampByte(static_cast<float>(px.r) + chargeR * charge);
+						px.g = ClampByte(static_cast<float>(px.g) + chargeG * charge);
+						px.b = ClampByte(static_cast<float>(px.b) + chargeB * charge);
 					}
 				} else {
 					px = primaryBuf_[rowBase + static_cast<size_t>(qx)];
