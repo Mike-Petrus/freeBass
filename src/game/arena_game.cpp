@@ -401,7 +401,7 @@ namespace game {
 			return;
 		}
 		const int cid = nextRailChainId_++;
-		const float gapY = 0.85f;
+		const float gapY = 1.45f;
 		float curY0 = playerY_ + 0.10f;
 		for (int s = 0; s < count; ++s) {
 			BezierModRail& r = rails_[static_cast<size_t>(slots[static_cast<size_t>(s)])];
@@ -481,6 +481,8 @@ namespace game {
 		switchBonusStreak_ = 0;
 		nextBuildWallStep_ = (hasStepBaseline_ ? lastGlobalStep_ : fallbackStepCounter_) + 8ull;
 		relockRingPendingAfterBreakdown_ = false;
+		lastUnlockLockedCustomRiff_ = false;
+		riffBuilder_.BeginBuild(activeGenre_, activeBuildTargetWalls_, false);
 		dashTimer_ = 0.0f;
 		playerVx_ = 0.0f;
 		playerVy_ = 0.0f;
@@ -518,6 +520,8 @@ namespace game {
 		switchBonusStreak_ = 0;
 		nextBuildWallStep_ = (hasStepBaseline_ ? lastGlobalStep_ : fallbackStepCounter_) + 6ull;
 		relockRingPendingAfterBreakdown_ = false;
+		lastUnlockLockedCustomRiff_ = false;
+		riffBuilder_.BeginBuild(activeGenre_, activeBuildTargetWalls_, true);
 		dashTimer_ = 0.0f;
 		playerVx_ = 0.0f;
 		playerVy_ = 0.0f;
@@ -609,7 +613,7 @@ namespace game {
 		const float beatSec = static_cast<float>(60.0 / std::clamp(bpm_, 40.0, 240.0));
 		const int segmentCount = ((phraseCounter_ & 1u) == 0u) ? 2 : 3;
 		const float safeMaxX = kArenaHalfW - 1.45f;
-		const float gapY = 0.85f;
+		const float gapY = 1.48f;
 		const float travelSec = std::clamp(beatSec * 3.0f, 0.72f, 1.35f);
 		const float speedT = std::clamp(1.0f / travelSec, 1.18f, 1.72f);
 		const int cid = nextRailChainId_++;
@@ -618,13 +622,13 @@ namespace game {
 		float curY0 = std::clamp(playerY_ + 2.4f, -2.5f, kArenaHalfH - 1.2f);
 
 		for (int s = 0; s < segmentCount; ++s) {
-			const float dir = ((s & 1) == 0) ? 1.0f : -1.0f;
+			const float dir = (s == 0) ? 1.0f : ((prevExitX >= 0.0f) ? -1.0f : 1.0f);
 			const float segLen = (s == 0)
 				? std::clamp(scrollSpeed * beatSec * 4.2f, 4.0f, 5.2f)
 				: std::clamp(scrollSpeed * beatSec * 2.2f, 2.0f, 2.8f);
 			const float x0 = (s == 0)
 				? prevExitX
-				: std::clamp(prevExitX + dir * 1.3f, -safeMaxX, safeMaxX);
+				: std::clamp(prevExitX + dir * 2.25f, -safeMaxX, safeMaxX);
 			const float x3 = std::clamp(dir * 1.65f, -safeMaxX, safeMaxX);
 			const float x1 = std::clamp(x0 + dir * 1.85f, -safeMaxX, safeMaxX);
 			const float x2 = std::clamp(x3 - dir * 1.85f, -safeMaxX, safeMaxX);
@@ -690,7 +694,12 @@ namespace game {
 		}
 	}
 
-	void ArenaGame::SpawnBuildGateWallImmediate(int wallNumber, float y, int safeSlot, int complexSlot, int chordSlot) noexcept {
+	void ArenaGame::SpawnBuildGateWallImmediate(int wallNumber,
+												float y,
+												int safeSlot,
+												int complexSlot,
+												int chordSlot,
+												BuildGateLaneKind extraKind) noexcept {
 		constexpr std::array<float, 3> kSlotX = { -3.70f, 0.0f, 3.70f };
 		for (BuildGateWall& w : buildWalls_) {
 			if (!w.active) {
@@ -723,7 +732,8 @@ namespace game {
 				addLane(safeSlot, BuildGateLaneKind::Safe, 1.38f);
 				addLane(complexSlot, BuildGateLaneKind::Complex, 1.15f);
 				if (chordSlot >= 0) {
-					addLane(chordSlot, BuildGateLaneKind::ChordShift, 1.12f);
+					const float extraHw = (extraKind == BuildGateLaneKind::LeadFlourish) ? 1.18f : 1.12f;
+					addLane(chordSlot, extraKind, extraHw);
 				}
 				w.active = true;
 				return;
@@ -731,21 +741,32 @@ namespace game {
 		}
 	}
 
+	void ArenaGame::SpawnLeadFlourishWallImmediate(int wallNumber, float y, int safeSlot, int complexSlot, int flourishSlot) noexcept {
+		SpawnBuildGateWallImmediate(wallNumber, y, safeSlot, complexSlot, flourishSlot, BuildGateLaneKind::LeadFlourish);
+	}
+
 	void ArenaGame::SpawnPartialSubGateImmediate(int wallNumber,
 												  float y,
 												  bool isComplex,
 												  bool rightSide,
-												  uint8_t subdivisionIndex) noexcept {
+												  uint8_t subdivisionIndex,
+												  BuildWallKind overrideKind) noexcept {
 		for (BuildGateWall& w : buildWalls_) {
 			if (!w.active) {
 				const float centerX = rightSide ? 3.25f : -3.25f;
 				const float halfW = 1.85f;
+				const BuildWallKind resolvedKind = (overrideKind != BuildWallKind::FullDownbeat)
+					? overrideKind
+					: (isComplex ? BuildWallKind::PartialComplexSub : BuildWallKind::PartialSimpleSub);
+				const BuildGateLaneKind resolvedLaneKind = (resolvedKind == BuildWallKind::PartialLeadFlourishSub)
+					? BuildGateLaneKind::LeadFlourish
+					: ((resolvedKind == BuildWallKind::PartialComplexSub) ? BuildGateLaneKind::Complex : BuildGateLaneKind::Safe);
 				w.wallNumber = std::clamp(wallNumber, 1, activeBuildTargetWalls_);
-				w.wallKind = isComplex ? BuildWallKind::PartialComplexSub : BuildWallKind::PartialSimpleSub;
+				w.wallKind = resolvedKind;
 				w.spanMinX = centerX - halfW;
 				w.spanMaxX = centerX + halfW;
 				w.subdivisionIndex = subdivisionIndex;
-				w.complexSideIsRight = isComplex ? rightSide : !rightSide;
+				w.complexSideIsRight = (resolvedKind == BuildWallKind::PartialComplexSub || resolvedKind == BuildWallKind::PartialLeadFlourishSub) ? rightSide : !rightSide;
 				w.y = y;
 				w.halfThickness = 0.28f;
 				w.resolved = false;
@@ -756,7 +777,7 @@ namespace game {
 				w.lanes[0] = BuildWallLane{
 					centerX,
 					halfW,
-					isComplex ? BuildGateLaneKind::Complex : BuildGateLaneKind::Safe,
+					resolvedLaneKind,
 					rightSide ? 2 : 0,
 					true
 				};
@@ -886,6 +907,8 @@ namespace game {
 		vfx.SetStageAccentPalette(0u);
 		vfx.SetPalette(DefaultPaletteForGenre(activeGenre_));
 		vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
+		lastUnlockLockedCustomRiff_ = false;
+		riffBuilder_.BeginBuild(activeGenre_, activeBuildTargetWalls_, false);
 		SyncAudioLayer();
 		audio_.EnterLockInBuild(false);
 	}
@@ -1339,32 +1362,40 @@ namespace game {
 		vfx.TriggerWingFlashWave(cpal.primaryRail);
 		shakeTimer_ = 0.34f;
 		shakeMagnitude_ = 0.28f;
-		ShowBanner("UNLOCK DROP!", cpal.accentFlash, 1.7f);
+		if (riffBuilder_.HasCustomRiff()) {
+			audio_.CommitRecordedRiff(riffBuilder_.RecordedRiff());
+			lastUnlockLockedCustomRiff_ = true;
+			ShowBanner("CUSTOM RIFF LOCKED!", 0xFFD850FFu, 2.0f);
+		} else {
+			lastUnlockLockedCustomRiff_ = false;
+			ShowBanner("UNLOCK DROP!", cpal.accentFlash, 1.7f);
+		}
 	}
 
 	void ArenaGame::SpawnBuildGateWallAuto(int wallNumber) noexcept {
-		// Alternate which side carries Simple vs. Complex rhythm every 2 walls
-		const bool complexOnRight = (((wallNumber - 1) / 2) % 2) == 0;
-		const int safeSlot = complexOnRight ? 0 : 2;
-		const int complexSlot = complexOnRight ? 2 : 0;
-		const int chordSlot = ((wallNumber % 2) == 0) ? 1 : -1;
-
+		const RiffWallPlan plan = riffBuilder_.PlanWall(wallNumber);
 		const float baseY = kSpawnY + 0.4f;
-		SpawnBuildGateWallImmediate(wallNumber, baseY, safeSlot, complexSlot, chordSlot);
+		SpawnBuildGateWallImmediate(wallNumber, baseY, plan.safeSlot, plan.complexSlot, plan.extraSlot, plan.extraKind);
 
-		// Spawn polyrhythmic partial-width sub-gates only between non-final walls of this phase
-		if (wallNumber < activeBuildTargetWalls_) {
+		if (plan.subGateCount > 0) {
 			const float scrollSpeed = ComputeScrollSpeed(bpm_);
 			const float beatSec = static_cast<float>(60.0 / std::clamp(bpm_, 40.0, 240.0));
 			const float phraseStepsBeats = isEvolutionBridge_ ? 4.0f : 5.0f;
 			const float phraseDistY = scrollSpeed * 0.92f * beatSec * phraseStepsBeats;
 
-			// Complex triplet sub-gates at 1/3 and 2/3 of the bar interval on the Complex side
-			SpawnPartialSubGateImmediate(wallNumber, baseY + phraseDistY * (1.0f / 3.0f), true, complexOnRight, 1u);
-			SpawnPartialSubGateImmediate(wallNumber, baseY + phraseDistY * (2.0f / 3.0f), true, complexOnRight, 2u);
-
-			// Simple half-bar pulse gate on the opposite Simple side (for Hybrid weaving)
-			SpawnPartialSubGateImmediate(wallNumber, baseY + phraseDistY * 0.50f, false, !complexOnRight, 1u);
+			for (int i = 0; i < plan.subGateCount; ++i) {
+				const RiffSubGateSpec& sg = plan.subGates[static_cast<size_t>(i)];
+				if (!sg.active) {
+					continue;
+				}
+				const bool isComplex = (sg.kind == BuildWallKind::PartialComplexSub || sg.kind == BuildWallKind::PartialLeadFlourishSub);
+				SpawnPartialSubGateImmediate(wallNumber,
+											 baseY + phraseDistY * sg.offsetFrac,
+											 isComplex,
+											 sg.rightSide,
+											 sg.subdivisionIndex,
+											 sg.kind);
+			}
 		}
 	}
 
@@ -1974,11 +2005,43 @@ namespace game {
 						lr.nextRailSlot < static_cast<int>(rails_.size())) {
 						BezierModRail& nextR = rails_[static_cast<size_t>(lr.nextRailSlot)];
 						if (nextR.active && !nextR.completed) {
-							SpawnClearingRailEffect(lr, onBeat, vfx);
+							Vec2f dashAim = NormalizeVec2(input.moveX, input.moveY);
+							if (dashAim.x == 0.0f && dashAim.y == 0.0f) {
+								dashAim = NormalizeVec2(aimX_, aimY_);
+							}
+							if (dashAim.x == 0.0f && dashAim.y == 0.0f) {
+								dashAim = Vec2f{ 0.0f, 1.0f };
+							}
+							const BezierPoint2D nextEntry = EvalCubicBezier(nextR.p0, nextR.p1, nextR.p2, nextR.p3, 0.0f);
+							const bool aimedAtNext = CanMagneticChainCapture(
+								BezierPoint2D{ playerX_, playerY_ },
+								BezierPoint2D{ dashAim.x, dashAim.y },
+								nextEntry,
+								kBezierChainCaptureRadius * 1.45f,
+								kBezierChainCaptureConeDot);
+
+							SpawnClearingRailEffect(lr, aimedAtNext && onBeat, vfx);
+							const int nextSlot = lr.nextRailSlot;
 							lr.playerLocked = false;
 							lr.completed = true;
 							lr.active = false;
-							engageRailSegment(lr.nextRailSlot, true, onBeat, onBeat ? 0.14f : 0.0f);
+
+							if (aimedAtNext) {
+								engageRailSegment(nextSlot, true, onBeat, onBeat ? 0.14f : 0.0f);
+							} else {
+								railLocked_ = false;
+								lockedRailIndex_ = -1;
+								dashDirX_ = dashAim.x;
+								dashDirY_ = dashAim.y;
+								dashBeatSynced_ = onBeat;
+								dashTimer_ = onBeat ? 0.22f : 0.18f;
+								dashCooldown_ = kDashCooldownSec;
+								railChainTargetSlot_ = nextSlot;
+								railChainCaptureTimer_ = 0.40f;
+								audio_.SetRailModulation(false, ComputeRailChainProgress(lr.chainIndex, lr.chainTotal, lr.riderT));
+								audio_.TriggerDashWhoosh(onBeat);
+								vfx.Particles().SpawnDirectional(playerX_, playerY_, -dashAim.x, -dashAim.y, 0.50f, 18, 2.5f, 8.5f, 0.36f, 0xFFD850FFu, 1, 3.4f);
+							}
 						}
 					}
 				}
@@ -2087,24 +2150,32 @@ namespace game {
 							w.passedCleanly = true;
 							w.passedLaneIndex = hitLaneIdx;
 							if (pEval == PartialGateEvalResult::PassedSubGate && hitLaneIdx >= 0) {
+								const bool isFlourishSub = (w.wallKind == BuildWallKind::PartialLeadFlourishSub);
 								const bool isComplexSub = (w.wallKind == BuildWallKind::PartialComplexSub);
-								const music::BuildLaneStyle style = isComplexSub
-									? music::BuildLaneStyle::Complex
-									: music::BuildLaneStyle::Straight;
+								const music::BuildLaneStyle style = isFlourishSub
+									? music::BuildLaneStyle::LeadFlourish
+									: (isComplexSub ? music::BuildLaneStyle::Complex : music::BuildLaneStyle::Straight);
+								const BuildGateLaneKind recKind = isFlourishSub
+									? BuildGateLaneKind::LeadFlourish
+									: (isComplexSub ? BuildGateLaneKind::Complex : BuildGateLaneKind::Safe);
+								riffBuilder_.RecordGateChoice(w.wallNumber, w.subdivisionIndex, recKind, onBeat);
 								audio_.TriggerBuildRhythmHit(style, w.subdivisionIndex);
 								++buildRhythmHits_;
 
-								const int sideBit = isComplexSub ? 1 : 0;
+								const int sideBit = (isComplexSub || isFlourishSub) ? 1 : 0;
 								const bool hybridSwitch = (lastSubGateSide_ >= 0 && lastSubGateSide_ != sideBit);
 								lastSubGateSide_ = sideBit;
 
-								const int subPts = (isComplexSub ? 45 : 35) + (hybridSwitch ? 45 : 0);
-								AddCombo(hybridSwitch ? 3 : 2);
+								const int subPts = (isFlourishSub ? 105 : (isComplexSub ? 45 : 35)) + (hybridSwitch ? 45 : 0);
+								AddCombo(isFlourishSub ? 4 : (hybridSwitch ? 3 : 2));
 								progression_.AddScore(subPts);
-								AdvanceProgression(hybridSwitch ? 2 : 1, 5.0f, vfx);
-								const uint32_t spCol = isComplexSub ? 0xFFD850FFu : 0x38E8FFFFu;
-								vfx.Particles().SpawnBurst(playerX_, playerY_, hybridSwitch ? 34 : 22, 2.2f, 9.5f, 0.38f, spCol, 2, 3.0f);
-								if (hybridSwitch) {
+								AdvanceProgression(isFlourishSub ? 3 : (hybridSwitch ? 2 : 1), isFlourishSub ? 12.0f : 5.0f, vfx);
+								const uint32_t spCol = isFlourishSub ? 0xFFD048FFu : (isComplexSub ? 0xFFD850FFu : 0x38E8FFFFu);
+								vfx.Particles().SpawnBurst(playerX_, playerY_, (isFlourishSub || hybridSwitch) ? 38 : 22, 2.2f, 10.5f, 0.42f, spCol, 2, 2.8f);
+								if (isFlourishSub) {
+									vfx.TriggerRailFlash(0xD060FFFFu, 0.88f);
+									ShowBanner("LEAD FLOURISH!", 0xFFD048FFu, 1.35f);
+								} else if (hybridSwitch) {
 									vfx.TriggerRailFlash(0xFFF4B0FFu, 0.72f);
 									ShowBanner("HYBRID RHYTHM!", 0xFFF4B0FFu, 1.15f);
 								}
@@ -2126,7 +2197,8 @@ namespace game {
 								switchBonusStreak_ = 0;
 							}
 							lastBuildLaneSlot_ = lane.laneSlot;
-							lastSubGateSide_ = (lane.kind == BuildGateLaneKind::Complex) ? 1 : 0;
+							lastSubGateSide_ = (lane.kind == BuildGateLaneKind::Complex || lane.kind == BuildGateLaneKind::LeadFlourish) ? 1 : 0;
+							riffBuilder_.RecordGateChoice(w.wallNumber, 0u, lane.kind, onBeat);
 
 							music::BuildLaneStyle style = music::BuildLaneStyle::Straight;
 							int baseScore = 50;
@@ -2145,6 +2217,12 @@ namespace game {
 								progPts = 3;
 								laneCol = 0xB858FFFFu;
 								laneBanner = "CHORD SHIFT!";
+							} else if (lane.kind == BuildGateLaneKind::LeadFlourish) {
+								style = music::BuildLaneStyle::LeadFlourish;
+								baseScore = 125;
+								progPts = 4;
+								laneCol = 0xFFD048FFu;
+								laneBanner = "LEAD FLOURISH!";
 							}
 
 							const int totalBase = baseScore * (1 + switchBonusStreak_);
@@ -2275,19 +2353,21 @@ namespace game {
 					railLocked_ = false;
 					lockedRailIndex_ = -1;
 
-					// Natural exit launch into next segment's magnetic capture cone (forgiving fallback if Dash wasn't pressed)
+					// Natural exit launch along curve tangent (blended lightly with player steering; requires aim into capture cone)
 					if (r.nextRailSlot >= 0 && r.nextRailSlot < static_cast<int>(rails_.size()) &&
 						rails_[static_cast<size_t>(r.nextRailSlot)].active &&
 						!rails_[static_cast<size_t>(r.nextRailSlot)].completed) {
 						const BezierModRail& nextR = rails_[static_cast<size_t>(r.nextRailSlot)];
 						const BezierPoint2D nextEntry = EvalCubicBezier(nextR.p0, nextR.p1, nextR.p2, nextR.p3, 0.0f);
-						const float lx = nextEntry.x - playerX_;
-						const float ly = nextEntry.y - playerY_;
-						const float lLen = std::sqrt(lx * lx + ly * ly);
-						if (lLen > 1e-4f) {
-							playerVx_ = (lx / lLen) * 15.5f;
-							playerVy_ = (ly / lLen) * 15.5f;
+						const BezierPoint2D exitTan = EvalCubicBezierTangent(r.p0, r.p1, r.p2, r.p3, 1.0f);
+						const Vec2f tanDir = NormalizeVec2(exitTan.x, exitTan.y);
+						const Vec2f steerDir = NormalizeVec2(input.moveX, input.moveY);
+						Vec2f launchDir = NormalizeVec2(tanDir.x + steerDir.x * 0.45f, tanDir.y + steerDir.y * 0.45f);
+						if (launchDir.x == 0.0f && launchDir.y == 0.0f) {
+							launchDir = Vec2f{ 0.0f, 1.0f };
 						}
+						playerVx_ = launchDir.x * 15.5f;
+						playerVy_ = launchDir.y * 15.5f;
 						railChainTargetSlot_ = r.nextRailSlot;
 						railChainCaptureTimer_ = 0.55f;
 						vfx.Particles().SpawnBurst(playerX_, playerY_, 20, 2.0f, 8.5f, 0.36f, 0xFFD850FFu, 1, 3.2f);
@@ -3823,10 +3903,10 @@ namespace game {
 			return;
 		}
 
-		// Fast (~2.1x-2.3x speed, ~0.65-0.85 bars per segment) connected 2- or 3-segment chain staying cleanly in mid-lane
+		// Fast (~2.1x-2.3x speed, ~0.65-0.85 bars per segment) connected 2- or 3-segment chain with wider skillful gaps
 		const float segLen0 = std::clamp(scrollSpeed * beatSec * 4.4f, 4.2f, 5.6f);
 		const float segLenChain = std::clamp(scrollSpeed * beatSec * 2.2f, 2.0f, 3.0f);
-		const float gapY = std::clamp(scrollSpeed * beatSec * 0.65f, 0.75f, 1.15f);
+		const float gapY = std::clamp(scrollSpeed * beatSec * 1.12f, 1.35f, 1.95f);
 		const float safeMaxX = kArenaHalfW - 1.45f;
 		const float travelSec = std::clamp(beatSec * 3.0f, 0.72f, 1.35f);
 		const float speedT = std::clamp(1.0f / travelSec, 1.18f, 1.72f);
@@ -3837,10 +3917,12 @@ namespace game {
 		float curY0 = kSpawnY;
 
 		for (int s = 0; s < segmentCount; ++s) {
-			const float dir = (((s + static_cast<int>(phraseCounter_)) & 1) == 0) ? 1.0f : -1.0f;
+			const float dir = (s == 0)
+				? ((((s + static_cast<int>(phraseCounter_)) & 1) == 0) ? 1.0f : -1.0f)
+				: ((prevExitX >= 0.0f) ? -1.0f : 1.0f);
 			const float x0 = (s == 0)
 				? prevExitX
-				: std::clamp(prevExitX + dir * (1.4f + NextRand01() * 1.1f), -safeMaxX, safeMaxX);
+				: std::clamp(prevExitX + dir * (2.35f + NextRand01() * 1.55f), -safeMaxX, safeMaxX);
 			const float x3 = std::clamp(dir * (1.3f + NextRand01() * 1.8f), -safeMaxX, safeMaxX);
 			const float x1 = std::clamp(x0 + dir * (1.8f + NextRand01() * 0.9f), -safeMaxX, safeMaxX);
 			const float x2 = std::clamp(x3 - dir * (1.8f + NextRand01() * 0.9f), -safeMaxX, safeMaxX);
@@ -3955,17 +4037,21 @@ namespace game {
 					vfx.Camera().WorldToScreen(math::Vec3f{ w.spanMaxX, w.y, 0.0f }, pR)) {
 					const float gx0 = std::clamp(pL.x, sx0 + 6.0f, sx1 - 24.0f);
 					const float gx1 = std::clamp(pR.x, gx0 + 18.0f, sx1 - 6.0f);
+					const bool isFlourishSub = (w.wallKind == BuildWallKind::PartialLeadFlourishSub);
 					const bool isComplexSub = (w.wallKind == BuildWallKind::PartialComplexSub);
+					const float flourishPulse = 0.5f + 0.5f * std::sin(elapsedSeconds * 10.0f);
 					const uint32_t subCol = w.resolved
 						? 0x48FF9CFFu
-						: (isComplexSub ? 0xFFD850FFu : 0x38E8FFFFu);
+						: (isFlourishSub
+							? LerpColor(0xFFD048FFu, 0xD060FFFFu, flourishPulse)
+							: (isComplexSub ? 0xFFD850FFu : 0x38E8FFFFu));
 					const uint32_t brCol = LerpColor(subCol, 0xFFFFFFFFu, 0.25f + 0.45f * beatDecay);
-					DrawLineClippedRect(fb, gx0, sy, gx1, sy, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, ScaleColor(subCol, 0.72f), true);
+					DrawLineClippedRect(fb, gx0, sy, gx1, sy, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, ScaleColor(subCol, isFlourishSub ? 0.90f : 0.72f), true);
 					DrawLineClippedRect(fb, gx0, sy - 9.0f, gx0, sy + 9.0f, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, brCol, true);
 					DrawLineClippedRect(fb, gx1, sy - 9.0f, gx1, sy + 9.0f, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, brCol, true);
-					DrawDiamond2D(fb, static_cast<int>(gx0), static_cast<int>(sy), 3, brCol, true);
-					DrawDiamond2D(fb, static_cast<int>(gx1), static_cast<int>(sy), 3, brCol, true);
-					const char* subTag = isComplexSub ? "TRIPLET" : "PULSE";
+					DrawDiamond2D(fb, static_cast<int>(gx0), static_cast<int>(sy), isFlourishSub ? 5 : 3, brCol, true);
+					DrawDiamond2D(fb, static_cast<int>(gx1), static_cast<int>(sy), isFlourishSub ? 5 : 3, brCol, true);
+					const char* subTag = isFlourishSub ? "FLOURISH" : (isComplexSub ? "TRIPLET" : "PULSE");
 					const int subW = MeasurePixelTextWidth(subTag, 1);
 					DrawPixelTextShadowed(fb, static_cast<int>(0.5f * (gx0 + gx1)) - subW / 2, static_cast<int>(sy) - 14, subTag, 1, subCol, true);
 				}
@@ -3998,6 +4084,10 @@ namespace game {
 					} else if (gl.kind == BuildGateLaneKind::ChordShift) {
 						sg.col = 0xB858FFFFu;
 						sg.tag = "CHORD";
+					} else if (gl.kind == BuildGateLaneKind::LeadFlourish) {
+						const float fPulse = 0.5f + 0.5f * std::sin(elapsedSeconds * 11.0f);
+						sg.col = LerpColor(0xFFD048FFu, 0xD060FFFFu, fPulse);
+						sg.tag = "FLOURISH";
 					} else {
 						sg.col = 0x38E8FFFFu;
 						sg.tag = "SAFE";
@@ -4122,7 +4212,7 @@ namespace game {
 			}
 		}
 
-		// 2C. BezierModRail — High-Visibility Glowing Crimson-Red Lock-On Modulation Curves
+		// 2C. BezierModRail — Crisp Slim Glowing Crimson-Red Lock-On Modulation Curves
 		for (const BezierModRail& r : rails_) {
 			if (!r.active) {
 				continue;
@@ -4135,8 +4225,7 @@ namespace game {
 			const uint32_t innerGlowCol = r.playerLocked
 				? LerpColor(0xFF3824FFu, 0xFFAA44FFu, 0.45f)
 				: LerpColor(0xE81424FFu, 0xFF4030FFu, 0.35f + 0.35f * beatDecay);
-			const uint32_t outerCrimsonCol = ScaleColor(0xB80A1CFFu, r.playerLocked ? 0.92f : 0.78f);
-			const uint32_t auraCol = ScaleColor(0x780614FFu, r.playerLocked ? 0.85f : 0.65f);
+			const uint32_t outerCrimsonCol = ScaleColor(0xB80A1CFFu, r.playerLocked ? 0.78f : 0.62f);
 			constexpr int kRailSegs = 28;
 			for (int seg = 0; seg < kRailSegs; ++seg) {
 				const float t0 = static_cast<float>(seg) / static_cast<float>(kRailSegs);
@@ -4157,35 +4246,26 @@ namespace game {
 					vfx.Camera().WorldToScreen(math::Vec3f{ w1.x, w1.y, 0.0f }, s1)) {
 					const uint32_t segCol = (r.playerLocked && t0 <= r.riderT) ? 0xFFF4B8FFu : coreCol;
 					DrawLineClippedRect(fb, s0.x, s0.y, s1.x, s1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, segCol, true);
-					DrawLineClippedRect(fb, s0.x - 1.0f, s0.y, s1.x - 1.0f, s1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, segCol, true);
-					DrawLineClippedRect(fb, s0.x + 1.0f, s0.y, s1.x + 1.0f, s1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, segCol, true);
-					// Flanking bright red/orange inner ribbon & deep crimson outer glow
-					math::Vec3f il0{}, il1{}, ir0{}, ir1{}, l0{}, l1{}, r0{}, r1{}, al0{}, al1{}, ar0{}, ar1{};
-					if (vfx.Camera().WorldToScreen(math::Vec3f{ w0.x + nx * 0.14f, w0.y + ny * 0.14f, 0.0f }, il0) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x + nx * 0.14f, w1.y + ny * 0.14f, 0.0f }, il1) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w0.x - nx * 0.14f, w0.y - ny * 0.14f, 0.0f }, ir0) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x - nx * 0.14f, w1.y - ny * 0.14f, 0.0f }, ir1)) {
+					// Sleek tight crimson-orange aura around crisp 1-2px core
+					math::Vec3f il0{}, il1{}, ir0{}, ir1{}, l0{}, l1{}, r0{}, r1{};
+					if (vfx.Camera().WorldToScreen(math::Vec3f{ w0.x + nx * 0.065f, w0.y + ny * 0.065f, 0.0f }, il0) &&
+						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x + nx * 0.065f, w1.y + ny * 0.065f, 0.0f }, il1) &&
+						vfx.Camera().WorldToScreen(math::Vec3f{ w0.x - nx * 0.065f, w0.y - ny * 0.065f, 0.0f }, ir0) &&
+						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x - nx * 0.065f, w1.y - ny * 0.065f, 0.0f }, ir1)) {
 						DrawLineClippedRect(fb, il0.x, il0.y, il1.x, il1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, innerGlowCol, true);
 						DrawLineClippedRect(fb, ir0.x, ir0.y, ir1.x, ir1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, innerGlowCol, true);
 					}
-					if (vfx.Camera().WorldToScreen(math::Vec3f{ w0.x + nx * 0.30f, w0.y + ny * 0.30f, 0.0f }, l0) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x + nx * 0.30f, w1.y + ny * 0.30f, 0.0f }, l1) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w0.x - nx * 0.30f, w0.y - ny * 0.30f, 0.0f }, r0) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x - nx * 0.30f, w1.y - ny * 0.30f, 0.0f }, r1)) {
+					if (vfx.Camera().WorldToScreen(math::Vec3f{ w0.x + nx * 0.15f, w0.y + ny * 0.15f, 0.0f }, l0) &&
+						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x + nx * 0.15f, w1.y + ny * 0.15f, 0.0f }, l1) &&
+						vfx.Camera().WorldToScreen(math::Vec3f{ w0.x - nx * 0.15f, w0.y - ny * 0.15f, 0.0f }, r0) &&
+						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x - nx * 0.15f, w1.y - ny * 0.15f, 0.0f }, r1)) {
 						DrawLineClippedRect(fb, l0.x, l0.y, l1.x, l1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, outerCrimsonCol, true);
 						DrawLineClippedRect(fb, r0.x, r0.y, r1.x, r1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, outerCrimsonCol, true);
-					}
-					if (vfx.Camera().WorldToScreen(math::Vec3f{ w0.x + nx * 0.44f, w0.y + ny * 0.44f, 0.0f }, al0) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x + nx * 0.44f, w1.y + ny * 0.44f, 0.0f }, al1) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w0.x - nx * 0.44f, w0.y - ny * 0.44f, 0.0f }, ar0) &&
-						vfx.Camera().WorldToScreen(math::Vec3f{ w1.x - nx * 0.44f, w1.y - ny * 0.44f, 0.0f }, ar1)) {
-						DrawLineClippedRect(fb, al0.x, al0.y, al1.x, al1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, auraCol, true);
-						DrawLineClippedRect(fb, ar0.x, ar0.y, ar1.x, ar1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, auraCol, true);
 					}
 				}
 			}
 
-			// High-contrast pulsing red/white directional chevrons marching along the Bezier curve
+			// Slim high-contrast pulsing red/white directional chevrons marching along the Bezier curve
 			for (int c = 0; c < 5; ++c) {
 				const float ct = std::fmod(elapsedSeconds * 0.72f + static_cast<float>(c) * 0.20f, 1.0f);
 				const BezierPoint2D cp = EvalCubicBezier(r.p0, r.p1, r.p2, r.p3, ct);
@@ -4198,7 +4278,7 @@ namespace game {
 				const float ty = ctan.y / len;
 				const float nx = -ty;
 				const float ny = tx;
-				const float wing = 0.32f;
+				const float wing = 0.21f;
 				math::Vec3f tip{}, leftW{}, rightW{}, innerL{}, innerR{}, innerTip{};
 				if (vfx.Camera().WorldToScreen(math::Vec3f{ cp.x + tx * 0.20f, cp.y + ty * 0.20f, 0.0f }, tip) &&
 					vfx.Camera().WorldToScreen(math::Vec3f{ cp.x - tx * 0.22f + nx * wing, cp.y - ty * 0.22f + ny * wing, 0.0f }, leftW) &&
@@ -4306,7 +4386,7 @@ namespace game {
 			const uint32_t goldHaloCol = ScaleColor(
 				LerpColor(0xFFE058FFu, 0xFF9030FFu, ageT),
 				fade * 0.88f);
-			const float expandW = 0.24f + ageT * 0.36f;
+			const float expandW = 0.13f + ageT * 0.22f;
 
 			constexpr int kClearSegs = 24;
 			for (int seg = 0; seg < kClearSegs; ++seg) {
@@ -4327,8 +4407,6 @@ namespace game {
 				if (vfx.Camera().WorldToScreen(math::Vec3f{ w0.x, w0.y, 0.0f }, s0) &&
 					vfx.Camera().WorldToScreen(math::Vec3f{ w1.x, w1.y, 0.0f }, s1)) {
 					DrawLineClippedRect(fb, s0.x, s0.y, s1.x, s1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, coreFlashCol, true);
-					DrawLineClippedRect(fb, s0.x - 1.0f, s0.y, s1.x - 1.0f, s1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, coreFlashCol, true);
-					DrawLineClippedRect(fb, s0.x + 1.0f, s0.y, s1.x + 1.0f, s1.y, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, coreFlashCol, true);
 
 					math::Vec3f l0{}, l1{}, r0{}, r1{};
 					if (vfx.Camera().WorldToScreen(math::Vec3f{ w0.x + nx * expandW, w0.y + ny * expandW, 0.0f }, l0) &&

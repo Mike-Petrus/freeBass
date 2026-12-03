@@ -51,7 +51,9 @@ namespace audio {
 		EnterEvolutionBridge,
 		CommitBuildGate,
 		TriggerBuildRhythmHit,
-		TriggerUnisonBreak
+		TriggerUnisonBreak,
+		CommitRecordedRiff,
+		TriggerLeadFlourishGate
 	};
 
 	struct AudioCommand {
@@ -65,6 +67,7 @@ namespace audio {
 		music::GridDivision division = music::GridDivision::Sixteenth;
 		music::BuildLaneStyle buildStyle = music::BuildLaneStyle::Straight;
 		music::Key key{};
+		music::RecordedRiffPattern recordedRiff{};
 		int intValue = 0;
 		float floatValue = 0.0f;
 		double doubleValue = 0.0;
@@ -119,7 +122,7 @@ namespace audio {
 		void Shutdown();
 
 		bool IsAudioReady() const noexcept { return audioReady_; }
-		bool IsBreakdownActive() const noexcept { return dspSynth_.BreakdownPhase() != kBreakdownPhaseNone; }
+		bool IsBreakdownActive() const noexcept { return (dspSynth_.BreakdownPhase() != kBreakdownPhaseNone) || pendingBreakdownExit_; }
 
 		// Main-thread lock-free control API
 		void SetPlaying(bool playing) noexcept;
@@ -152,6 +155,10 @@ namespace audio {
 		void CommitBuildGate(music::BuildLaneStyle style, bool laneSwitched) noexcept;
 		void TriggerBuildRhythmHit(music::BuildLaneStyle style, uint8_t subdivisionIndex = 0u) noexcept;
 		void TriggerUnisonBreak() noexcept;
+
+		// Phase 7A Custom Riff Lock & Lead Flourish Gate (lock-free)
+		void CommitRecordedRiff(const music::RecordedRiffPattern& riff) noexcept;
+		void TriggerLeadFlourishGate() noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,
 								  uint8_t midiNote,
@@ -302,6 +309,9 @@ namespace audio {
 		uint8_t pendingSpotlightTargetStep_ = 0;
 		bool gateCompletionPendingOnBar_ = false;
 		bool buildUnlockedFullGroove_ = false;
+		bool pendingBreakdownExit_ = false;
+		uint8_t leadFlourishStepsRemaining_ = 0u;
+		uint8_t leadFlourishStepIdx_ = 0u;
 		bool railWasActive_ = false;
 		float lastRailProgress_ = 0.0f;
 		uint32_t unisonHitCounter_ = 0u;

@@ -4,6 +4,7 @@
 #include "game/arena_rules.h"
 #include "game/enemy_system.h"
 #include "game/input_state.h"
+#include "game/riff_builder.h"
 #include "game/vfx_renderer.h"
 #include "music_core/music_core.h"
 
@@ -92,14 +93,23 @@ namespace game {
 		int ActiveClearingRailEffectCount() const noexcept;
 		uint8_t BreakdownPhase() const noexcept { return lastBreakdownPhase_; }
 		bool IsHyperCalloutActive() const noexcept { return hyperCalloutTimer_ > 0.0f; }
-		void SpawnBuildGateWallImmediate(int wallNumber, float y, int safeSlot, int complexSlot, int chordSlot = -1) noexcept;
+		void SpawnBuildGateWallImmediate(int wallNumber,
+										 float y,
+										 int safeSlot,
+										 int complexSlot,
+										 int chordSlot = -1,
+										 BuildGateLaneKind extraKind = BuildGateLaneKind::ChordShift) noexcept;
+		void SpawnLeadFlourishWallImmediate(int wallNumber, float y, int safeSlot, int complexSlot, int flourishSlot) noexcept;
 		void SpawnPartialSubGateImmediate(int wallNumber,
 										  float y,
 										  bool isComplex,
 										  bool rightSide,
-										  uint8_t subdivisionIndex) noexcept;
+										  uint8_t subdivisionIndex,
+										  BuildWallKind overrideKind = BuildWallKind::FullDownbeat) noexcept;
 		void SpawnReLockEvolutionRingAt(float x, float y) noexcept;
 		void GrantProgressionForTest(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept;
+		const RiffBuilder& ActiveRiffBuilder() const noexcept { return riffBuilder_; }
+		bool LastUnlockLockedCustomRiff() const noexcept { return lastUnlockLockedCustomRiff_; }
 		bool IsEvolutionBridge() const noexcept { return isEvolutionBridge_; }
 		int ActiveBuildTargetWalls() const noexcept { return activeBuildTargetWalls_; }
 		int BuildRhythmHits() const noexcept { return buildRhythmHits_; }
@@ -548,6 +558,8 @@ namespace game {
 		std::array<UnisonLaser, 8> unisonLasers_{};
 		std::array<UnisonMissile, 16> unisonMissiles_{};
 		EnemySystem enemies_{};
+		RiffBuilder riffBuilder_{};
+		bool lastUnlockLockedCustomRiff_ = false;
 	};
 
 } // namespace game

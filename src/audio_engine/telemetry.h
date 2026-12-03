@@ -54,6 +54,10 @@ namespace audio {
 		uint8_t evolutionBridgeActive = 0;// 0=InitialBuild/Other, 1=SeamlessEvolutionBridge
 		uint8_t buildTargetSteps = 6;     // 6=Initial build, 3=Evolution bridge
 		uint32_t unisonHitCounter = 0u;   // Increments on each unison staccato hit
+		uint8_t barInPhrase = 0u;         // 0..3 inside 4-bar musical phrase (0..1 in 2-bar bridge)
+		uint8_t pendingTransition = 0u;   // music::PendingTransitionType cast to uint8_t
+		uint8_t customRiffActive = 0u;    // 1 when player RecordedRiffPattern is locked in
+		uint8_t leadFlourishActive = 0u;  // 1 when a LeadFlourishGate solo fill is playing
 		double bpm = 132.0;
 		std::array<float, 256> waveform{};
 		std::array<float, 32> spectrum{};

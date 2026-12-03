@@ -1096,6 +1096,123 @@ namespace {
 		CHECK(dirA.CurrentPhase() == ArrangementPhase::Verse);
 	}
 
+	void TestTheoryComposerAndPhraseTransitions(int& failures) {
+		using namespace music;
+
+		const std::array<GenreId, kGenreCount> genres = {
+			GenreId::DarkTechno,
+			GenreId::MelodicHouse,
+			GenreId::Dubstep,
+			GenreId::GrooveMetal,
+			GenreId::SymphonicMetal
+		};
+
+		// 1. All 5 genres produce valid kick-locked bass, chord-tone-anchored strong-beat leads, and 16-step flourishes
+		for (GenreId g : genres) {
+			const GenrePack& pack = GetGenrePack(g);
+			const GenreTheoryRules& rules = TheoryComposer::RulesFor(g);
+			CHECK(rules.genre == g);
+			CHECK(rules.kickToBassLockProb > 0.5f);
+
+			const ComposedArrangement comp = TheoryComposer::ComposeVariation(
+				g, pack.defaultKey, pack.progPool[0], 0x7A123456u, 3u, nullptr);
+			CHECK(!comp.usedCustomRiff);
+			CHECK(comp.bass.length == 32u);
+			CHECK(comp.lead.length == 32u);
+			CHECK(comp.leadFlourish.length == 16u);
+			CHECK(comp.turnaroundFillRiff.length == 16u);
+			CHECK(comp.bass.ActiveNoteCount() >= 4u);
+			CHECK(comp.lead.ActiveNoteCount() >= 4u);
+			CHECK(comp.leadFlourish.ActiveNoteCount() >= 8u);
+
+			// Verify strong beats (0, 4, 8, 12, 16, 20, 24, 28) on lead & leadFlourish are strictly chord tones
+			for (uint8_t s = 0u; s < 32u; s = static_cast<uint8_t>(s + 4u)) {
+				const NoteStep& ls = comp.lead.StepAt(s);
+				if (ls.velocity > 0u) {
+					CHECK(TheoryComposer::IsChordToneOffset(ls.scaleDegree, g));
+				}
+			}
+			for (uint8_t s = 0u; s < 16u; s = static_cast<uint8_t>(s + 4u)) {
+				const NoteStep& fs = comp.leadFlourish.StepAt(s);
+				if (fs.velocity > 0u) {
+					CHECK(TheoryComposer::IsChordToneOffset(fs.scaleDegree, g));
+				}
+			}
+
+			// Verify kick-to-bass lock on Beat 1 and majority of kick hits
+			uint32_t kickMask = 0u;
+			for (uint8_t t = 0u; t < comp.drums.trackCount; ++t) {
+				if (comp.drums.tracks[t].note == kKick) {
+					kickMask = comp.drums.tracks[t].pattern.Mask();
+					break;
+				}
+			}
+			CHECK((kickMask & 1u) != 0u);
+			CHECK(comp.bass.StepAt(0u).velocity > 0u);
+		}
+
+		// 2. Two distinct RecordedRiffPatterns produce measurably different composed bass & drum patterns
+		RecordedRiffPattern sparseStraight{};
+		sparseStraight.RecordStep(0u, BuildLaneStyle::Straight, true);
+		sparseStraight.RecordStep(8u, BuildLaneStyle::Straight, false);
+
+		RecordedRiffPattern denseComplex{};
+		denseComplex.RecordStep(0u, BuildLaneStyle::Complex, true);
+		denseComplex.RecordStep(3u, BuildLaneStyle::Complex, true);
+		denseComplex.RecordStep(6u, BuildLaneStyle::Complex, false);
+		denseComplex.RecordStep(10u, BuildLaneStyle::LeadFlourish, true);
+		denseComplex.RecordStep(14u, BuildLaneStyle::Complex, true);
+
+		const GenrePack& metalPack = GetGenrePack(GenreId::GrooveMetal);
+		const ComposedArrangement compSparse = TheoryComposer::ComposeVariation(
+			GenreId::GrooveMetal, metalPack.defaultKey, metalPack.progPool[0], 0x55551111u, 3u, &sparseStraight);
+		const ComposedArrangement compDense = TheoryComposer::ComposeVariation(
+			GenreId::GrooveMetal, metalPack.defaultKey, metalPack.progPool[0], 0x55551111u, 3u, &denseComplex);
+		CHECK(compSparse.usedCustomRiff);
+		CHECK(compDense.usedCustomRiff);
+		CHECK(compDense.bass.ActiveNoteCount() > compSparse.bass.ActiveNoteCount());
+		CHECK(compDense.bass.StepAt(3u).velocity > 0u);
+		CHECK(compSparse.bass.StepAt(3u).velocity == 0u);
+
+		// 3. Phrase-locked transition queue inside SongDirector executes strictly on phrase/bar boundaries
+		SongDirector dir(0x98765432u);
+		dir.Reset(GenreId::DarkTechno, 0x98765432u);
+		CHECK(dir.BarInPhrase() == 0u);
+		dir.OnBarStart(1u, false, 2u);
+		CHECK(dir.BarInPhrase() == 1u);
+
+		// Queue TrackEvolution mid-phrase (barInPhrase=1, stepInBar=6 -> waits 3 bars to finish 4-bar phrase cleanly)
+		dir.QueueTransition(PendingTransitionType::TrackEvolution, 6u, 1u);
+		CHECK(dir.PendingTransition() == PendingTransitionType::TrackEvolution);
+		CHECK(!dir.IsTransitionCueActive());
+
+		const uint8_t prevD = dir.DrumIndex();
+		const uint8_t prevB = dir.BassIndex();
+		const uint8_t prevL = dir.LeadIndex();
+		const uint8_t prevP = dir.ProgIndex();
+
+		dir.OnBarStart(2u, false, 2u); // barInPhrase -> 2, remaining 2
+		CHECK(dir.PendingTransition() == PendingTransitionType::TrackEvolution);
+		CHECK(!dir.IsTransitionCueActive());
+		dir.OnBarStart(3u, false, 2u); // barInPhrase -> 3 (final bar of phrase), remaining 1 -> cue active!
+		CHECK(dir.PendingTransition() == PendingTransitionType::TrackEvolution);
+		CHECK(dir.IsTransitionCueActive());
+
+		dir.OnBarStart(4u, false, 2u); // Beat 1 of Bar 4->0 transition executes cleanly!
+		uint8_t execParam = 255u;
+		CHECK(dir.ConsumeExecutedTransition(execParam) == PendingTransitionType::TrackEvolution);
+		CHECK(execParam == 1u);
+		CHECK(dir.BarInPhrase() == 0u);
+		CHECK(!dir.IsTransitionCueActive());
+		CHECK(dir.DrumIndex() != prevD || dir.BassIndex() != prevB || dir.LeadIndex() != prevL || dir.ProgIndex() != prevP);
+
+		// SetRecordedRiff locks custom riff into SongDirector
+		dir.SetRecordedRiff(denseComplex);
+		CHECK(dir.IsUsingCustomRiff());
+		CHECK(dir.IsUsingComposedVariation());
+		CHECK(dir.ActiveBass().StepAt(3u).velocity > 0u);
+	}
+
 } // namespace
 
 int main() {
@@ -1108,6 +1225,7 @@ int main() {
 	TestBpmClockAndQuantizer(failures);
 	TestGenreLibrary(failures);
 	TestSongDirector(failures);
+	TestTheoryComposerAndPhraseTransitions(failures);
 
 	if (failures == 0) {
 		std::cout << "music_core_tests: all checks passed.\n";

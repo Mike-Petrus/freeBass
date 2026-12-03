@@ -6,6 +6,7 @@
 #include "music_core/pitch.h"
 #include "music_core/rhythm.h"
 #include "music_core/song_director.h"
+#include "music_core/theory_composer.h"
 
 #include <string_view>
 

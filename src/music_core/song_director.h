@@ -2,6 +2,7 @@
 
 #include "music_core/genre_library.h"
 #include "music_core/pitch.h"
+#include "music_core/theory_composer.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,10 +18,15 @@ namespace music {
 
 	const char* SongModeName(SongMode mode) noexcept;
 
-	enum class BuildLaneStyle : uint8_t {
-		Straight = 0,
-		Complex,
-		ChordShift
+	enum class PendingTransitionType : uint8_t {
+		None = 0,
+		UnlockToFreeFlight,
+		TrackEvolution,
+		SignatureBreak,
+		UnisonBreak,
+		BreakdownStart,
+		BreakdownExit,
+		EnterEvolutionBridge
 	};
 
 	enum class ArrangementPhase : uint8_t {
@@ -77,6 +83,16 @@ namespace music {
 		bool pendingTurnaroundFill = false;
 		bool melodicTurnaroundHint = false;
 		bool pendingSignatureBreak = false;
+		uint8_t barInPhrase = 0;
+		uint8_t phraseLengthBars = 4;
+		PendingTransitionType pendingTransition = PendingTransitionType::None;
+		uint8_t pendingTransitionBarsRemaining = 0;
+		uint8_t pendingTransitionParam = 0;
+		PendingTransitionType executedTransition = PendingTransitionType::None;
+		uint8_t executedTransitionParam = 0;
+		bool transitionCueActive = false;
+		bool usingComposedVariation = false;
+		bool customRiffActive = false;
 	};
 
 	static_assert(std::is_trivially_copyable_v<SongDirectorState>,
@@ -105,6 +121,14 @@ namespace music {
 		uint8_t TriggerUnisonBreak() noexcept;
 		bool ConsumeBuildDropImpact() noexcept;
 		void EnterBreakdown() noexcept;
+
+		// Phrase-locked transition queue & custom riff TheoryComposer integration
+		void SetRecordedRiff(const RecordedRiffPattern& riff) noexcept;
+		void ClearRecordedRiff() noexcept;
+		void RecomposeVariation(uint8_t energyHint = 2u) noexcept;
+		void QueueTransition(PendingTransitionType type, uint8_t currentStepInBar, uint8_t param = 0u) noexcept;
+		void ExtendUnlockPickupIfLate(uint8_t currentStepInBar) noexcept;
+		PendingTransitionType ConsumeExecutedTransition(uint8_t& outParam) noexcept;
 
 		// Advances bar state, LockInBuild unlock downbeats, or organic FreeFlightGroove breathing.
 		void OnBarStart(uint32_t barNumber, bool inBreakdown, uint8_t energyHint = 2u) noexcept;
@@ -147,6 +171,8 @@ namespace music {
 		const MelodicPattern& ActiveLeadFill() const noexcept;
 		const SignatureBreak& ActiveSignatureBreak() const noexcept;
 		const BuildStageProfile& ActiveBuildStageProfile() const noexcept;
+		const ComposedArrangement& ActiveComposed() const noexcept { return composed_; }
+		const RecordedRiffPattern& ActiveRecordedRiff() const noexcept { return recordedRiff_; }
 
 		const SongDirectorState& State() const noexcept { return state_; }
 		GenreId ActiveGenre() const noexcept { return state_.genre; }
@@ -163,6 +189,12 @@ namespace music {
 		bool IsBreakdownResolutionBar() const noexcept { return state_.breakdownResolutionBar; }
 		ArrangementPhase CurrentPhase() const noexcept { return state_.arrangementPhase; }
 		const ArrangementMix& CurrentMix() const noexcept { return state_.arrangementMix; }
+		uint8_t BarInPhrase() const noexcept { return state_.barInPhrase; }
+		uint8_t PhraseLengthBars() const noexcept { return state_.phraseLengthBars; }
+		PendingTransitionType PendingTransition() const noexcept { return state_.pendingTransition; }
+		bool IsTransitionCueActive() const noexcept { return state_.transitionCueActive; }
+		bool IsUsingComposedVariation() const noexcept { return state_.usingComposedVariation; }
+		bool IsUsingCustomRiff() const noexcept { return state_.customRiffActive; }
 		uint8_t DrumIndex() const noexcept { return state_.drumIdx; }
 		uint8_t BassIndex() const noexcept { return state_.bassIdx; }
 		uint8_t LeadIndex() const noexcept { return state_.leadIdx; }
@@ -178,11 +210,14 @@ namespace music {
 	private:
 		void RefreshArrangementState(uint8_t energyHint) noexcept;
 		void RefreshLockInBuildMix() noexcept;
+		void ExecutePendingTransitionInternal(PendingTransitionType type, uint8_t param, uint8_t energyHint) noexcept;
 		uint32_t NextRand() noexcept;
 		uint8_t PickDistinctIndex(uint8_t currentIdx, size_t poolCount) noexcept;
 		uint8_t PickParityDistinctIndex(uint8_t currentIdx, size_t poolCount, bool wantOdd) noexcept;
 
 		SongDirectorState state_{};
+		ComposedArrangement composed_{};
+		RecordedRiffPattern recordedRiff_{};
 		uint32_t initialSeed_ = kDefaultSeed;
 		uint32_t rngState_ = kDefaultSeed;
 		bool hasSelectedBreakdown_ = false;

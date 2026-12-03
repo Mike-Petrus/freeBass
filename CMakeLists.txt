@@ -27,6 +27,7 @@ add_library(music_core STATIC
 	src/music_core/clock.cpp
 	src/music_core/genre_library.cpp
 	src/music_core/song_director.cpp
+	src/music_core/theory_composer.cpp
 )
 target_include_directories(music_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_compile_features(music_core PUBLIC cxx_std_20)
@@ -59,6 +60,7 @@ add_executable(game_tests
 	src/game/arena_game.cpp
 	src/game/color_palette.cpp
 	src/game/enemy_system.cpp
+	src/game/riff_builder.cpp
 	src/game/vfx_renderer.cpp
 	src/game/wing_visualizer.cpp
 	src/audio_engine/audio_engine.cpp
@@ -89,6 +91,7 @@ add_executable(freebass
 	src/game/demo_sandbox_scene.cpp
 	src/game/enemy_system.cpp
 	src/game/input_state.cpp
+	src/game/riff_builder.cpp
 	src/game/vfx_renderer.cpp
 	src/game/visualizer_scene.cpp
 	src/game/wing_visualizer.cpp

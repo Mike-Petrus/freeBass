@@ -1048,16 +1048,24 @@ namespace {
 			CHECK(engine->ReadTelemetry().activeSpotlightMode != static_cast<uint8_t>(audio::SpotlightMode::ChordCut));
 			CHECK(engine->CurrentDrumSpotlightGain() >= 0.85f);
 
-			// Breakdown protection + smooth exit back to Verse (ArrangementPhase::Verse == 0)
+			// Breakdown protection + smooth bar-locked start & exit back to Verse (ArrangementPhase::Verse == 0)
 			engine->TriggerBreakdown();
-			pumpAndVerify(10);
-			CHECK(engine->IsBreakdownActive());
+			bool bdStartedOnDownbeat = false;
+			for (int c = 0; c < 600; ++c) {
+				pumpAndVerify(1);
+				if (engine->IsBreakdownActive()) {
+					CHECK(engine->ReadTelemetry().stepInBar <= 1u);
+					bdStartedOnDownbeat = true;
+					break;
+				}
+			}
+			CHECK(bdStartedOnDownbeat);
 			engine->TriggerSpotlightFill(audio::FillSpotlightType::Drum);
 			pumpAndVerify(4);
 			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::None));
 
 			bool returnedToVerse = false;
-			for (int c = 0; c < 1500; ++c) {
+			for (int c = 0; c < 2800; ++c) {
 				pumpAndVerify(1);
 				if (!engine->IsBreakdownActive()) {
 					const audio::AudioTelemetry tel = engine->ReadTelemetry();
@@ -1490,6 +1498,117 @@ namespace {
 		}
 	}
 
+	void TestPhase7APhraseBoundaryTransitionsAndCustomRiff(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		auto pumpChecked = [&](audio::AudioEngine& engine, int chunks) {
+			double sumSq = 0.0;
+			for (int c = 0; c < chunks; ++c) {
+				engine.RenderChunk(buf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = buf[i * 2u];
+					const float r = buf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					sumSq += static_cast<double>(mono * mono);
+				}
+			}
+			return static_cast<float>(std::sqrt(sumSq / static_cast<double>(chunks * static_cast<int>(kChunkFrames))));
+		};
+
+		// 1. Mid-bar transitions (TrackEvolution, SignatureBreak, Breakdown) NEVER fire mid-bar and execute on stepInBar == 0
+		{
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(music::GenreId::GrooveMetal);
+			engine->SetIntensityLayer(3u);
+			engine->SetPlaying(true);
+
+			// Advance mid-bar (stepInBar around 4..10)
+			for (int c = 0; c < 120; ++c) {
+				pumpChecked(*engine, 1);
+				const audio::AudioTelemetry t = engine->ReadTelemetry();
+				if (t.stepInBar >= 4u && t.stepInBar <= 7u) {
+					break;
+				}
+			}
+			const audio::AudioTelemetry midTel = engine->ReadTelemetry();
+			CHECK(midTel.stepInBar >= 4u);
+
+			// Queue SignatureBreak mid-bar -> must remain pending (1) until stepInBar == 0
+			engine->TriggerSignatureBreak();
+			pumpChecked(*engine, 2);
+			CHECK(engine->ReadTelemetry().pendingTransition != 0u);
+			CHECK(engine->ReadTelemetry().signatureBreakActive != 2u);
+
+			bool firedOnDownbeat = false;
+			for (int c = 0; c < 600; ++c) {
+				pumpChecked(*engine, 1);
+				const audio::AudioTelemetry t = engine->ReadTelemetry();
+				if (t.signatureBreakActive == 2u) {
+					CHECK(t.stepInBar <= 1u); // Executed strictly on bar downbeat
+					firedOnDownbeat = true;
+					break;
+				}
+			}
+			CHECK(firedOnDownbeat);
+
+			// Wait for break to finish, advance mid-bar, and queue Breakdown -> never starts mid-bar
+			for (int c = 0; c < 800; ++c) {
+				pumpChecked(*engine, 1);
+				const audio::AudioTelemetry t = engine->ReadTelemetry();
+				if (t.signatureBreakActive == 0u && t.stepInBar >= 5u && t.stepInBar <= 8u) {
+					break;
+				}
+			}
+			engine->TriggerBreakdown();
+			pumpChecked(*engine, 2);
+			CHECK(!engine->IsBreakdownActive()); // Did NOT cut mid-bar!
+
+			bool bdOnDownbeat = false;
+			for (int c = 0; c < 600; ++c) {
+				pumpChecked(*engine, 1);
+				const audio::AudioTelemetry t = engine->ReadTelemetry();
+				if (t.breakdownPhase != audio::kBreakdownPhaseNone) {
+					CHECK(t.stepInBar <= 1u);
+					bdOnDownbeat = true;
+					break;
+				}
+			}
+			CHECK(bdOnDownbeat);
+		}
+
+		// 2. CommitRecordedRiff + LeadFlourishGate across all 5 genres produce finite bounded stereo output & telemetry lock
+		for (music::GenreId g : {
+				music::GenreId::DarkTechno,
+				music::GenreId::MelodicHouse,
+				music::GenreId::Dubstep,
+				music::GenreId::GrooveMetal,
+				music::GenreId::SymphonicMetal }) {
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(g);
+			engine->SetIntensityLayer(3u);
+			engine->SetPlaying(true);
+			engine->EnterLockInBuild(true);
+			pumpChecked(*engine, 10);
+
+			engine->TriggerBuildRhythmHit(music::BuildLaneStyle::LeadFlourish, 0u);
+			const float flourishRms = pumpChecked(*engine, 40);
+			CHECK(flourishRms > 0.005f);
+
+			music::RecordedRiffPattern custom{};
+			custom.RecordStep(0u, music::BuildLaneStyle::Straight, true);
+			custom.RecordStep(4u, music::BuildLaneStyle::Complex, true);
+			custom.RecordStep(8u, music::BuildLaneStyle::ChordShift, true);
+			custom.RecordStep(12u, music::BuildLaneStyle::LeadFlourish, true);
+			engine->CommitRecordedRiff(custom);
+			pumpChecked(*engine, 12);
+			CHECK(engine->ReadTelemetry().customRiffActive == 1u);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1514,6 +1633,7 @@ int main() {
 	TestMasterDjRailFilterSweepAndDubstepSubIsolation(failures);
 	TestPhase6BAudioMixUnisonAndDjFilter(failures);
 	TestPhase6CMetalGuitarAndPowerAccentSanity(failures);
+	TestPhase7APhraseBoundaryTransitionsAndCustomRiff(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

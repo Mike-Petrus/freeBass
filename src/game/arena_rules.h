@@ -557,8 +557,8 @@ namespace game {
 	inline constexpr float kBezierRailCompletionT = 0.94f;
 	inline constexpr float kBezierChainLaunchMinT = 0.72f;
 	inline constexpr float kBezierEntryRingRadius = 1.12f;
-	inline constexpr float kBezierChainCaptureRadius = 2.85f;
-	inline constexpr float kBezierChainCaptureConeDot = 0.25f;
+	inline constexpr float kBezierChainCaptureRadius = 3.15f;
+	inline constexpr float kBezierChainCaptureConeDot = 0.62f;
 	inline constexpr float kBezierLockedScrollScale = 0.35f;
 
 	inline bool CanMagneticChainCapture(BezierPoint2D shipPos,
@@ -569,7 +569,7 @@ namespace game {
 		const float dx = nextEntryRing.x - shipPos.x;
 		const float dy = nextEntryRing.y - shipPos.y;
 		const float distSq = dx * dx + dy * dy;
-		const float innerSnapSq = 1.25f * 1.25f;
+		const float innerSnapSq = 0.78f * 0.78f;
 		if (distSq <= innerSnapSq) {
 			return true;
 		}
@@ -578,7 +578,7 @@ namespace game {
 		}
 		const float dirLenSq = travelDir.x * travelDir.x + travelDir.y * travelDir.y;
 		if (dirLenSq <= 1e-6f) {
-			return true;
+			return false;
 		}
 		const float invDist = 1.0f / std::sqrt(distSq);
 		const float invDir = 1.0f / std::sqrt(dirLenSq);
@@ -607,13 +607,15 @@ namespace game {
 	enum class BuildWallKind : uint8_t {
 		FullDownbeat = 0,
 		PartialComplexSub = 1,
-		PartialSimpleSub = 2
+		PartialSimpleSub = 2,
+		PartialLeadFlourishSub = 3
 	};
 
 	enum class BuildGateLaneKind : uint8_t {
 		Safe = 0,
 		Complex = 1,
-		ChordShift = 2
+		ChordShift = 2,
+		LeadFlourish = 3
 	};
 
 	struct BuildWallLane {

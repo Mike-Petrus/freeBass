@@ -100,6 +100,10 @@ namespace music {
 		state_.songMode = SongMode::FreeFlightGroove;
 		state_.arrangementPhase = ArrangementPhase::Verse;
 		state_.groovePhaseBarsRemaining = 4u;
+		state_.phraseLengthBars = 4u;
+		state_.barInPhrase = 0u;
+		recordedRiff_.Clear();
+		RecomposeVariation(2u);
 		RefreshArrangementState(2u);
 	}
 
@@ -116,8 +120,12 @@ namespace music {
 		state_.songMode = SongMode::FreeFlightGroove;
 		state_.arrangementPhase = ArrangementPhase::Verse;
 		state_.groovePhaseBarsRemaining = 4u;
+		state_.phraseLengthBars = 4u;
+		state_.barInPhrase = 0u;
 		hasSelectedBreakdown_ = false;
 		hasSelectedBreak_ = false;
+		recordedRiff_.Clear();
+		RecomposeVariation(2u);
 		RefreshArrangementState(2u);
 	}
 
@@ -170,7 +178,15 @@ namespace music {
 		state_.breakdownResolutionBar = false;
 		state_.arrangementPhase = ArrangementPhase::Verse;
 		state_.phaseBarIndex = 0u;
+		state_.barInPhrase = 0u;
+		state_.phraseLengthBars = 4u;
+		state_.pendingTransition = PendingTransitionType::None;
+		state_.pendingTransitionBarsRemaining = 0u;
+		state_.transitionCueActive = false;
+		state_.usingComposedVariation = false;
+		state_.customRiffActive = false;
 		state_.autoOctaveShift = 0;
+		recordedRiff_.Clear();
 
 		if (evolveNewRiff) {
 			state_.drumIdx = PickDistinctIndex(state_.drumIdx, kDrumPoolCount);
@@ -178,6 +194,7 @@ namespace music {
 			state_.leadIdx = PickDistinctIndex(state_.leadIdx, kLeadPoolCount);
 			state_.progIdx = PickDistinctIndex(state_.progIdx, kProgPoolCount);
 		}
+		RecomposeVariation(1u);
 		RefreshLockInBuildMix();
 	}
 
@@ -195,12 +212,21 @@ namespace music {
 		state_.breakdownResolutionBar = false;
 		state_.arrangementPhase = ArrangementPhase::PreHook;
 		state_.phaseBarIndex = 0u;
+		state_.barInPhrase = 0u;
+		state_.phraseLengthBars = 2u;
+		state_.pendingTransition = PendingTransitionType::None;
+		state_.pendingTransitionBarsRemaining = 0u;
+		state_.transitionCueActive = false;
+		state_.usingComposedVariation = false;
+		state_.customRiffActive = false;
 		state_.autoOctaveShift = 0;
+		recordedRiff_.Clear();
 
 		state_.drumIdx = PickDistinctIndex(state_.drumIdx, kDrumPoolCount);
 		state_.bassIdx = PickDistinctIndex(state_.bassIdx, kBassPoolCount);
 		state_.leadIdx = PickDistinctIndex(state_.leadIdx, kLeadPoolCount);
 		state_.progIdx = PickDistinctIndex(state_.progIdx, kProgPoolCount);
+		RecomposeVariation(2u);
 		RefreshLockInBuildMix();
 	}
 
@@ -235,6 +261,13 @@ namespace music {
 			}
 			break;
 		}
+
+		case BuildLaneStyle::LeadFlourish:
+			state_.leadIdx = PickDistinctIndex(state_.leadIdx, kLeadPoolCount);
+			state_.leadFillIdx = PickDistinctIndex(state_.leadFillIdx, kGenreFillCount);
+			state_.autoOctaveShift = 1;
+			RecomposeVariation(4u);
+			break;
 		}
 
 		if (laneSwitched) {
@@ -256,6 +289,9 @@ namespace music {
 			} else {
 				state_.buildStage = static_cast<uint8_t>(kBuildStageCount - 1u);
 				state_.buildUnlockPending = true;
+				state_.pendingTransition = PendingTransitionType::UnlockToFreeFlight;
+				state_.pendingTransitionBarsRemaining = 1u;
+				state_.transitionCueActive = true;
 			}
 		} else {
 			if (state_.buildStepsCommitted < state_.buildTargetSteps) {
@@ -263,6 +299,9 @@ namespace music {
 			} else {
 				state_.buildStage = static_cast<uint8_t>(kBuildStageCount - 1u);
 				state_.buildUnlockPending = true;
+				state_.pendingTransition = PendingTransitionType::UnlockToFreeFlight;
+				state_.pendingTransitionBarsRemaining = 1u;
+				state_.transitionCueActive = true;
 			}
 		}
 		RefreshLockInBuildMix();
@@ -289,10 +328,168 @@ namespace music {
 		state_.buildUnlockPending = false;
 		state_.buildDropJustUnlocked = false;
 		state_.buildCallResponseActive = false;
+		state_.pendingTransition = PendingTransitionType::None;
+		state_.pendingTransitionBarsRemaining = 0u;
+		state_.transitionCueActive = false;
+		state_.barInPhrase = 0u;
+		state_.phraseLengthBars = 4u;
+	}
+
+	void SongDirector::SetRecordedRiff(const RecordedRiffPattern& riff) noexcept {
+		recordedRiff_ = riff;
+		state_.customRiffActive = recordedRiff_.HasCustomRhythm();
+		RecomposeVariation(4u);
+		if (state_.customRiffActive) {
+			state_.usingComposedVariation = true;
+		}
+	}
+
+	void SongDirector::ClearRecordedRiff() noexcept {
+		recordedRiff_.Clear();
+		state_.customRiffActive = false;
+	}
+
+	void SongDirector::RecomposeVariation(uint8_t energyHint) noexcept {
+		const uint32_t varSeed = initialSeed_ ^
+								 (static_cast<uint32_t>(state_.barCounter) * 0x9E3779B9u) ^
+								 (static_cast<uint32_t>(state_.drumIdx) << 8) ^
+								 (static_cast<uint32_t>(state_.bassIdx) << 16) ^
+								 (static_cast<uint32_t>(state_.leadIdx) << 24);
+		composed_ = TheoryComposer::ComposeVariation(
+			state_.genre,
+			state_.activeKey,
+			ActivePack().progPool[state_.progIdx % kProgPoolCount],
+			varSeed,
+			energyHint,
+			state_.customRiffActive ? &recordedRiff_ : nullptr);
+	}
+
+	void SongDirector::QueueTransition(PendingTransitionType type, uint8_t currentStepInBar, uint8_t param) noexcept {
+		if (type == PendingTransitionType::None) {
+			return;
+		}
+		state_.pendingTransition = type;
+		state_.pendingTransitionParam = param;
+		uint8_t barsLeft = 1u;
+		if (type == PendingTransitionType::TrackEvolution) {
+			const uint8_t phraseLen = std::max<uint8_t>(1u, state_.phraseLengthBars);
+			const int diff = static_cast<int>(phraseLen) - static_cast<int>(state_.barInPhrase);
+			barsLeft = static_cast<uint8_t>(std::max(1, diff));
+			if (barsLeft == 1u && currentStepInBar > 8u) {
+				barsLeft = 2u;
+			}
+		} else {
+			barsLeft = (currentStepInBar > 8u) ? 2u : 1u;
+		}
+		state_.pendingTransitionBarsRemaining = barsLeft;
+		state_.transitionCueActive = (barsLeft <= 1u);
+	}
+
+	void SongDirector::ExtendUnlockPickupIfLate(uint8_t currentStepInBar) noexcept {
+		if (state_.buildUnlockPending && currentStepInBar > 8u) {
+			state_.pendingTransition = PendingTransitionType::UnlockToFreeFlight;
+			state_.pendingTransitionBarsRemaining = 2u;
+			state_.transitionCueActive = false;
+		}
+	}
+
+	PendingTransitionType SongDirector::ConsumeExecutedTransition(uint8_t& outParam) noexcept {
+		if (state_.executedTransition == PendingTransitionType::None) {
+			return PendingTransitionType::None;
+		}
+		const PendingTransitionType t = state_.executedTransition;
+		outParam = state_.executedTransitionParam;
+		state_.executedTransition = PendingTransitionType::None;
+		state_.executedTransitionParam = 0u;
+		return t;
+	}
+
+	void SongDirector::ExecutePendingTransitionInternal(PendingTransitionType type, uint8_t param, uint8_t energyHint) noexcept {
+		state_.pendingTransition = PendingTransitionType::None;
+		state_.pendingTransitionBarsRemaining = 0u;
+		state_.pendingTransitionParam = 0u;
+		state_.transitionCueActive = false;
+		state_.barInPhrase = 0u;
+		state_.executedTransition = type;
+		state_.executedTransitionParam = param;
+
+		switch (type) {
+		case PendingTransitionType::UnlockToFreeFlight:
+			state_.buildUnlockPending = false;
+			state_.evolutionBridgeActive = false;
+			state_.buildCallResponseActive = false;
+			state_.songMode = SongMode::FreeFlightGroove;
+			state_.phraseLengthBars = 4u;
+			state_.buildDropJustUnlocked = true;
+			state_.arrangementPhase = ArrangementPhase::Hook;
+			state_.phaseBarIndex = 0u;
+			state_.groovePhaseBarsRemaining = 4u;
+			if (state_.customRiffActive) {
+				RecomposeVariation(4u);
+				state_.usingComposedVariation = true;
+			}
+			RefreshArrangementState(4u);
+			break;
+
+		case PendingTransitionType::TrackEvolution:
+			EvolveTrack(energyHint);
+			break;
+
+		case PendingTransitionType::SignatureBreak:
+			TriggerSignatureBreak();
+			break;
+
+		case PendingTransitionType::UnisonBreak:
+			TriggerUnisonBreak();
+			break;
+
+		case PendingTransitionType::BreakdownStart:
+			SelectNextBreakdown();
+			EnterBreakdown();
+			break;
+
+		case PendingTransitionType::BreakdownExit:
+			ReturnToVerseAfterBreakdown(energyHint);
+			break;
+
+		case PendingTransitionType::EnterEvolutionBridge:
+			EnterEvolutionBridge();
+			break;
+
+		case PendingTransitionType::None:
+		default:
+			break;
+		}
 	}
 
 	void SongDirector::OnBarStart([[maybe_unused]] uint32_t barNumber, bool inBreakdown, uint8_t energyHint) noexcept {
 		++state_.barCounter;
+		const uint8_t pLen = std::max<uint8_t>(1u, state_.phraseLengthBars);
+		state_.barInPhrase = static_cast<uint8_t>((state_.barInPhrase + 1u) % pLen);
+
+		if (state_.pendingTransition != PendingTransitionType::None && !inBreakdown) {
+			if (state_.pendingTransitionBarsRemaining > 1u) {
+				--state_.pendingTransitionBarsRemaining;
+				if (state_.pendingTransitionBarsRemaining == 1u) {
+					state_.transitionCueActive = true;
+				}
+				if (state_.songMode == SongMode::LockInBuild) {
+					state_.buildCallResponseActive = false;
+					RefreshLockInBuildMix();
+				}
+				return;
+			}
+			const PendingTransitionType t = state_.pendingTransition;
+			const uint8_t param = state_.pendingTransitionParam;
+			ExecutePendingTransitionInternal(t, param, energyHint);
+			if (t == PendingTransitionType::UnlockToFreeFlight ||
+				t == PendingTransitionType::BreakdownStart ||
+				t == PendingTransitionType::BreakdownExit ||
+				t == PendingTransitionType::EnterEvolutionBridge) {
+				return;
+			}
+		}
+
 		if (inBreakdown) {
 			state_.songMode = SongMode::Breakdown;
 			state_.evolutionBridgeActive = false;
@@ -301,15 +498,7 @@ namespace music {
 
 		if (state_.songMode == SongMode::LockInBuild) {
 			if (state_.buildUnlockPending) {
-				state_.buildUnlockPending = false;
-				state_.evolutionBridgeActive = false;
-				state_.buildCallResponseActive = false;
-				state_.songMode = SongMode::FreeFlightGroove;
-				state_.buildDropJustUnlocked = true;
-				state_.arrangementPhase = ArrangementPhase::Hook;
-				state_.phaseBarIndex = 0u;
-				state_.groovePhaseBarsRemaining = 4u;
-				RefreshArrangementState(4u);
+				ExecutePendingTransitionInternal(PendingTransitionType::UnlockToFreeFlight, 0u, 4u);
 				return;
 			}
 			state_.buildCallResponseActive = false;
@@ -435,6 +624,8 @@ namespace music {
 			state_.bassIdx = PickDistinctIndex(prevBass, kBassPoolCount);
 		}
 
+		RecomposeVariation(energyHint);
+		state_.usingComposedVariation = state_.customRiffActive || ((r & 1u) != 0u);
 		state_.fillIdx = PickDistinctIndex(state_.fillIdx, kGenreFillCount);
 		state_.pendingTurnaroundFill = true;
 		state_.melodicTurnaroundHint = (energyHint >= 3u);
@@ -554,10 +745,13 @@ namespace music {
 		state_.buildUnlockPending = false;
 		state_.buildDropJustUnlocked = false;
 		state_.buildCallResponseActive = false;
+		state_.phraseLengthBars = 4u;
+		state_.barInPhrase = 0u;
 		state_.arrangementPhase = ArrangementPhase::Verse;
 		state_.phaseBarIndex = 0u;
 		state_.breakdownResolutionBar = true;
 		state_.groovePhaseBarsRemaining = 3u;
+		RecomposeVariation(energyHint);
 		RefreshArrangementState(energyHint);
 	}
 
@@ -566,14 +760,23 @@ namespace music {
 	}
 
 	const DrumKitPattern& SongDirector::ActiveDrums() const noexcept {
+		if (state_.usingComposedVariation) {
+			return composed_.drums;
+		}
 		return ActivePack().drumPool[state_.drumIdx % kDrumPoolCount];
 	}
 
 	const MelodicPattern& SongDirector::ActiveBass() const noexcept {
+		if (state_.usingComposedVariation) {
+			return composed_.bass;
+		}
 		return ActivePack().bassPool[state_.bassIdx % kBassPoolCount];
 	}
 
 	const MelodicPattern& SongDirector::ActiveLead() const noexcept {
+		if (state_.usingComposedVariation) {
+			return composed_.lead;
+		}
 		return ActivePack().leadPool[state_.leadIdx % kLeadPoolCount];
 	}
 
@@ -594,6 +797,9 @@ namespace music {
 	}
 
 	const MelodicPattern& SongDirector::ActiveLeadFill() const noexcept {
+		if (state_.usingComposedVariation || state_.lastBuildStyle == BuildLaneStyle::LeadFlourish) {
+			return composed_.leadFlourish;
+		}
 		return ActivePack().LeadFill(state_.leadFillIdx);
 	}
 

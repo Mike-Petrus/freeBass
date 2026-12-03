@@ -300,6 +300,9 @@ namespace audio {
 		pendingSpotlightTargetStep_ = 0u;
 		gateCompletionPendingOnBar_ = false;
 		buildUnlockedFullGroove_ = false;
+		pendingBreakdownExit_ = false;
+		leadFlourishStepsRemaining_ = 0u;
+		leadFlourishStepIdx_ = 0u;
 		railWasActive_ = false;
 		lastRailProgress_ = 0.0f;
 		unisonHitCounter_ = 0u;
@@ -538,6 +541,19 @@ namespace audio {
 		commandQueue_.Push(cmd);
 	}
 
+	void AudioEngine::CommitRecordedRiff(const music::RecordedRiffPattern& riff) noexcept {
+		AudioCommand cmd{};
+		cmd.type = AudioCommandType::CommitRecordedRiff;
+		cmd.recordedRiff = riff;
+		commandQueue_.Push(cmd);
+	}
+
+	void AudioEngine::TriggerLeadFlourishGate() noexcept {
+		AudioCommand cmd{};
+		cmd.type = AudioCommandType::TriggerLeadFlourishGate;
+		commandQueue_.Push(cmd);
+	}
+
 	void AudioEngine::TriggerQuantizedNote(uint8_t channel,
 										   uint8_t midiNote,
 										   uint8_t velocity,
@@ -713,6 +729,7 @@ namespace audio {
 	}
 
 	void AudioEngine::ProcessCommands() noexcept {
+		const bool atStartupDownbeat = (clock_.CurrentGlobalStep() == 0ull && clock_.CurrentStepInBar() == 0u);
 		AudioCommand cmd{};
 		while (commandQueue_.Pop(cmd)) {
 			switch (cmd.type) {
@@ -797,43 +814,40 @@ namespace audio {
 				break;
 
 			case AudioCommandType::TriggerTrackEvolution: {
-				trackSection_ = static_cast<uint8_t>(cmd.intValue & 3);
+				const uint8_t targetSec = static_cast<uint8_t>(cmd.intValue & 3);
 				if (!IsBreakdownActive()) {
-					activeSection_ = SectionFromTrackIndex(trackSection_);
-					customDrumPresetOverride_ = false;
-					songDirector_.EvolveTrack(intensityLayer_);
-					fillPendingOnNextBar_ = true;
-					activeFillIndex_ = songDirector_.FillIndex();
-					sectionBarStep_ = 0u;
-					activeChordIndex_ = 0u;
-					chordBarCounter_ = 0u;
-					drumPattern_ = songDirector_.ActiveDrums();
-					activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
-					const music::SectionArrangement& sec = songDirector_.ActivePack().Section(activeSection_);
-					dspSynth_.SetSectionFilterOpenness(sec.filterOpenness);
-					RebuildArpChord();
+					songDirector_.QueueTransition(music::PendingTransitionType::TrackEvolution,
+												  clock_.CurrentStepInBar(),
+												  targetSec);
 				}
 				break;
 			}
 
 			case AudioCommandType::TriggerBreakdown:
-				failMode_ = false;
-				fillPendingOnNextBar_ = false;
-				fillActiveThisBar_ = false;
-				sigBreakPending_ = false;
-				sigBreakActive_ = false;
-				spotlightFillStepsRemaining_ = 0;
-				spotlightFillPending_ = false;
-				gateCompletionPendingOnBar_ = false;
-				buildUnlockedFullGroove_ = false;
-				dspSynth_.ClearSpotlightMode();
-				dspSynth_.SetDubstepCleanSubOnly(false);
-				prevBreakdownPhase_ = kBreakdownPhaseNone;
-				songDirector_.SelectNextBreakdown();
-				songDirector_.EnterBreakdown();
-				dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
-				dspSynth_.SetIntensityLayer(4u);
-				dspSynth_.TriggerBreakdown();
+				if (atStartupDownbeat || !playing_) {
+					failMode_ = false;
+					fillPendingOnNextBar_ = false;
+					fillActiveThisBar_ = false;
+					sigBreakPending_ = false;
+					sigBreakActive_ = false;
+					spotlightFillStepsRemaining_ = 0;
+					spotlightFillPending_ = false;
+					gateCompletionPendingOnBar_ = false;
+					buildUnlockedFullGroove_ = false;
+					pendingBreakdownExit_ = false;
+					leadFlourishStepsRemaining_ = 0u;
+					dspSynth_.ClearSpotlightMode();
+					dspSynth_.SetDubstepCleanSubOnly(false);
+					prevBreakdownPhase_ = kBreakdownPhaseNone;
+					songDirector_.SelectNextBreakdown();
+					songDirector_.EnterBreakdown();
+					dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
+					dspSynth_.SetIntensityLayer(4u);
+					dspSynth_.TriggerBreakdown();
+				} else if (!IsBreakdownActive()) {
+					songDirector_.QueueTransition(music::PendingTransitionType::BreakdownStart,
+												  clock_.CurrentStepInBar());
+				}
 				break;
 
 			case AudioCommandType::SetGenre: {
@@ -862,6 +876,9 @@ namespace audio {
 				spotlightFillPending_ = false;
 				gateCompletionPendingOnBar_ = false;
 				buildUnlockedFullGroove_ = false;
+				pendingBreakdownExit_ = false;
+				leadFlourishStepsRemaining_ = 0u;
+				leadFlourishStepIdx_ = 0u;
 				railWasActive_ = false;
 				lastRailProgress_ = 0.0f;
 				failMode_ = false;
@@ -902,8 +919,13 @@ namespace audio {
 
 			case AudioCommandType::TriggerSignatureBreak:
 				if (!IsBreakdownActive() && !sigBreakActive_) {
-					sigBreakIdx_ = songDirector_.TriggerSignatureBreak();
-					sigBreakPending_ = true;
+					if (atStartupDownbeat || !playing_) {
+						sigBreakIdx_ = songDirector_.TriggerSignatureBreak();
+						sigBreakPending_ = true;
+					} else {
+						songDirector_.QueueTransition(music::PendingTransitionType::SignatureBreak,
+													  clock_.CurrentStepInBar());
+					}
 				}
 				break;
 
@@ -916,6 +938,9 @@ namespace audio {
 					spotlightFillPending_ = false;
 					gateCompletionPendingOnBar_ = false;
 					buildUnlockedFullGroove_ = false;
+					pendingBreakdownExit_ = false;
+					leadFlourishStepsRemaining_ = 0u;
+					leadFlourishStepIdx_ = 0u;
 					dspSynth_.ClearSpotlightMode();
 					songDirector_.EnterLockInBuild(cmd.flag);
 					activeKey_ = songDirector_.ActiveKey();
@@ -933,24 +958,32 @@ namespace audio {
 
 			case AudioCommandType::EnterEvolutionBridge:
 				if (!IsBreakdownActive()) {
-					failMode_ = false;
-					sigBreakPending_ = false;
-					sigBreakActive_ = false;
-					spotlightFillStepsRemaining_ = 0u;
-					spotlightFillPending_ = false;
-					gateCompletionPendingOnBar_ = false;
-					buildUnlockedFullGroove_ = false;
-					dspSynth_.ClearSpotlightMode();
-					songDirector_.EnterEvolutionBridge();
-					activeKey_ = songDirector_.ActiveKey();
-					drumPattern_ = songDirector_.ActiveDrums();
-					activeChordIndex_ = 0u;
-					chordBarCounter_ = 0u;
-					activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
-					dspSynth_.SetArrangementMix(songDirector_.CurrentMix());
-					dspSynth_.SetSectionFilterOpenness(0.58f);
-					dspSynth_.SetDubstepCleanSubOnly(false);
-					RebuildArpChord();
+					if (atStartupDownbeat || !playing_ || cmd.flag == false) {
+						failMode_ = false;
+						sigBreakPending_ = false;
+						sigBreakActive_ = false;
+						spotlightFillStepsRemaining_ = 0u;
+						spotlightFillPending_ = false;
+						gateCompletionPendingOnBar_ = false;
+						buildUnlockedFullGroove_ = false;
+						pendingBreakdownExit_ = false;
+						leadFlourishStepsRemaining_ = 0u;
+						leadFlourishStepIdx_ = 0u;
+						dspSynth_.ClearSpotlightMode();
+						songDirector_.EnterEvolutionBridge();
+						activeKey_ = songDirector_.ActiveKey();
+						drumPattern_ = songDirector_.ActiveDrums();
+						activeChordIndex_ = 0u;
+						chordBarCounter_ = 0u;
+						activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
+						dspSynth_.SetArrangementMix(songDirector_.CurrentMix());
+						dspSynth_.SetSectionFilterOpenness(0.58f);
+						dspSynth_.SetDubstepCleanSubOnly(false);
+						RebuildArpChord();
+					} else {
+						songDirector_.QueueTransition(music::PendingTransitionType::EnterEvolutionBridge,
+													  clock_.CurrentStepInBar());
+					}
 				}
 				break;
 
@@ -958,6 +991,9 @@ namespace audio {
 				if (!IsBreakdownActive()) {
 					failMode_ = false;
 					songDirector_.CommitBuildGate(cmd.buildStyle, cmd.flag);
+					if (songDirector_.IsBuildUnlockPending()) {
+						songDirector_.ExtendUnlockPickupIfLate(clock_.CurrentStepInBar());
+					}
 					activeKey_ = songDirector_.ActiveKey();
 					drumPattern_ = songDirector_.ActiveDrums();
 					activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(activeChordIndex_);
@@ -972,7 +1008,7 @@ namespace audio {
 					// Audible gate lock-in punctuation matching active genre and stage progression
 					const uint8_t ackDrum = songDirector_.IsBuildUnlockPending() ? music::kCrash : music::kClap;
 					TriggerNote(music::kDrumChannel, ackDrum, songDirector_.IsBuildUnlockPending() ? 116u : 98u, DurationFromSixteenths(2.0));
-					if (cmd.flag || cmd.buildStyle == music::BuildLaneStyle::ChordShift) {
+					if (cmd.flag || cmd.buildStyle == music::BuildLaneStyle::ChordShift || cmd.buildStyle == music::BuildLaneStyle::LeadFlourish) {
 						const music::MidiNote motifNote = music::DegreeToMidi(activeKey_, activeChordDegree_ + 4, 4);
 						TriggerNote(kLeadChannel, motifNote, 94u, DurationFromSixteenths(1.5));
 					}
@@ -982,6 +1018,21 @@ namespace audio {
 			case AudioCommandType::TriggerBuildRhythmHit:
 				if (!IsBreakdownActive()) {
 					const bool isMetal = (activeGenre_ == music::GenreId::GrooveMetal || activeGenre_ == music::GenreId::SymphonicMetal);
+					if (cmd.buildStyle == music::BuildLaneStyle::LeadFlourish) {
+						const uint8_t remSteps = static_cast<uint8_t>(16u - (clock_.CurrentStepInBar() & 15u));
+						leadFlourishStepsRemaining_ = std::clamp<uint8_t>(remSteps, 8u, 16u);
+						leadFlourishStepIdx_ = 0u;
+						dspSynth_.ChokeSustainForStopTime();
+						ChokeTsfGuitarNotes();
+						ChokeTsfBassNotes();
+						const music::MidiNote leadHit = music::DegreeToMidi(activeKey_, activeChordDegree_ + 4, 5);
+						if (isMetal) {
+							TriggerGuitarLeadNote(leadHit, 118u, DurationFromSixteenths(2.0), true, true);
+						} else {
+							TriggerNote(kLeadChannel, leadHit, 118u, DurationFromSixteenths(2.0));
+						}
+						break;
+					}
 					const bool isComplex = (cmd.buildStyle != music::BuildLaneStyle::Straight);
 					const uint8_t subIdx = cmd.stepCount;
 					const std::array<int, 3> complexIntervals = { 0, 4, 7 };
@@ -1020,8 +1071,31 @@ namespace audio {
 
 			case AudioCommandType::TriggerUnisonBreak:
 				if (!IsBreakdownActive() && !sigBreakActive_) {
-					sigBreakIdx_ = songDirector_.TriggerUnisonBreak();
-					sigBreakPending_ = true;
+					if (atStartupDownbeat || !playing_) {
+						sigBreakIdx_ = songDirector_.TriggerUnisonBreak();
+						sigBreakPending_ = true;
+					} else {
+						songDirector_.QueueTransition(music::PendingTransitionType::UnisonBreak,
+													  clock_.CurrentStepInBar());
+					}
+				}
+				break;
+
+			case AudioCommandType::CommitRecordedRiff:
+				songDirector_.SetRecordedRiff(cmd.recordedRiff);
+				if (songDirector_.CurrentSongMode() == music::SongMode::FreeFlightGroove && !IsBreakdownActive()) {
+					drumPattern_ = songDirector_.ActiveDrums();
+				}
+				break;
+
+			case AudioCommandType::TriggerLeadFlourishGate:
+				if (!IsBreakdownActive()) {
+					const uint8_t remSteps = static_cast<uint8_t>(16u - (clock_.CurrentStepInBar() & 15u));
+					leadFlourishStepsRemaining_ = std::clamp<uint8_t>(remSteps, 8u, 16u);
+					leadFlourishStepIdx_ = 0u;
+					dspSynth_.ChokeSustainForStopTime();
+					ChokeTsfGuitarNotes();
+					ChokeTsfBassNotes();
 				}
 				break;
 
@@ -1394,29 +1468,34 @@ namespace audio {
 		// Detect breakdown phase transitions cleanly to sync progressions and return to active song state
 		if (bdPhase != prevBreakdownPhase_) {
 			if (bdPhase == kBreakdownPhaseNone && prevBreakdownPhase_ != kBreakdownPhaseNone) {
-				activeSection_ = music::SongSection::MainGroove;
-				trackSection_ = 0u;
-				customDrumPresetOverride_ = false;
-				activeChordIndex_ = 0u;
-				chordBarCounter_ = 0u;
-				songDirector_.ReturnToVerseAfterBreakdown(intensityLayer_);
-				drumPattern_ = songDirector_.ActiveDrums();
-				activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
-				dspSynth_.BeginBreakdownExitRamp();
-				dspSynth_.SetArrangementMix(songDirector_.CurrentMix());
-				dspSynth_.SetIntensityLayer(intensityLayer_);
-				RebuildArpChord();
+				if (step.stepInBar == 0u) {
+					activeSection_ = music::SongSection::MainGroove;
+					trackSection_ = 0u;
+					customDrumPresetOverride_ = false;
+					activeChordIndex_ = 0u;
+					chordBarCounter_ = 0u;
+					songDirector_.ReturnToVerseAfterBreakdown(intensityLayer_);
+					drumPattern_ = songDirector_.ActiveDrums();
+					activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
+					dspSynth_.BeginBreakdownExitRamp();
+					dspSynth_.SetArrangementMix(songDirector_.CurrentMix());
+					dspSynth_.SetIntensityLayer(intensityLayer_);
+					RebuildArpChord();
 
-				// Ringing crash + orchestral/chord resolution tail on beat 1 of returning MainGroove
-				TriggerNote(music::kDrumChannel, music::kCrash, 122u, DurationFromSixteenths(6.0));
-				const music::Chord resChord = music::SpreadVoicing(music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true));
-				for (uint8_t c = 0; c < resChord.count; ++c) {
-					TriggerNote(kPadChannel, resChord.notes[c], 84u, DurationFromSixteenths(8.0));
-					if (activeGenre_ == music::GenreId::SymphonicMetal || activeGenre_ == music::GenreId::MelodicHouse) {
-						TriggerOrchestralNote(kOrchStringsChannel, resChord.notes[c], 88u, DurationFromSixteenths(10.0));
+					// Ringing crash + orchestral/chord resolution tail on beat 1 of returning MainGroove
+					TriggerNote(music::kDrumChannel, music::kCrash, 122u, DurationFromSixteenths(6.0));
+					const music::Chord resChord = music::SpreadVoicing(music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true));
+					for (uint8_t c = 0; c < resChord.count; ++c) {
+						TriggerNote(kPadChannel, resChord.notes[c], 84u, DurationFromSixteenths(8.0));
+						if (activeGenre_ == music::GenreId::SymphonicMetal || activeGenre_ == music::GenreId::MelodicHouse) {
+							TriggerOrchestralNote(kOrchStringsChannel, resChord.notes[c], 88u, DurationFromSixteenths(10.0));
+						}
 					}
+				} else {
+					pendingBreakdownExit_ = true;
 				}
 			} else if (bdPhase == kBreakdownPhaseTension || bdPhase == kBreakdownPhaseDrop) {
+				pendingBreakdownExit_ = false;
 				const music::SectionArrangement& bdSec = (bdPhase == kBreakdownPhaseTension)
 					? activeBd.tension
 					: activeBd.drop;
@@ -1436,6 +1515,32 @@ namespace audio {
 		const bool halfTimeFeel = inBreakdown ? bdSection.halfTimeFeel : pack.defaultHalfTimeFeel;
 
 		if (step.stepInBar == 0u) {
+			if (pendingBreakdownExit_ && !inBreakdown) {
+				pendingBreakdownExit_ = false;
+				activeSection_ = music::SongSection::MainGroove;
+				trackSection_ = 0u;
+				customDrumPresetOverride_ = false;
+				activeChordIndex_ = 0u;
+				chordBarCounter_ = 0u;
+				songDirector_.ReturnToVerseAfterBreakdown(intensityLayer_);
+				drumPattern_ = songDirector_.ActiveDrums();
+				activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
+				dspSynth_.BeginBreakdownExitRamp();
+				dspSynth_.SetArrangementMix(songDirector_.CurrentMix());
+				dspSynth_.SetIntensityLayer(intensityLayer_);
+				RebuildArpChord();
+
+				TriggerNote(music::kDrumChannel, music::kCrash, 122u, DurationFromSixteenths(6.0));
+				TriggerNote(music::kDrumChannel, music::kKick, 122u, drumGate);
+				const music::Chord resChord = music::SpreadVoicing(music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true));
+				for (uint8_t c = 0; c < resChord.count; ++c) {
+					TriggerNote(kPadChannel, resChord.notes[c], 84u, DurationFromSixteenths(8.0));
+					if (activeGenre_ == music::GenreId::SymphonicMetal || activeGenre_ == music::GenreId::MelodicHouse) {
+						TriggerOrchestralNote(kOrchStringsChannel, resChord.notes[c], 88u, DurationFromSixteenths(10.0));
+					}
+				}
+			}
+
 			if (gateCompletionPendingOnBar_) {
 				gateCompletionPendingOnBar_ = false;
 				if (!inBreakdown && !failMode_) {
@@ -1448,6 +1553,80 @@ namespace audio {
 			}
 
 			songDirector_.OnBarStart(step.bar, inBreakdown, intensityLayer_);
+
+			uint8_t execParam = 0u;
+			const music::PendingTransitionType execTrans = songDirector_.ConsumeExecutedTransition(execParam);
+			if (execTrans != music::PendingTransitionType::None && !failMode_) {
+				switch (execTrans) {
+				case music::PendingTransitionType::TrackEvolution:
+					trackSection_ = execParam;
+					activeSection_ = SectionFromTrackIndex(trackSection_);
+					customDrumPresetOverride_ = false;
+					activeFillIndex_ = songDirector_.FillIndex();
+					sectionBarStep_ = 0u;
+					activeChordIndex_ = 0u;
+					chordBarCounter_ = 0u;
+					drumPattern_ = songDirector_.ActiveDrums();
+					activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
+					dspSynth_.SetSectionFilterOpenness(songDirector_.ActivePack().Section(activeSection_).filterOpenness);
+					RebuildArpChord();
+					TriggerNote(music::kDrumChannel, music::kCrash, 120u, DurationFromSixteenths(6.0));
+					TriggerNote(music::kDrumChannel, music::kKick, 124u, drumGate);
+					break;
+
+				case music::PendingTransitionType::BreakdownStart:
+					failMode_ = false;
+					fillPendingOnNextBar_ = false;
+					fillActiveThisBar_ = false;
+					sigBreakPending_ = false;
+					sigBreakActive_ = false;
+					spotlightFillStepsRemaining_ = 0u;
+					spotlightFillPending_ = false;
+					gateCompletionPendingOnBar_ = false;
+					buildUnlockedFullGroove_ = false;
+					pendingBreakdownExit_ = false;
+					leadFlourishStepsRemaining_ = 0u;
+					dspSynth_.ClearSpotlightMode();
+					dspSynth_.SetDubstepCleanSubOnly(false);
+					prevBreakdownPhase_ = kBreakdownPhaseNone;
+					dspSynth_.SetDroneChord(false, activeKey_, activeChordDegree_, 0.0f);
+					dspSynth_.SetIntensityLayer(4u);
+					dspSynth_.TriggerBreakdown();
+					break;
+
+				case music::PendingTransitionType::EnterEvolutionBridge:
+					failMode_ = false;
+					sigBreakPending_ = false;
+					sigBreakActive_ = false;
+					spotlightFillStepsRemaining_ = 0u;
+					spotlightFillPending_ = false;
+					gateCompletionPendingOnBar_ = false;
+					buildUnlockedFullGroove_ = false;
+					leadFlourishStepsRemaining_ = 0u;
+					dspSynth_.ClearSpotlightMode();
+					activeKey_ = songDirector_.ActiveKey();
+					drumPattern_ = songDirector_.ActiveDrums();
+					activeChordIndex_ = 0u;
+					chordBarCounter_ = 0u;
+					activeChordDegree_ = songDirector_.ActiveProgression().DegreeAt(0);
+					dspSynth_.SetArrangementMix(songDirector_.CurrentMix());
+					dspSynth_.SetSectionFilterOpenness(0.58f);
+					dspSynth_.SetDubstepCleanSubOnly(false);
+					RebuildArpChord();
+					TriggerNote(music::kDrumChannel, music::kCrash, 114u, DurationFromSixteenths(4.0));
+					break;
+
+				case music::PendingTransitionType::SignatureBreak:
+				case music::PendingTransitionType::UnisonBreak:
+					sigBreakIdx_ = songDirector_.SignatureBreakIndex();
+					sigBreakPending_ = true;
+					TriggerNote(music::kDrumChannel, music::kCrash, 118u, DurationFromSixteenths(4.0));
+					break;
+
+				default:
+					break;
+				}
+			}
 
 			if (songDirector_.ConsumeBuildDropImpact() && !inBreakdown && !failMode_) {
 				buildUnlockedFullGroove_ = true;
@@ -1572,6 +1751,11 @@ namespace audio {
 		}
 
 		const music::SignatureBreak& activeBreak = pack.Break(sigBreakIdx_);
+		const bool transitionCueNow = !failMode_ && !sigBreakActive_ &&
+			(songDirector_.IsTransitionCueActive() || pendingBreakdownExit_ ||
+			 (bdPhase == kBreakdownPhaseDrop && dspSynth_.IsInBreakdownFinalBar()));
+		const bool harmonicPullBack = transitionCueNow && (step.stepInBar >= 14u);
+
 		if (sigBreakActive_ && !inBreakdown && !failMode_) {
 			const float frac = static_cast<float>(sigBreakBar_ * 16u + step.stepInBar) / 31.0f;
 			sectionFilterOpen = activeBreak.filterSweepStart + (activeBreak.filterSweepEnd - activeBreak.filterSweepStart) * frac;
@@ -1582,6 +1766,10 @@ namespace audio {
 				sectionFilterOpen = songDirector_.ActiveBuildStageProfile().filterOpenness;
 			}
 		}
+		if (transitionCueNow && step.stepInBar >= 8u) {
+			const float cueLift = static_cast<float>(step.stepInBar - 8u) / 7.0f * 0.16f;
+			sectionFilterOpen = std::min(1.0f, sectionFilterOpen + cueLift);
+		}
 		dspSynth_.SetSectionFilterOpenness(sectionFilterOpen);
 		const bool spotlightActive = (spotlightFillStepsRemaining_ > 0u) && !inBreakdown && !failMode_ && !sigBreakActive_;
 		const bool spotlightDrum = spotlightActive && (spotlightFillType_ == FillSpotlightType::Drum);
@@ -1591,6 +1779,28 @@ namespace audio {
 		const bool lockInDoubleBass = (!inBreakdown && !sigBreakActive_ &&
 									   songDirector_.CurrentSongMode() == music::SongMode::LockInBuild &&
 									   songDirector_.ActiveBuildStageProfile().doubleBassKick);
+
+		if (transitionCueNow && !inBreakdown && step.stepInBar == 12u) {
+			if (isMetalGenre) {
+				TriggerNote(music::kDrumChannel, music::kChina, 98u, DurationFromSixteenths(3.5));
+			} else {
+				dspSynth_.TriggerDashWhoosh(true);
+			}
+		}
+		if (transitionCueNow && !inBreakdown && step.stepInBar >= 12u) {
+			const uint8_t cueDrum = (step.stepInBar == 12u)
+				? music::kHighTom
+				: ((step.stepInBar == 13u) ? music::kMidTom : music::kSnare);
+			const uint8_t cueVel = static_cast<uint8_t>(88u + (step.stepInBar - 12u) * 11u);
+			TriggerNote(music::kDrumChannel, cueDrum, cueVel, drumGate);
+			if (step.stepInBar == 15u) {
+				TriggerNote(music::kDrumChannel, music::kLowTom, 114u, drumGate);
+			}
+		}
+		if (harmonicPullBack) {
+			dspSynth_.ChokeSustainForStopTime();
+			ChokeTsfGuitarNotes();
+		}
 
 		dspSynth_.SetDoubleBassKickMode(
 			(bdPhase == kBreakdownPhaseDrop && activeBd.doubleBassDrop) ||
@@ -1833,7 +2043,8 @@ namespace audio {
 					TriggerNote(music::kDrumChannel, music::kSnare, 108u, drumGate);
 				}
 
-				if (inEvoBridge || stageProf.enableBass) {
+				const bool flourishActive = (leadFlourishStepsRemaining_ > 0u);
+				if ((inEvoBridge || stageProf.enableBass) && !flourishActive) {
 					const music::MelodicPattern& stageBassPat = (inEvoBridge || stageProf.usePoolBass) ? songDirector_.ActiveBass() : stageProf.bass;
 					music::NoteStep bassStep = stageBassPat.StepAt(patStep);
 					if (bassStep.velocity > 0u) {
@@ -1886,8 +2097,35 @@ namespace audio {
 				}
 
 				// Clean lead pull-back during Evolution Bridge until final step / normal pre-drop buildup stages
+				// OR blazing genre-authentic Lead Flourish solo when LeadFlourishGate is active
 				const bool allowBridgePreDropLead = inEvoBridge && (songDirector_.BuildStepsCommitted() >= 2u);
-				if (arpRemainingSteps_ == 0u && ((stageProf.enableLead || stageProf.enableArp) && (!inEvoBridge || allowBridgePreDropLead))) {
+				if (flourishActive && !harmonicPullBack) {
+					const music::MelodicPattern& flPat = songDirector_.ActiveComposed().leadFlourish;
+					const music::NoteStep& flStep = flPat.StepAt(leadFlourishStepIdx_);
+					if (flStep.velocity > 0u) {
+						const int flOct = 4 + static_cast<int>(flStep.octaveOffset);
+						const music::MidiNote flMidi = music::DegreeToMidi(activeKey_, activeChordDegree_ + static_cast<int>(flStep.scaleDegree), flOct);
+						const uint32_t flDur = DurationFromSixteenths(static_cast<double>(std::max<uint8_t>(1u, flStep.gateSixteenths)) * 0.92);
+						if (activeGenre_ == music::GenreId::SymphonicMetal) {
+							TriggerGuitarLeadNote(flMidi, flStep.velocity, flDur, flStep.accent, true);
+							TriggerOrchestralNote(kOrchTremoloStringsChannel, flMidi, flStep.velocity, flDur);
+							TriggerOrchestralNote(kOrchMarcatoStringsChannel, flMidi, 102u, DurationFromSixteenths(1.0));
+						} else if (activeGenre_ == music::GenreId::GrooveMetal) {
+							TriggerGuitarLeadNote(flMidi, flStep.velocity, flDur, flStep.accent, true);
+						} else if (activeGenre_ == music::GenreId::Dubstep) {
+							TriggerNote(kLeadChannel, flMidi, flStep.velocity, flDur);
+							const music::MidiNote growlMidi = music::DegreeToMidi(activeKey_, activeChordDegree_ + static_cast<int>(flStep.scaleDegree), 2);
+							TriggerBassNote(growlMidi, 114u, flDur, true, false, music::WobbleRate::Sixteenth, false);
+						} else if (activeGenre_ == music::GenreId::MelodicHouse) {
+							TriggerNote(kLeadChannel, flMidi, flStep.velocity, flDur);
+							TriggerOrchestralNote(kOrchStringsChannel, flMidi, 92u, DurationFromSixteenths(2.0));
+						} else {
+							TriggerNote(kLeadChannel, flMidi, flStep.velocity, flDur);
+						}
+					}
+					++leadFlourishStepIdx_;
+					--leadFlourishStepsRemaining_;
+				} else if (!harmonicPullBack && arpRemainingSteps_ == 0u && ((stageProf.enableLead || stageProf.enableArp) && (!inEvoBridge || allowBridgePreDropLead))) {
 					const music::MelodicPattern& motif = (stageProf.enableLead || allowBridgePreDropLead)
 						? songDirector_.ActiveLead()
 						: pack.arpMotifs[activeArpMotifIndex_ % music::kArpMotifCount];
@@ -2039,7 +2277,7 @@ namespace audio {
 			}
 
 			// Storytelling 4-Bar Call-and-Response Lead & Hook Layering (or 1-bar Guitar/Lead Spotlight Fill)
-			if (arpRemainingSteps_ == 0u) {
+			if (arpRemainingSteps_ == 0u && !harmonicPullBack) {
 				if (spotlightLead) {
 					const music::MelodicPattern& leadFillPat = pack.LeadFill(spotlightFillPatternIdx_);
 					const music::NoteStep& lfStep = leadFillPat.StepAt(spotlightFillStepIdx_);
@@ -2618,7 +2856,7 @@ namespace audio {
 		snapshot.bar = clock_.CurrentBar();
 		snapshot.stepInBar = clock_.CurrentStepInBar();
 		snapshot.intensityLayer = intensityLayer_;
-		snapshot.breakdownPhase = dspSynth_.BreakdownPhase();
+		snapshot.breakdownPhase = pendingBreakdownExit_ ? kBreakdownPhaseDrop : dspSynth_.BreakdownPhase();
 		snapshot.breakdownProgress = dspSynth_.BreakdownProgress();
 		snapshot.trackSection = trackSection_;
 		snapshot.activeGenre = static_cast<uint8_t>(activeGenre_);
@@ -2634,6 +2872,10 @@ namespace audio {
 		snapshot.evolutionBridgeActive = songDirector_.IsEvolutionBridgeActive() ? 1u : 0u;
 		snapshot.buildTargetSteps = songDirector_.BuildTargetSteps();
 		snapshot.unisonHitCounter = unisonHitCounter_;
+		snapshot.barInPhrase = songDirector_.BarInPhrase();
+		snapshot.pendingTransition = static_cast<uint8_t>(songDirector_.PendingTransition());
+		snapshot.customRiffActive = songDirector_.IsUsingCustomRiff() ? 1u : 0u;
+		snapshot.leadFlourishActive = (leadFlourishStepsRemaining_ > 0u) ? 1u : 0u;
 		snapshot.activeSpotlightMode = static_cast<uint8_t>(dspSynth_.ActiveSpotlightMode());
 		snapshot.bpm = clock_.Bpm();
 

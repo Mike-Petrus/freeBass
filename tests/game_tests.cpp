@@ -1396,6 +1396,93 @@ namespace {
 		CHECK(autoSpawnedRail);
 	}
 
+	void TestPhase7ARiffBuilderAndRailAim(int& failures) {
+		// 1. Cross-genre RiffBuilder progression: sparse early bars -> mid driving groove -> LeadFlourish final bar
+		for (music::GenreId g : {
+				music::GenreId::DarkTechno,
+				music::GenreId::MelodicHouse,
+				music::GenreId::Dubstep,
+				music::GenreId::GrooveMetal,
+				music::GenreId::SymphonicMetal }) {
+			game::RiffBuilder rb{};
+			rb.BeginBuild(g, game::kLockInInitialWalls, false);
+			const game::RiffWallPlan w1 = rb.PlanWall(1);
+			const game::RiffWallPlan w3 = rb.PlanWall(3);
+			const game::RiffWallPlan w6 = rb.PlanWall(6);
+			CHECK(w1.extraSlot < 0);
+			CHECK(!w1.hasLeadFlourishLane);
+			CHECK(w3.extraSlot >= 0);
+			CHECK(w3.extraKind == game::BuildGateLaneKind::ChordShift);
+			CHECK(w6.extraSlot >= 0);
+			CHECK(w6.hasLeadFlourishLane);
+			CHECK(w6.extraKind == game::BuildGateLaneKind::LeadFlourish);
+
+			rb.RecordGateChoice(1, 0u, game::BuildGateLaneKind::Safe, true);
+			rb.RecordGateChoice(3, 1u, game::BuildGateLaneKind::Complex, false);
+			rb.RecordGateChoice(6, 0u, game::BuildGateLaneKind::LeadFlourish, true);
+			CHECK(rb.HasCustomRiff());
+			CHECK(rb.TookLeadFlourish());
+			CHECK(rb.RecordedRiff().straightHits >= 1u);
+			CHECK(rb.RecordedRiff().complexHits >= 1u);
+			CHECK(rb.RecordedRiff().flourishHits >= 1u);
+		}
+
+		// 2. ArenaGame records player gate choices (including LeadFlourishGate) and locks custom riff on unlock
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::GrooveMetal);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		arena->Reset(*vfx);
+		for (int w = 1; w <= 5; ++w) {
+			arena->SpawnBuildGateWallImmediate(w, arena->PlayerY() + 0.04f, 1, 2, 0);
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		// Final wall with LeadFlourish lane in center (slot 1 at X = 0.0)
+		arena->SpawnLeadFlourishWallImmediate(6, arena->PlayerY() + 0.04f, 0, 2, 1);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::FreeFlight);
+		CHECK(arena->LastUnlockLockedCustomRiff());
+		CHECK(arena->ActiveRiffBuilder().TookLeadFlourish());
+
+		// 3. Tightened Bezier rail capture cone rejects mis-aimed dashes & zero-dir outside inner snap, accepts aimed dashes
+		const game::BezierPoint2D ship{ 0.0f, 0.0f };
+		const game::BezierPoint2D nextEntry{ 0.0f, 2.4f }; // Wider ~2.4 unit gap
+		CHECK(game::CanMagneticChainCapture(ship, { 0.0f, 1.0f }, nextEntry));      // Straight ahead
+		CHECK(game::CanMagneticChainCapture(ship, { 0.5f, 0.866f }, nextEntry));    // ~30 deg off-axis (dot ~0.866 >= 0.62)
+		CHECK(!game::CanMagneticChainCapture(ship, { 1.0f, 0.0f }, nextEntry));     // Sideways (dot = 0.0) rejected
+		CHECK(!game::CanMagneticChainCapture(ship, { 0.94f, 0.34f }, nextEntry));   // Badly mis-aimed (dot = 0.34 < 0.62) rejected
+		CHECK(!game::CanMagneticChainCapture(ship, { 0.0f, -1.0f }, nextEntry));    // Backward rejected
+		CHECK(!game::CanMagneticChainCapture(ship, { 0.0f, 0.0f }, nextEntry));     // Zero velocity outside inner snap rejected
+
+		// 4. End-to-end ArenaGame: mis-aimed exit dash in launch zone does NOT auto-click into Segment 2
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->SpawnChainedBezierRailsImmediate(2);
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->IsRailLocked());
+		for (int i = 0; i < 80; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+			if (arena->LockedRailProgress() >= game::kBezierChainLaunchMinT) {
+				break;
+			}
+		}
+		CHECK(arena->LockedRailProgress() >= game::kBezierChainLaunchMinT);
+
+		game::InputState badDashInput{};
+		badDashInput.moveX = -1.0f;
+		badDashInput.moveY = 0.0f;
+		badDashInput.aimX = -1.0f;
+		badDashInput.aimY = 0.0f;
+		badDashInput.dashPressed = true;
+		arena->Update(0.016f, badDashInput, engine->ReadTelemetry(), *vfx);
+		CHECK(!arena->IsRailLocked());
+	}
+
 } // namespace
 
 int main() {
@@ -1424,6 +1511,7 @@ int main() {
 	TestPhase6C2Strict20xBreakdownCoreGate(failures);
 	TestPhase6C2BreakdownOrbTiers(failures);
 	TestPhase6C2BezierRailHotkeyAndClearEffect(failures);
+	TestPhase7ARiffBuilderAndRailAim(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";
