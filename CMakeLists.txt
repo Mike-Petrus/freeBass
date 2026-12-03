@@ -61,6 +61,7 @@ add_executable(game_tests
 	src/game/color_palette.cpp
 	src/game/enemy_system.cpp
 	src/game/riff_builder.cpp
+	src/game/special_system.cpp
 	src/game/vfx_renderer.cpp
 	src/game/wing_visualizer.cpp
 	src/audio_engine/audio_engine.cpp
@@ -92,6 +93,7 @@ add_executable(freebass
 	src/game/enemy_system.cpp
 	src/game/input_state.cpp
 	src/game/riff_builder.cpp
+	src/game/special_system.cpp
 	src/game/vfx_renderer.cpp
 	src/game/visualizer_scene.cpp
 	src/game/wing_visualizer.cpp

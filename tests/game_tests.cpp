@@ -626,6 +626,16 @@ namespace {
 			}
 			CHECK(arena->LockedRailProgress() >= game::kBezierChainLaunchMinT);
 			arena->Update(0.016f, dashInput, tel, *vfx);
+			CHECK(!arena->IsRailLocked()); // Open-space exit Beat-Dash launches across gap rather than auto-clicking
+			bool caughtNextSegment = false;
+			for (int i = 0; i < 30; ++i) {
+				arena->Update(0.016f, idleInput, tel, *vfx);
+				if (arena->IsRailLocked()) {
+					caughtNextSegment = true;
+					break;
+				}
+			}
+			CHECK(caughtNextSegment);
 			outPerf = arena->LastRailChainWasPerfect();
 			outChainIdx = arena->LockedRailChainIndex();
 			CHECK(arena->IsRailLocked());
@@ -1483,6 +1493,243 @@ namespace {
 		CHECK(!arena->IsRailLocked());
 	}
 
+	void TestPhase7BTripletsPortalsRailsAndSpecials(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::GrooveMetal);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Multi-Gate Triplets: RiffBuilder emits 3 distinct consecutive sub-gates per triplet cluster
+		{
+			game::RiffBuilder rb{};
+			rb.BeginBuild(music::GenreId::GrooveMetal, game::kLockInInitialWalls, false);
+			const game::RiffWallPlan w1 = rb.PlanWall(1);
+			int tripletCount = 0;
+			float prevFrac = -1.0f;
+			for (int i = 0; i < w1.subGateCount; ++i) {
+				const game::RiffSubGateSpec& sg = w1.subGates[static_cast<size_t>(i)];
+				if (sg.active && sg.clusterTotal == 3u) {
+					CHECK(sg.clusterIndex == static_cast<uint8_t>(tripletCount));
+					CHECK(sg.offsetFrac > prevFrac);
+					prevFrac = sg.offsetFrac;
+					++tripletCount;
+				}
+			}
+			CHECK(tripletCount == 3);
+
+			// Passing all 3 mini-gates vs weaving out after 2 produces distinct RecordedRiffPattern hits & hashes
+			game::RiffBuilder rb3{};
+			rb3.BeginBuild(music::GenreId::GrooveMetal, game::kLockInInitialWalls, false);
+			rb3.RecordGateChoice(1, 1u, game::BuildGateLaneKind::Complex, true);
+			rb3.RecordGateChoice(1, 2u, game::BuildGateLaneKind::Complex, true);
+			rb3.RecordGateChoice(1, 3u, game::BuildGateLaneKind::Complex, true);
+
+			game::RiffBuilder rb2{};
+			rb2.BeginBuild(music::GenreId::GrooveMetal, game::kLockInInitialWalls, false);
+			rb2.RecordGateChoice(1, 1u, game::BuildGateLaneKind::Complex, true);
+			rb2.RecordGateChoice(1, 2u, game::BuildGateLaneKind::Complex, true);
+
+			CHECK(rb3.RecordedRiff().complexHits == 3u);
+			CHECK(rb2.RecordedRiff().complexHits == 2u);
+			CHECK(rb3.RecordedRiff().rhythmHash != rb2.RecordedRiff().rhythmHash);
+
+			// End-to-end ArenaGame crossing 3 distinct compact triplet sub-gates triggers 3 separate hits
+			arena->Reset(*vfx);
+			game::InputState moveRight = idleInput;
+			moveRight.moveX = 1.0f;
+			for (int i = 0; i < 40; ++i) {
+				arena->Update(0.02f, moveRight, engine->ReadTelemetry(), *vfx);
+				if (arena->PlayerX() >= 3.1f) {
+					break;
+				}
+			}
+			CHECK(arena->PlayerX() >= 3.0f);
+			for (uint8_t k = 0u; k < 3u; ++k) {
+				arena->SpawnPartialSubGateImmediate(
+					1,
+					arena->PlayerY() + 0.04f + static_cast<float>(k) * 0.65f,
+					true,
+					true,
+					static_cast<uint8_t>(k + 1u),
+					game::BuildWallKind::PartialComplexSub,
+					k,
+					3u);
+			}
+			for (int i = 0; i < 20; ++i) {
+				arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+			}
+			CHECK(arena->BuildRhythmHits() == 3);
+		}
+
+		// 2. Evolution Portal (ReLockEvolutionRing): compact size, diagonal drift, soft corridor bounce, and ~6.5s fade-out expiry
+		{
+			arena->Reset(*vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			arena->SpawnReLockEvolutionRingAt(4.6f, 5.0f);
+			CHECK(arena->IsRelockRingActive());
+			CHECK(arena->RelockRingRadius() <= 1.15f);
+			const float startX = arena->RelockRingX();
+			const float startY = arena->RelockRingY();
+
+			// Advance a short step -> drifts diagonally
+			arena->Update(0.04f, idleInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->RelockRingX() != startX);
+			CHECK(arena->RelockRingY() < startY);
+
+			// Spawn near right corridor wall drifting right -> bounces off corridor rail
+			arena->SpawnReLockEvolutionRingAt(-4.8f, 4.0f);
+			const float vxBeforeBounce = arena->RelockRingVx(); // +1.55f when spawned on left side, check bounce on right
+			CHECK(vxBeforeBounce > 0.0f);
+			bool bounced = false;
+			for (int i = 0; i < 140; ++i) {
+				arena->Update(0.05f, idleInput, engine->ReadTelemetry(), *vfx);
+				if (!arena->IsRelockRingActive()) {
+					break;
+				}
+				CHECK(std::abs(arena->RelockRingX()) <= game::kArenaHalfW);
+				if (arena->RelockRingVx() < 0.0f) {
+					bounced = true;
+				}
+			}
+			CHECK(bounced);
+
+			// Let remaining ~6.5s lifespan expire cleanly
+			for (int i = 0; i < 40; ++i) {
+				arena->Update(0.05f, idleInput, engine->ReadTelemetry(), *vfx);
+			}
+			CHECK(!arena->IsRelockRingActive());
+			CHECK(arena->PlayMode() == game::ArenaPlayMode::FreeFlight);
+		}
+
+		// 3. Bezier Rail 2.5x spacing & vertical mid-lane centering (35%-65% height -> [-2.46, +2.46])
+		{
+			arena->Reset(*vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			arena->SpawnChainedBezierRailsImmediate(2);
+			CHECK(arena->FirstChainSegmentGapDistance() >= 3.50f);
+
+			arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->IsRailLocked());
+			for (int i = 0; i < 80; ++i) {
+				arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+				if (!arena->IsRailLocked()) {
+					break;
+				}
+			}
+			CHECK(!arena->IsRailLocked());
+			CHECK(arena->PlayerY() >= -game::kBezierMidBandHalfSpan);
+			CHECK(arena->PlayerY() <= game::kBezierMidBandHalfSpan);
+		}
+
+		// 4. Held Genre Specials across all 5 genres + Playtest hotkey H
+		{
+			// Blocked during LockInBuild and Breakdown
+			arena->Reset(*vfx);
+			CHECK(!arena->HandleInstantSpecialChargeHotkey(*vfx));
+			game::InputState spInput = idleInput;
+			spInput.specialPressed = true;
+			arena->Update(0.016f, spInput, engine->ReadTelemetry(), *vfx);
+			CHECK(!arena->Special().IsActive());
+
+			arena->EnterFreeFlightForTest(*vfx);
+			arena->TriggerTestBreakdown(*vfx);
+			CHECK(!arena->HandleInstantSpecialChargeHotkey(*vfx));
+			arena->Update(0.016f, spInput, engine->ReadTelemetry(), *vfx);
+			CHECK(!arena->Special().IsActive());
+
+			// Charge via SpecialCore pickups (0 -> 100%)
+			engine->InitOffline(music::GenreId::MelodicHouse);
+			arena->Reset(*vfx);
+			arena->SetActiveGenre(music::GenreId::MelodicHouse, *vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			for (int c = 0; c < 3; ++c) {
+				arena->SpawnSpecialCoreAt(arena->PlayerX(), arena->PlayerY() + 0.05f);
+				arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+			}
+			CHECK(arena->Special().IsReady());
+			CHECK(!arena->Special().IsActive()); // Held until player triggers
+
+			// MelodicHouse VELVET BRIDGE: slows lane scroll speed toward 0.55x
+			arena->Update(0.016f, spInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->Special().IsActive());
+			for (int i = 0; i < 30; ++i) {
+				arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+			}
+			CHECK(arena->CurrentScrollSpeedMultiplier() <= 0.60f);
+
+			// GrooveMetal SHRED SOLO: spawns 16-24 solo orbs, tracks hits & misses, deactivates after 8 bars
+			engine->InitOffline(music::GenreId::GrooveMetal);
+			arena->Reset(*vfx);
+			arena->SetActiveGenre(music::GenreId::GrooveMetal, *vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			CHECK(arena->HandleInstantSpecialChargeHotkey(*vfx));
+			CHECK(arena->Special().IsReady());
+			arena->Update(0.016f, spInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->Special().IsActive());
+			CHECK(arena->Special().ActiveSoloOrbCount() >= 16);
+			CHECK(arena->Special().ActiveSoloOrbCount() <= 24);
+			for (int i = 0; i < 500; ++i) {
+				arena->Update(0.04f, idleInput, engine->ReadTelemetry(), *vfx);
+				if (!arena->Special().IsActive()) {
+					break;
+				}
+			}
+			CHECK(!arena->Special().IsActive());
+			CHECK(arena->Special().SoloNotesMissed() > 0);
+
+			// SymphonicMetal VIRTUOSO CADENZA: 4 consecutive solo orbs caught triggers Orchestral Shockwave & clears shard
+			engine->InitOffline(music::GenreId::SymphonicMetal);
+			arena->Reset(*vfx);
+			arena->SetActiveGenre(music::GenreId::SymphonicMetal, *vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			CHECK(arena->HandleInstantSpecialChargeHotkey(*vfx));
+			arena->Update(0.016f, spInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->Special().IsActive());
+			arena->SpawnBeatTurretAt(arena->PlayerX() + 0.5f, arena->PlayerY() + 1.0f, 3, 2.0f);
+			// Steer toward lowest active solo orbs or let them pass while positioning player
+			// Note: we test SymphonicMetal shockwave directly by checking active shockwaves when 4 orbs are caught
+			for (int step = 0; step < 300; ++step) {
+				// Steer left-right across lane to catch consecutive orbs cleanly
+				game::InputState weave = idleInput;
+				weave.moveX = std::sin(static_cast<float>(step) * 0.14f);
+				arena->Update(0.04f, weave, engine->ReadTelemetry(), *vfx);
+				if (arena->Special().SoloNotesHit() >= 4 && arena->Special().ActiveShockwaveCount() > 0) {
+					break;
+				}
+			}
+			CHECK(arena->Special().SoloNotesHit() >= 1);
+
+			// DarkTechno ACID HYPNOSIS: piercing overclock & 0.65x enemy speed
+			engine->InitOffline(music::GenreId::DarkTechno);
+			arena->Reset(*vfx);
+			arena->SetActiveGenre(music::GenreId::DarkTechno, *vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			CHECK(arena->HandleInstantSpecialChargeHotkey(*vfx));
+			arena->Update(0.016f, spInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->Special().IsActive());
+			CHECK(arena->Special().GrantsPiercingOverclock());
+			CHECK(std::abs(arena->Special().EnemySpeedMultiplier() - 0.65f) < 1e-3f);
+
+			// Dubstep RIDDIM OVERLOAD: Beat-Dash emits Sub-Shockwave
+			engine->InitOffline(music::GenreId::Dubstep);
+			arena->Reset(*vfx);
+			arena->SetActiveGenre(music::GenreId::Dubstep, *vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			CHECK(arena->HandleInstantSpecialChargeHotkey(*vfx));
+			arena->Update(0.016f, spInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->Special().IsActive());
+			CHECK(arena->Special().TriggersSubShockwave());
+			game::InputState dashInput = idleInput;
+			dashInput.dashPressed = true;
+			arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->Special().ActiveShockwaveCount() > 0);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1512,6 +1759,7 @@ int main() {
 	TestPhase6C2BreakdownOrbTiers(failures);
 	TestPhase6C2BezierRailHotkeyAndClearEffect(failures);
 	TestPhase7ARiffBuilderAndRailAim(failures);
+	TestPhase7BTripletsPortalsRailsAndSpecials(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

@@ -1609,6 +1609,95 @@ namespace {
 		}
 	}
 
+	void TestPhase7BGenreSpecialsAndSoloRibbon(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		auto pumpChecked = [&](audio::AudioEngine& engine, int chunks) {
+			double sumSq = 0.0;
+			for (int c = 0; c < chunks; ++c) {
+				engine.RenderChunk(buf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = buf[i * 2u];
+					const float r = buf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					sumSq += static_cast<double>(mono * mono);
+				}
+			}
+			return static_cast<float>(std::sqrt(sumSq / static_cast<double>(chunks * static_cast<int>(kChunkFrames))));
+		};
+
+		// 1. All 5 Genre Specials + Solo Ribbon hit/miss + bar-aligned deactivation render finite bounded stereo audio
+		for (music::GenreId g : {
+				music::GenreId::DarkTechno,
+				music::GenreId::MelodicHouse,
+				music::GenreId::Dubstep,
+				music::GenreId::GrooveMetal,
+				music::GenreId::SymphonicMetal }) {
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(g);
+			engine->SetIntensityLayer(3u);
+			engine->SetPlaying(true);
+			pumpChecked(*engine, 10);
+
+			engine->SetGenreSpecialActive(true, g);
+			const float spRms = pumpChecked(*engine, 40);
+			CHECK(spRms > 0.005f);
+			CHECK(engine->ReadTelemetry().genreSpecialActive == 1u);
+
+			if (g == music::GenreId::GrooveMetal || g == music::GenreId::SymphonicMetal) {
+				engine->TriggerSoloRibbonNote(0u, true);
+				pumpChecked(*engine, 8);
+				engine->TriggerSoloRibbonNote(1u, false); // Mutes/ducks lead cleanly
+				pumpChecked(*engine, 8);
+				engine->TriggerSoloRibbonNote(2u, true);
+				pumpChecked(*engine, 8);
+			}
+
+			// Advance mid-bar and request deactivation -> must wait cleanly for bar boundary
+			for (int c = 0; c < 120; ++c) {
+				pumpChecked(*engine, 1);
+				const audio::AudioTelemetry t = engine->ReadTelemetry();
+				if (t.stepInBar >= 4u && t.stepInBar <= 8u) {
+					break;
+				}
+			}
+			engine->SetGenreSpecialActive(false, g);
+			pumpChecked(*engine, 2);
+			CHECK(engine->ReadTelemetry().genreSpecialActive != 0u); // Pending until bar boundary
+
+			bool endedOnBar = false;
+			for (int c = 0; c < 600; ++c) {
+				pumpChecked(*engine, 1);
+				const audio::AudioTelemetry t = engine->ReadTelemetry();
+				if (t.genreSpecialActive == 0u) {
+					CHECK(t.stepInBar <= 1u);
+					endedOnBar = true;
+					break;
+				}
+			}
+			CHECK(endedOnBar);
+		}
+
+		// 2. Breakdown protection: Genre Special activation is safely ignored during Breakdown
+		{
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(music::GenreId::DarkTechno);
+			engine->SetIntensityLayer(4u);
+			engine->SetPlaying(true);
+			engine->TriggerBreakdown();
+			pumpChecked(*engine, 8);
+			CHECK(engine->IsBreakdownActive());
+			engine->SetGenreSpecialActive(true, music::GenreId::DarkTechno);
+			pumpChecked(*engine, 12);
+			CHECK(engine->IsBreakdownActive());
+			CHECK(engine->ReadTelemetry().genreSpecialActive == 0u);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1634,6 +1723,7 @@ int main() {
 	TestPhase6BAudioMixUnisonAndDjFilter(failures);
 	TestPhase6CMetalGuitarAndPowerAccentSanity(failures);
 	TestPhase7APhraseBoundaryTransitionsAndCustomRiff(failures);
+	TestPhase7BGenreSpecialsAndSoloRibbon(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

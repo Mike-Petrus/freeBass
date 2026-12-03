@@ -144,6 +144,12 @@ namespace game {
 			}
 			break;
 
+		case SDLK_H:
+			if (!isRepeat) {
+				arena_.HandleInstantSpecialChargeHotkey(vfx_);
+			}
+			break;
+
 		default:
 			break;
 		}

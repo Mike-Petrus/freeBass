@@ -100,6 +100,11 @@ namespace game {
 							 VfxRenderer& vfx,
 							 EnemyFrameEvents& outEvents) noexcept;
 
+		int ClearBoltsInRadius(float originX,
+							   float originY,
+							   float radius,
+							   VfxRenderer& vfx) noexcept;
+
 		void Render(Framebuffer& fb,
 					Depthbuffer& db,
 					VfxRenderer& vfx,

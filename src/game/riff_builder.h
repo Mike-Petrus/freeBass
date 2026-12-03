@@ -13,6 +13,8 @@ namespace game {
 		BuildWallKind kind = BuildWallKind::PartialSimpleSub;
 		bool rightSide = false;
 		uint8_t subdivisionIndex = 1u;
+		uint8_t clusterIndex = 0u;
+		uint8_t clusterTotal = 1u;
 		bool active = false;
 	};
 
@@ -22,7 +24,7 @@ namespace game {
 		int extraSlot = -1;
 		BuildGateLaneKind extraKind = BuildGateLaneKind::ChordShift;
 		bool hasLeadFlourishLane = false;
-		std::array<RiffSubGateSpec, 4> subGates{};
+		std::array<RiffSubGateSpec, 8> subGates{};
 		int subGateCount = 0;
 	};
 

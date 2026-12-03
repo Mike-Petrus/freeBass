@@ -53,7 +53,9 @@ namespace audio {
 		TriggerBuildRhythmHit,
 		TriggerUnisonBreak,
 		CommitRecordedRiff,
-		TriggerLeadFlourishGate
+		TriggerLeadFlourishGate,
+		SetGenreSpecialActive,
+		TriggerSoloRibbonNote
 	};
 
 	struct AudioCommand {
@@ -159,6 +161,10 @@ namespace audio {
 		// Phase 7A Custom Riff Lock & Lead Flourish Gate (lock-free)
 		void CommitRecordedRiff(const music::RecordedRiffPattern& riff) noexcept;
 		void TriggerLeadFlourishGate() noexcept;
+
+		// Phase 7B Genre Specials & Solo Note Ribbon Hooks (lock-free, breakdown-safe)
+		void SetGenreSpecialActive(bool active, music::GenreId genre) noexcept;
+		void TriggerSoloRibbonNote(uint8_t noteIndex, bool hit) noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,
 								  uint8_t midiNote,
@@ -312,6 +318,12 @@ namespace audio {
 		bool pendingBreakdownExit_ = false;
 		uint8_t leadFlourishStepsRemaining_ = 0u;
 		uint8_t leadFlourishStepIdx_ = 0u;
+		bool genreSpecialActive_ = false;
+		bool genreSpecialEndPending_ = false;
+		music::GenreId genreSpecialGenre_ = music::GenreId::DarkTechno;
+		uint8_t genreSpecialBarsRemaining_ = 0u;
+		uint8_t genreSpecialElapsedBars_ = 0u;
+		uint8_t soloLeadMuteSteps_ = 0u;
 		bool railWasActive_ = false;
 		float lastRailProgress_ = 0.0f;
 		uint32_t unisonHitCounter_ = 0u;

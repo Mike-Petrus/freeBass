@@ -70,6 +70,7 @@ namespace game {
 		gamepadInstanceId_ = 0;
 		prevLeftTriggerHeld_ = false;
 		prevSouthHeld_ = false;
+		prevNorthHeld_ = false;
 		prevLeftShoulderHeld_ = false;
 		prevStartHeld_ = false;
 	}
@@ -108,6 +109,8 @@ namespace game {
 			usingGamepadAim_ = false;
 			if (event.button.button == SDL_BUTTON_RIGHT) {
 				pendingDash_ = true;
+			} else if (event.button.button == SDL_BUTTON_MIDDLE) {
+				pendingSpecial_ = true;
 			}
 			break;
 
@@ -115,6 +118,8 @@ namespace game {
 			if (!event.key.repeat) {
 				if (event.key.key == SDLK_SPACE) {
 					pendingDash_ = true;
+				} else if (event.key.key == SDLK_E) {
+					pendingSpecial_ = true;
 				} else if (event.key.key == SDLK_RETURN ||
 						   event.key.key == SDLK_KP_ENTER ||
 						   event.key.key == SDLK_R) {
@@ -158,6 +163,7 @@ namespace game {
 		bool leftTriggerHeld = false;
 		bool leftShoulderHeld = false;
 		bool southHeld = false;
+		bool northHeld = false;
 		bool startHeld = false;
 
 		if (gamepad_ != nullptr) {
@@ -177,6 +183,7 @@ namespace game {
 			rightShoulderHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
 			leftShoulderHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
 			southHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_SOUTH);
+			northHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_NORTH);
 			startHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_START);
 		}
 
@@ -229,17 +236,21 @@ namespace game {
 		const bool leftTriggerEdge = leftTriggerHeld && !prevLeftTriggerHeld_;
 		const bool leftShoulderEdge = leftShoulderHeld && !prevLeftShoulderHeld_;
 		const bool southEdge = southHeld && !prevSouthHeld_;
+		const bool northEdge = northHeld && !prevNorthHeld_;
 		const bool startEdge = startHeld && !prevStartHeld_;
 
 		prevLeftTriggerHeld_ = leftTriggerHeld;
 		prevLeftShoulderHeld_ = leftShoulderHeld;
 		prevSouthHeld_ = southHeld;
+		prevNorthHeld_ = northHeld;
 		prevStartHeld_ = startHeld;
 
 		state.dashPressed = pendingDash_ || leftTriggerEdge || leftShoulderEdge || southEdge;
+		state.specialPressed = pendingSpecial_ || northEdge;
 		state.restartPressed = pendingRestart_ || startEdge || southEdge;
 
 		pendingDash_ = false;
+		pendingSpecial_ = false;
 		pendingRestart_ = false;
 
 		return state;

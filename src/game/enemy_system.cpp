@@ -557,6 +557,25 @@ namespace game {
 		return killed;
 	}
 
+	int EnemySystem::ClearBoltsInRadius(float originX,
+										  float originY,
+										  float radius,
+										  VfxRenderer& vfx) noexcept {
+		const float rSq = radius * radius;
+		int cleared = 0;
+		for (EnemyBolt& b : bolts_) {
+			if (!b.active) {
+				continue;
+			}
+			if (DistSq(originX, originY, b.x, b.y) <= rSq) {
+				b.active = false;
+				++cleared;
+				vfx.Particles().SpawnBurst(b.x, b.y, 12, 1.8f, 7.5f, 0.30f, 0x38E8FFFFu, 1, 3.4f);
+			}
+		}
+		return cleared;
+	}
+
 	void EnemySystem::Render(Framebuffer& fb,
 							 Depthbuffer& db,
 							 VfxRenderer& vfx,

@@ -559,6 +559,9 @@ namespace game {
 	inline constexpr float kBezierEntryRingRadius = 1.12f;
 	inline constexpr float kBezierChainCaptureRadius = 3.15f;
 	inline constexpr float kBezierChainCaptureConeDot = 0.62f;
+	inline constexpr float kBezierChainGapY = 3.70f;
+	inline constexpr float kBezierExitTargetY = 0.15f;
+	inline constexpr float kBezierMidBandHalfSpan = 2.46f;
 	inline constexpr float kBezierLockedScrollScale = 0.35f;
 
 	inline bool CanMagneticChainCapture(BezierPoint2D shipPos,

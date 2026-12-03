@@ -5,6 +5,7 @@
 #include "game/enemy_system.h"
 #include "game/input_state.h"
 #include "game/riff_builder.h"
+#include "game/special_system.h"
 #include "game/vfx_renderer.h"
 #include "music_core/music_core.h"
 
@@ -87,6 +88,7 @@ namespace game {
 		void EnterFreeFlightForTest(VfxRenderer& vfx) noexcept;
 		void HandleLockInHotkey(VfxRenderer& vfx) noexcept;
 		bool HandleSpawnRailHotkey(VfxRenderer& vfx) noexcept;
+		bool HandleInstantSpecialChargeHotkey(VfxRenderer& vfx) noexcept;
 		int ActiveBreakdownCoreCount() const noexcept;
 		void SpawnOrbAt(float x, float y, OrbTier tier) noexcept;
 		int ActiveOrbCount(OrbTier tier) const noexcept;
@@ -105,10 +107,22 @@ namespace game {
 										  bool isComplex,
 										  bool rightSide,
 										  uint8_t subdivisionIndex,
-										  BuildWallKind overrideKind = BuildWallKind::FullDownbeat) noexcept;
+										  BuildWallKind overrideKind = BuildWallKind::FullDownbeat,
+										  uint8_t clusterIndex = 0u,
+										  uint8_t clusterTotal = 1u) noexcept;
 		void SpawnReLockEvolutionRingAt(float x, float y) noexcept;
+		void SpawnSpecialCoreAt(float x, float y) noexcept;
 		void GrantProgressionForTest(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept;
 		const RiffBuilder& ActiveRiffBuilder() const noexcept { return riffBuilder_; }
+		const SpecialSystem& Special() const noexcept { return specialSystem_; }
+		float CurrentScrollSpeedMultiplier() const noexcept { return specialSystem_.ScrollSpeedMultiplier(); }
+		float FirstChainSegmentGapDistance() const noexcept;
+		bool IsRelockRingActive() const noexcept { return relockRing_.active; }
+		float RelockRingX() const noexcept { return relockRing_.x; }
+		float RelockRingY() const noexcept { return relockRing_.y; }
+		float RelockRingVx() const noexcept { return relockRing_.vx; }
+		float RelockRingRadius() const noexcept { return relockRing_.radius; }
+		float RelockRingRemainingLife() const noexcept { return relockRing_.active ? std::max(0.0f, relockRing_.lifetime - relockRing_.age) : 0.0f; }
 		bool LastUnlockLockedCustomRiff() const noexcept { return lastUnlockLockedCustomRiff_; }
 		bool IsEvolutionBridge() const noexcept { return isEvolutionBridge_; }
 		int ActiveBuildTargetWalls() const noexcept { return activeBuildTargetWalls_; }
@@ -137,8 +151,10 @@ namespace game {
 			float vy = 0.0f;
 			float life = 0.0f;
 			int damage = 1;
+			int pierceRemaining = 0;
 			bool beatSynced = false;
 			bool overclocked = false;
+			bool piercing = false;
 			bool active = false;
 		};
 
@@ -299,6 +315,8 @@ namespace game {
 			float spanMinX = -kArenaHalfW;
 			float spanMaxX = kArenaHalfW;
 			uint8_t subdivisionIndex = 0u;
+			uint8_t clusterIndex = 0u;
+			uint8_t clusterTotal = 1u;
 			bool complexSideIsRight = true;
 			std::array<BuildWallLane, 3> lanes{};
 			int laneCount = 0;
@@ -311,8 +329,12 @@ namespace game {
 		struct ReLockEvolutionRing {
 			float x = 0.0f;
 			float y = 0.0f;
-			float radius = 1.65f;
+			float vx = 0.0f;
+			float vy = 0.0f;
+			float radius = 1.05f;
 			float pulse = 0.0f;
+			float age = 0.0f;
+			float lifetime = 6.5f;
 			bool active = false;
 		};
 
@@ -409,7 +431,15 @@ namespace game {
 		void SpawnClearingRailEffect(const BezierModRail& rail, bool perfectChain, VfxRenderer& vfx) noexcept;
 		float NextRand01() noexcept;
 
-		void SpawnProjectile(float x, float y, float dirX, float dirY, int damage, float speed, bool beatSynced, bool overclocked) noexcept;
+		void SpawnProjectile(float x,
+							 float y,
+							 float dirX,
+							 float dirY,
+							 int damage,
+							 float speed,
+							 bool beatSynced,
+							 bool overclocked,
+							 bool piercing = false) noexcept;
 		void SpawnOrb(float x, float y, float vx, int scaleOffset, int choiceGroupId = 0, OrbTier tier = OrbTier::Standard) noexcept;
 		void SpawnGate(float centerX, float y, float gapHalfW, int targetChordDegree, int choiceGroupId = 0, int seqGroupId = 0, int seqStepIndex = 0, int seqTotalSteps = 1, uint32_t accentColor = 0xFF34B8FFu) noexcept;
 		void SpawnStaggeredChordGates(int choiceGroupId) noexcept;
@@ -517,6 +547,8 @@ namespace game {
 		bool lastRailChainWasPerfect_ = false;
 		int railChainTargetSlot_ = -1;
 		float railChainCaptureTimer_ = 0.0f;
+		bool railChainFromDash_ = false;
+		bool railChainDashBeatSynced_ = false;
 
 		uint64_t lastGlobalStep_ = 0;
 		bool hasStepBaseline_ = false;
@@ -534,6 +566,7 @@ namespace game {
 		uint64_t nextPhraseStep_ = 0;
 		uint32_t phrasesSincePowerUp_ = 0;
 		uint32_t phrasesSinceBarrier_ = 0;
+		uint32_t phrasesSinceSpecialCore_ = 0;
 		uint32_t coreHitMelodyStep_ = 0;
 		uint8_t activeArpMotif_ = 0;
 		uint32_t powerUpPhraseCooldown_ = 0;
@@ -553,12 +586,13 @@ namespace game {
 		std::array<PowerUpPickup, 8> powerUps_{};
 		std::array<PhaseSweepBarrier, 4> barriers_{};
 		std::array<DashAfterimage, 12> afterimages_{};
-		std::array<BuildGateWall, 24> buildWalls_{};
+		std::array<BuildGateWall, 36> buildWalls_{};
 		ReLockEvolutionRing relockRing_{};
 		std::array<UnisonLaser, 8> unisonLasers_{};
 		std::array<UnisonMissile, 16> unisonMissiles_{};
 		EnemySystem enemies_{};
 		RiffBuilder riffBuilder_{};
+		SpecialSystem specialSystem_{};
 		bool lastUnlockLockedCustomRiff_ = false;
 	};
 

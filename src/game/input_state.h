@@ -62,6 +62,7 @@ namespace game {
 		bool fireHeld = false;
 		bool firePressed = false;
 		bool dashPressed = false;
+		bool specialPressed = false;
 		bool restartPressed = false;
 	};
 
@@ -102,10 +103,12 @@ namespace game {
 
 		// Edge-triggered states accumulated between Poll() calls
 		bool pendingDash_ = false;
+		bool pendingSpecial_ = false;
 		bool pendingRestart_ = false;
 		bool prevFireHeld_ = false;
 		bool prevLeftTriggerHeld_ = false;
 		bool prevSouthHeld_ = false;
+		bool prevNorthHeld_ = false;
 		bool prevLeftShoulderHeld_ = false;
 		bool prevStartHeld_ = false;
 	};

@@ -58,6 +58,9 @@ namespace audio {
 		uint8_t pendingTransition = 0u;   // music::PendingTransitionType cast to uint8_t
 		uint8_t customRiffActive = 0u;    // 1 when player RecordedRiffPattern is locked in
 		uint8_t leadFlourishActive = 0u;  // 1 when a LeadFlourishGate solo fill is playing
+		uint8_t genreSpecialActive = 0u;  // 0=Inactive, 1=Active, 2=EndingOnNextBar
+		uint8_t genreSpecialGenre = 0u;   // music::GenreId cast to uint8_t
+		uint8_t genreSpecialBarsRemaining = 0u;
 		double bpm = 132.0;
 		std::array<float, 256> waveform{};
 		std::array<float, 32> spectrum{};
