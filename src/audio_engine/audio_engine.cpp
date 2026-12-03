@@ -628,11 +628,26 @@ namespace audio {
 		commandQueue_.Push(cmd);
 	}
 
-	void AudioEngine::TriggerSoloRibbonNote(uint8_t noteIndex, bool hit) noexcept {
+	void AudioEngine::TriggerSoloRibbonNote(uint8_t noteIndex, bool hit, uint8_t midiNote, bool isSustainedClimax) noexcept {
 		AudioCommand cmd{};
 		cmd.type = AudioCommandType::TriggerSoloRibbonNote;
 		cmd.stepCount = noteIndex;
 		cmd.flag = hit;
+		cmd.midiNote = midiNote;
+		cmd.durationSixteenths = isSustainedClimax ? 6u : 2u;
+		commandQueue_.Push(cmd);
+	}
+
+	void AudioEngine::TriggerBuildNote(uint8_t midiNote,
+									   music::GateGroupRole role,
+									   bool palmMute,
+									   uint8_t velocity) noexcept {
+		AudioCommand cmd{};
+		cmd.type = AudioCommandType::TriggerBuildNote;
+		cmd.midiNote = midiNote;
+		cmd.gateRole = role;
+		cmd.flag = palmMute;
+		cmd.velocity = velocity;
 		commandQueue_.Push(cmd);
 	}
 
@@ -1152,7 +1167,9 @@ namespace audio {
 						const music::MidiNote subBassMidi = music::DegreeToMidi(activeKey_, activeChordDegree_ + (subIdx >= 3u ? 4 : 0), 2);
 						const music::MidiNote stabMidi = music::DegreeToMidi(activeKey_, activeChordDegree_ + degreeOffset, 4);
 						TriggerBassNote(subBassMidi, 108u, DurationFromSixteenths(1.15), true, isMetal, music::WobbleRate::None, isMetal);
-						dspSynth_.NoteOnForegroundStab(stabMidi, static_cast<uint8_t>(std::min<int>(106, 88 + static_cast<int>(triIdx) * 6)));
+						if (!isMetal) {
+							dspSynth_.NoteOnForegroundStab(stabMidi, static_cast<uint8_t>(std::min<int>(106, 88 + static_cast<int>(triIdx) * 6)));
+						}
 						TriggerNote(music::kDrumChannel,
 									(triIdx == 0u) ? music::kSnare : music::kClosedHat,
 									static_cast<uint8_t>((triIdx == 0u) ? 98u : 92u),
@@ -1165,14 +1182,117 @@ namespace audio {
 						const music::Chord baseChord = music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true);
 						const music::Chord voiced = music::SpreadVoicing(baseChord);
 						const music::MidiNote rootMidi = music::DegreeToMidi(activeKey_, activeChordDegree_, 2);
-						TriggerBassNote(rootMidi, 112u, DurationFromSixteenths(3.2), true, false, music::WobbleRate::None, isMetal);
+						TriggerBassNote(rootMidi, 112u, DurationFromSixteenths(3.2), !isMetal, isMetal, music::WobbleRate::None, isMetal);
 						TriggerNote(music::kDrumChannel, music::kOpenHat, 88u, DurationFromSixteenths(2.0));
-						for (uint8_t c = 0; c < voiced.count; ++c) {
-							dspSynth_.NoteOnForegroundStab(voiced.notes[c], 96u);
-							TriggerNote(kPadChannel, voiced.notes[c], 82u, DurationFromSixteenths(4.0));
-							if (activeGenre_ == music::GenreId::SymphonicMetal || activeGenre_ == music::GenreId::MelodicHouse) {
-								TriggerOrchestralNote(kOrchStringsChannel, voiced.notes[c], 86u, DurationFromSixteenths(4.5));
+						if (!isMetal) {
+							for (uint8_t c = 0; c < voiced.count; ++c) {
+								dspSynth_.NoteOnForegroundStab(voiced.notes[c], 96u);
+								TriggerNote(kPadChannel, voiced.notes[c], 82u, DurationFromSixteenths(4.0));
+								if (activeGenre_ == music::GenreId::MelodicHouse) {
+									TriggerOrchestralNote(kOrchStringsChannel, voiced.notes[c], 86u, DurationFromSixteenths(4.5));
+								}
 							}
+						} else if (activeGenre_ == music::GenreId::SymphonicMetal) {
+							for (uint8_t c = 0; c < voiced.count; ++c) {
+								TriggerOrchestralNote(kOrchBrassChannel, voiced.notes[c], 92u, DurationFromSixteenths(2.5));
+							}
+						}
+					}
+				}
+				break;
+
+			case AudioCommandType::TriggerBuildNote:
+				if (!IsBreakdownActive()) {
+					const music::MidiNote noteMidi = music::ClampMidiNote(cmd.midiNote);
+					const uint8_t vel = std::clamp<uint8_t>(cmd.velocity, 50u, 127u);
+					const bool palmMute = cmd.flag;
+					const bool isMetal = (activeGenre_ == music::GenreId::GrooveMetal || activeGenre_ == music::GenreId::SymphonicMetal);
+					const music::GateGroupRole role = cmd.gateRole;
+
+					if (role == music::GateGroupRole::LeadFlourish) {
+						const uint8_t remSteps = static_cast<uint8_t>(16u - (clock_.CurrentStepInBar() & 15u));
+						leadFlourishStepsRemaining_ = std::clamp<uint8_t>(remSteps, 8u, 16u);
+						leadFlourishStepIdx_ = 0u;
+						dspSynth_.ChokeSustainForStopTime();
+						ChokeTsfGuitarNotes();
+						ChokeTsfBassNotes();
+						if (isMetal) {
+							TriggerGuitarLeadNote(noteMidi, vel, DurationFromSixteenths(3.0), true, true);
+							if (activeGenre_ == music::GenreId::SymphonicMetal) {
+								TriggerOrchestralNote(kOrchTremoloStringsChannel, noteMidi, 106u, DurationFromSixteenths(3.5));
+							}
+						} else {
+							TriggerNote(kLeadChannel, noteMidi, vel, DurationFromSixteenths(3.0));
+							if (activeGenre_ == music::GenreId::MelodicHouse) {
+								TriggerOrchestralNote(kOrchStringsChannel, noteMidi, 92u, DurationFromSixteenths(4.0));
+							} else if (activeGenre_ == music::GenreId::Dubstep) {
+								const music::MidiNote subMidi = music::ClampMidiNote(static_cast<int>(noteMidi) - 24);
+								TriggerBassNote(subMidi, 114u, DurationFromSixteenths(2.5), true, false, music::WobbleRate::Sixteenth, false);
+							}
+						}
+						break;
+					}
+
+					if (isMetal) {
+						if (role == music::GateGroupRole::HeavyChord) {
+							// Open ringing power chord (no synth stab)
+							TriggerBassNote(noteMidi, vel, DurationFromSixteenths(3.5), true, false, music::WobbleRate::None, true);
+							TriggerNote(music::kDrumChannel, music::kOpenHat, 90u, DurationFromSixteenths(2.0));
+							if (activeGenre_ == music::GenreId::SymphonicMetal) {
+								const music::Chord baseChord = music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true);
+								const music::Chord voiced = music::SpreadVoicing(baseChord);
+								for (uint8_t c = 0; c < voiced.count; ++c) {
+									TriggerOrchestralNote(kOrchBrassChannel, voiced.notes[c], 96u, DurationFromSixteenths(3.5));
+									TriggerOrchestralNote(kOrchStringsChannel, voiced.notes[c], 88u, DurationFromSixteenths(4.0));
+								}
+							}
+						} else {
+							// ChugCluster / TripletGallop / QuarterAnchor -> pure double-tracked palm-muted GuitarAmp chug
+							const double durSixteenths = palmMute ? 0.95 : 1.85;
+							TriggerBassNote(noteMidi, vel, DurationFromSixteenths(durSixteenths), !palmMute, palmMute, music::WobbleRate::None, true);
+							TriggerNote(music::kDrumChannel,
+										palmMute ? music::kClosedHat : music::kSnare,
+										palmMute ? 92u : 104u,
+										DurationFromSixteenths(0.8));
+							if (activeGenre_ == music::GenreId::SymphonicMetal && role == music::GateGroupRole::TripletGallop) {
+								const music::MidiNote marcMidi = music::ClampMidiNote(static_cast<int>(noteMidi) + 24);
+								TriggerOrchestralNote(kOrchMarcatoStringsChannel, marcMidi, 90u, DurationFromSixteenths(0.9));
+							}
+						}
+					} else if (activeGenre_ == music::GenreId::Dubstep) {
+						const music::WobbleRate wRate = (role == music::GateGroupRole::WobbleBurst)
+							? music::WobbleRate::Sixteenth
+							: music::WobbleRate::Eighth;
+						const double dur = (role == music::GateGroupRole::HeavyChord) ? 3.5 : 1.8;
+						TriggerBassNote(noteMidi, vel, DurationFromSixteenths(dur), true, false, wRate, false);
+						if (role == music::GateGroupRole::HeavyChord) {
+							const music::MidiNote stabMidi = music::ClampMidiNote(static_cast<int>(noteMidi) + 24);
+							dspSynth_.NoteOnForegroundStab(stabMidi, 96u);
+							TriggerNote(music::kDrumChannel, music::kSnare, 108u, DurationFromSixteenths(1.2));
+						}
+					} else if (activeGenre_ == music::GenreId::MelodicHouse) {
+						if (role == music::GateGroupRole::HeavyChord) {
+							const music::MidiNote subRoot = music::ClampMidiNote(static_cast<int>(noteMidi) - 12);
+							TriggerBassNote(subRoot, 102u, DurationFromSixteenths(3.2), false, false, music::WobbleRate::None, false);
+							const music::Chord baseChord = music::BuildDiatonicChord(activeKey_, activeChordDegree_, 3, true);
+							const music::Chord voiced = music::SpreadVoicing(baseChord);
+							for (uint8_t c = 0; c < voiced.count; ++c) {
+								dspSynth_.NoteOnForegroundStab(voiced.notes[c], 94u);
+								TriggerNote(kPadChannel, voiced.notes[c], 84u, DurationFromSixteenths(4.5));
+								TriggerOrchestralNote(kOrchStringsChannel, voiced.notes[c], 82u, DurationFromSixteenths(4.5));
+							}
+						} else {
+							// ArpCluster / SyncopatedPulse melodic pluck
+							TriggerNote(kLeadChannel, noteMidi, vel, DurationFromSixteenths(1.8));
+							dspSynth_.NoteOnForegroundStab(noteMidi, static_cast<uint8_t>(std::max<int>(70, vel - 12)));
+						}
+					} else {
+						// DarkTechno: acid pulse / hypnotic arp
+						const bool isAccent = (role == music::GateGroupRole::SyncopatedPulse || role == music::GateGroupRole::ArpCluster);
+						TriggerBassNote(noteMidi, vel, DurationFromSixteenths(1.25), isAccent, false, music::WobbleRate::None, false);
+						if (role == music::GateGroupRole::ArpCluster) {
+							const music::MidiNote highPluck = music::ClampMidiNote(static_cast<int>(noteMidi) + 24);
+							TriggerNote(kLeadChannel, highPluck, static_cast<uint8_t>(std::max<int>(72, vel - 10)), DurationFromSixteenths(1.2));
 						}
 					}
 				}
@@ -1281,14 +1401,17 @@ namespace audio {
 					const auto& motif = isSymphonic ? kSymphonicCadenzaMotif : kGrooveShredMotif;
 					const int degOffset = static_cast<int>(motif[cmd.stepCount % motif.size()]);
 					const int octave = 4 + (((cmd.stepCount % 8u) >= 4u) ? 1 : 0);
-					const music::MidiNote soloMidi = music::DegreeToMidi(activeKey_, activeChordDegree_ + degOffset, octave);
-					const bool accent = ((cmd.stepCount & 3u) == 3u);
-					const uint8_t vel = accent ? 124u : 110u;
-					const uint32_t dur = DurationFromSixteenths(accent ? 2.4 : 1.5);
+					const music::MidiNote soloMidi = (cmd.midiNote != 0u)
+						? music::ClampMidiNote(cmd.midiNote)
+						: music::DegreeToMidi(activeKey_, activeChordDegree_ + degOffset, octave);
+					const bool sustainedClimax = (cmd.durationSixteenths >= 4u);
+					const bool accent = sustainedClimax || ((cmd.stepCount & 3u) == 3u);
+					const uint8_t vel = sustainedClimax ? 127u : (accent ? 122u : 110u);
+					const uint32_t dur = DurationFromSixteenths(sustainedClimax ? 6.0 : (accent ? 2.4 : 1.5));
 					if (activeGenre_ == music::GenreId::GrooveMetal || activeGenre_ == music::GenreId::SymphonicMetal) {
 						TriggerGuitarLeadNote(soloMidi, vel, dur, accent, true);
 						if (activeGenre_ == music::GenreId::SymphonicMetal) {
-							TriggerOrchestralNote(kOrchTremoloStringsChannel, soloMidi, 108u, DurationFromSixteenths(2.0));
+							TriggerOrchestralNote(kOrchTremoloStringsChannel, soloMidi, 108u, DurationFromSixteenths(sustainedClimax ? 6.0 : 2.0));
 						}
 					} else {
 						TriggerNote(kLeadChannel, soloMidi, vel, dur);

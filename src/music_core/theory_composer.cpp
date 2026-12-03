@@ -325,6 +325,7 @@ namespace music {
 		}
 
 		MelodicPattern ComposeKickLockedBass(const GenreTheoryRules& rules,
+											 Key key,
 											 const DrumKitPattern& drums,
 											 uint8_t energyTier,
 											 const RecordedRiffPattern* customRiff,
@@ -390,7 +391,32 @@ namespace music {
 					: WobbleRate::None;
 
 				// Genre-authentic melodic bass grammar
-				if (s16 != 0u) {
+				if (hasCustom && customRiff->midiNotes[s16] != 0u) {
+					const uint8_t recMidi = customRiff->midiNotes[s16];
+					const bool recPalm = (customRiff->palmMuteMask & static_cast<uint16_t>(1u << s16)) != 0u;
+					int bestDeg = 0;
+					int bestErr = 999;
+					for (int deg = -7; deg <= 14; ++deg) {
+						const int cand = static_cast<int>(DegreeToMidi(key, deg, 2));
+						const int err = std::abs(cand - static_cast<int>(recMidi));
+						if (err < bestErr) {
+							bestErr = err;
+							bestDeg = deg;
+							if (err == 0) {
+								break;
+							}
+						}
+					}
+					int octOff = bestDeg / 7;
+					int remDeg = bestDeg % 7;
+					if (remDeg < 0) {
+						remDeg += 7;
+						--octOff;
+					}
+					ns.scaleDegree = static_cast<int8_t>(remDeg);
+					ns.octaveOffset = static_cast<int8_t>(std::clamp(octOff, -1, 2));
+					ns.palmMute = rules.palmMutePedal ? recPalm : false;
+				} else if (s16 != 0u) {
 					if (isComplex || (!hasKick && (s16 % 4u) != 0u)) {
 						const uint8_t tIdx = static_cast<uint8_t>(XorShift32(rng) % rules.tensionDegrees.size());
 						ns.scaleDegree = rules.tensionDegrees[tIdx];
@@ -652,11 +678,325 @@ namespace music {
 		out.usedCustomRiff = (customHash != 0u);
 		out.drums = ComposeDrums(rules, energyTier, customRiff, rng);
 		out.turnaroundFillDrums = ComposeTurnaroundFillDrums(out.drums, rules, rng);
-		out.bass = ComposeKickLockedBass(rules, out.drums, energyTier, customRiff, rng);
+		out.bass = ComposeKickLockedBass(rules, key, out.drums, energyTier, customRiff, rng);
 		out.lead = ComposeChordAnchoredLead(rules, energyTier, customRiff, rng);
 		out.leadFlourish = ComposeLeadFlourish(rules, customRiff, rng);
 		out.turnaroundFillRiff = ComposeTurnaroundRiff(rules, out.bass, rng);
 		return out;
+	}
+
+	const char* TheoryComposer::GateRoleLabel(GateGroupRole role) noexcept {
+		switch (role) {
+		case GateGroupRole::ChugCluster:     return "CHUG";
+		case GateGroupRole::TripletGallop:   return "TRIPLET";
+		case GateGroupRole::QuarterAnchor:   return "ANCHOR";
+		case GateGroupRole::HeavyChord:      return "CHORD";
+		case GateGroupRole::SyncopatedPulse: return "PULSE";
+		case GateGroupRole::ArpCluster:      return "ARP";
+		case GateGroupRole::WobbleBurst:     return "WOBBLE";
+		case GateGroupRole::LeadFlourish:    return "FLOURISH";
+		default:                             return "GATE";
+		}
+	}
+
+	BuildBarPlan TheoryComposer::GenerateBuildBar(GenreId genre,
+												  Key key,
+												  const ChordProgression& prog,
+												  uint8_t barIndex,
+												  uint8_t totalBars,
+												  uint32_t seed) noexcept {
+		const GenreTheoryRules& rules = RulesFor(genre);
+		const uint8_t safeTotal = std::max<uint8_t>(1u, totalBars);
+		const uint8_t bar = std::min<uint8_t>(barIndex, static_cast<uint8_t>(safeTotal - 1u));
+		const uint8_t bpc = std::max<uint8_t>(1u, prog.barsPerChord);
+		const int chordDeg = static_cast<int>(prog.DegreeAt(bar / bpc));
+
+		uint32_t rng = seed ^ (static_cast<uint32_t>(genre) * 0x9E3779B1u) ^
+					   (static_cast<uint32_t>(key.root) * 0x85EBCA77u) ^
+					   (static_cast<uint32_t>(bar) * 0xC2B2AE3Du) ^
+					   (static_cast<uint32_t>(chordDeg) * 0x27D4EB2Fu);
+		if (rng == 0u) {
+			rng = 0x47119933u;
+		}
+
+		auto makeNote = [&](float beatOffset, int relDeg, int octave, uint8_t vel, bool palmMute) noexcept -> BuildGateNote {
+			BuildGateNote n{};
+			n.beatOffset = std::clamp(beatOffset, 0.0f, 3.75f);
+			n.midiNote = DegreeToMidi(key, chordDeg + relDeg, octave);
+			n.velocity = std::clamp<uint8_t>(vel, 40u, 127u);
+			n.palmMute = palmMute;
+			return n;
+		};
+
+		const bool isFinalBar = (static_cast<uint32_t>(bar) + 1u >= static_cast<uint32_t>(safeTotal));
+		const bool isPreFinalBar = (!isFinalBar && safeTotal >= 4u && (static_cast<uint32_t>(bar) + 2u == static_cast<uint32_t>(safeTotal)));
+		const bool complexOnRight = ((bar / 2u) % 2u) == 0u;
+		const int8_t tensionA = rules.tensionDegrees[0];
+		const int8_t tensionB = rules.tensionDegrees[1];
+
+		BuildGateOption primaryOpt{};
+		BuildGateOption secondaryOpt{};
+
+		auto makeFlourishOption = [&]() noexcept -> BuildGateOption {
+			BuildGateOption opt{};
+			opt.role = GateGroupRole::LeadFlourish;
+			opt.style = BuildLaneStyle::LeadFlourish;
+			opt.noteCount = 1u;
+			const int flourishDeg = ((bar & 1u) == 0u) ? 4 : 2;
+			opt.notes[0] = makeNote(0.0f, flourishDeg, 5, 122u, false);
+			return opt;
+		};
+
+		switch (genre) {
+		case GenreId::GrooveMetal:
+		case GenreId::SymphonicMetal: {
+			if (bar == 0u) {
+				// Isolated 3-note TripletGallop vs open HeavyChord anchor
+				secondaryOpt.role = GateGroupRole::TripletGallop;
+				secondaryOpt.style = BuildLaneStyle::Complex;
+				secondaryOpt.noteCount = 3u;
+				secondaryOpt.notes[0] = makeNote(0.0f, 0, 2, 114u, true);
+				secondaryOpt.notes[1] = makeNote(1.0f / 3.0f, 0, 2, 102u, true);
+				secondaryOpt.notes[2] = makeNote(2.0f / 3.0f, tensionA, 2, 118u, true);
+
+				primaryOpt.role = GateGroupRole::HeavyChord;
+				primaryOpt.style = BuildLaneStyle::Straight;
+				primaryOpt.noteCount = 1u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 2, 118u, false);
+			} else if (isFinalBar) {
+				secondaryOpt = makeFlourishOption();
+
+				primaryOpt.role = GateGroupRole::ChugCluster;
+				primaryOpt.style = BuildLaneStyle::Complex;
+				primaryOpt.noteCount = 4u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 2, 116u, true);
+				primaryOpt.notes[1] = makeNote(0.5f, 0, 2, 106u, true);
+				primaryOpt.notes[2] = makeNote(1.0f, tensionA, 2, 114u, true);
+				primaryOpt.notes[3] = makeNote(1.5f, 4, 2, 122u, false);
+			} else if (isPreFinalBar || ((bar & 1u) == 1u && (XorShift32(rng) & 1u) == 0u)) {
+				secondaryOpt.role = GateGroupRole::ChugCluster;
+				secondaryOpt.style = BuildLaneStyle::Complex;
+				secondaryOpt.noteCount = 4u;
+				secondaryOpt.notes[0] = makeNote(0.0f, 0, 2, 116u, true);
+				secondaryOpt.notes[1] = makeNote(0.375f, 0, 2, 104u, true);
+				secondaryOpt.notes[2] = makeNote(0.75f, 0, 2, 108u, true);
+				secondaryOpt.notes[3] = makeNote(1.5f, tensionB, 2, 120u, false);
+
+				primaryOpt.role = GateGroupRole::QuarterAnchor;
+				primaryOpt.style = BuildLaneStyle::Straight;
+				primaryOpt.noteCount = 2u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 2, 114u, true);
+				primaryOpt.notes[1] = makeNote(2.0f, 4, 2, 118u, false);
+			} else {
+				secondaryOpt.role = GateGroupRole::TripletGallop;
+				secondaryOpt.style = BuildLaneStyle::Complex;
+				secondaryOpt.noteCount = 3u;
+				secondaryOpt.notes[0] = makeNote(0.0f, 0, 2, 116u, true);
+				secondaryOpt.notes[1] = makeNote(1.0f / 3.0f, 0, 2, 106u, true);
+				secondaryOpt.notes[2] = makeNote(2.0f / 3.0f, 4, 2, 118u, true);
+
+				primaryOpt.role = GateGroupRole::HeavyChord;
+				primaryOpt.style = BuildLaneStyle::ChordShift;
+				primaryOpt.noteCount = 1u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 2, 120u, false);
+			}
+			break;
+		}
+
+		case GenreId::MelodicHouse: {
+			// Dreamier, wider-spaced phrasing: 1-2 chord steps vs 2-3 wide arp/pulse notes
+			if (isFinalBar) {
+				secondaryOpt = makeFlourishOption();
+
+				primaryOpt.role = GateGroupRole::HeavyChord;
+				primaryOpt.style = BuildLaneStyle::ChordShift;
+				primaryOpt.noteCount = 2u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 3, 104u, false);
+				primaryOpt.notes[1] = makeNote(2.0f, 4, 3, 108u, false);
+			} else if (bar == 0u) {
+				primaryOpt.role = GateGroupRole::HeavyChord;
+				primaryOpt.style = BuildLaneStyle::Straight;
+				primaryOpt.noteCount = 1u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 3, 104u, false);
+
+				secondaryOpt.role = GateGroupRole::ArpCluster;
+				secondaryOpt.style = BuildLaneStyle::Complex;
+				secondaryOpt.noteCount = 2u;
+				secondaryOpt.notes[0] = makeNote(0.0f, 2, 4, 102u, false);
+				secondaryOpt.notes[1] = makeNote(1.5f, 6, 4, 108u, false);
+			} else {
+				primaryOpt.role = GateGroupRole::HeavyChord;
+				primaryOpt.style = ((bar % 2u) == 0u) ? BuildLaneStyle::ChordShift : BuildLaneStyle::Straight;
+				primaryOpt.noteCount = ((bar % 2u) == 0u) ? 2u : 1u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 3, 106u, false);
+				primaryOpt.notes[1] = makeNote(2.0f, 2, 3, 104u, false);
+
+				secondaryOpt.role = ((bar & 1u) == 0u) ? GateGroupRole::ArpCluster : GateGroupRole::SyncopatedPulse;
+				secondaryOpt.style = BuildLaneStyle::Complex;
+				secondaryOpt.noteCount = ((bar % 3u) == 0u) ? 3u : 2u;
+				secondaryOpt.notes[0] = makeNote(0.0f, 0, 4, 102u, false);
+				secondaryOpt.notes[1] = makeNote(1.5f, 4, 4, 108u, false);
+				secondaryOpt.notes[2] = makeNote(3.0f, 6, 4, 112u, false);
+			}
+			break;
+		}
+
+		case GenreId::DarkTechno: {
+			if (isFinalBar) {
+				secondaryOpt = makeFlourishOption();
+
+				primaryOpt.role = GateGroupRole::SyncopatedPulse;
+				primaryOpt.style = BuildLaneStyle::Complex;
+				primaryOpt.noteCount = 3u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 2, 114u, false);
+				primaryOpt.notes[1] = makeNote(0.75f, tensionA, 2, 106u, false);
+				primaryOpt.notes[2] = makeNote(1.5f, 7, 2, 118u, false);
+			} else {
+				primaryOpt.role = GateGroupRole::QuarterAnchor;
+				primaryOpt.style = BuildLaneStyle::Straight;
+				primaryOpt.noteCount = (bar == 0u) ? 1u : 2u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 2, 112u, false);
+				primaryOpt.notes[1] = makeNote(2.0f, 0, 2, 108u, false);
+
+				const bool useArp = ((bar & 1u) != 0u);
+				secondaryOpt.role = useArp ? GateGroupRole::ArpCluster : GateGroupRole::SyncopatedPulse;
+				secondaryOpt.style = BuildLaneStyle::Complex;
+				secondaryOpt.noteCount = (bar == 0u) ? 2u : (useArp ? 3u : 4u);
+				secondaryOpt.notes[0] = makeNote(0.0f, 0, 2, 110u, false);
+				secondaryOpt.notes[1] = makeNote(0.75f, tensionA, 2, 104u, false);
+				secondaryOpt.notes[2] = makeNote(1.5f, 7, 2, 112u, false);
+				secondaryOpt.notes[3] = makeNote(2.25f, 4, 2, 116u, false);
+			}
+			break;
+		}
+
+		case GenreId::Dubstep:
+		default: {
+			if (isFinalBar) {
+				secondaryOpt = makeFlourishOption();
+
+				primaryOpt.role = GateGroupRole::WobbleBurst;
+				primaryOpt.style = BuildLaneStyle::Complex;
+				primaryOpt.noteCount = 3u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 2, 120u, false);
+				primaryOpt.notes[1] = makeNote(0.5f, tensionA, 2, 114u, false);
+				primaryOpt.notes[2] = makeNote(1.25f, 4, 2, 122u, false);
+			} else {
+				primaryOpt.role = GateGroupRole::HeavyChord;
+				primaryOpt.style = ((bar % 2u) == 1u) ? BuildLaneStyle::ChordShift : BuildLaneStyle::Straight;
+				primaryOpt.noteCount = 1u;
+				primaryOpt.notes[0] = makeNote(0.0f, 0, 2, 120u, false);
+
+				secondaryOpt.role = GateGroupRole::WobbleBurst;
+				secondaryOpt.style = BuildLaneStyle::Complex;
+				secondaryOpt.noteCount = (bar == 0u) ? 2u : 3u;
+				secondaryOpt.notes[0] = makeNote(0.0f, 0, 2, 118u, false);
+				secondaryOpt.notes[1] = makeNote(0.5f, tensionA, 2, 112u, false);
+				secondaryOpt.notes[2] = makeNote(1.25f, 6, 2, 122u, false);
+			}
+			break;
+		}
+		}
+
+		BuildBarPlan plan{};
+		plan.laneCount = 2u;
+		if (complexOnRight) {
+			plan.lanes[0] = primaryOpt;
+			plan.lanes[1] = secondaryOpt;
+		} else {
+			plan.lanes[0] = secondaryOpt;
+			plan.lanes[1] = primaryOpt;
+		}
+		return plan;
+	}
+
+	SoloPhrase TheoryComposer::GenerateSoloPhrase(GenreId genre,
+												  Key key,
+												  const ChordProgression& prog,
+												  uint32_t seed) noexcept {
+		const GenreTheoryRules& rules = RulesFor(genre);
+		const int8_t tensionA = rules.tensionDegrees[0];
+		const int8_t tensionB = rules.tensionDegrees[1];
+
+		uint32_t rng = seed ^ (static_cast<uint32_t>(genre) * 0x9E3779B1u) ^
+					   (static_cast<uint32_t>(key.root) * 0x85EBCA77u) ^
+					   (static_cast<uint32_t>(prog.DegreeAt(0)) * 0x27D4EB2Fu);
+		if (rng == 0u) {
+			rng = 0xA5A55A5Au;
+		}
+
+		const bool symphonic = (genre == GenreId::SymphonicMetal);
+		const bool flipContour = (XorShift32(rng) & 1u) != 0u;
+
+		struct RawSoloStep {
+			float beat;
+			int relDeg;
+			int octave;
+			float dur;
+			bool climax;
+			bool accent;
+		};
+
+		// 4 expressive phrases over 8 bars (32 beats):
+		// tight 16th/triplet shred bursts separated by deliberate 1.75-2.5 beat breathing rests
+		// and glowing sustained bend/vibrato climax targets.
+		const std::array<RawSoloStep, 22> kPhraseTemplate = { {
+			// Phrase 1 (beats 0.5 .. 3.5): crisp opening motif -> chord 5th landing
+			{ 0.50f,  0, 4, 0.35f, false, false },
+			{ 0.85f,  2, 4, 0.35f, false, false },
+			{ 1.20f,  4, 4, 0.35f, false, true  },
+			{ 1.55f,  tensionA, 4, 0.45f, false, false },
+			{ 2.00f,  4, 4, 1.25f, false, true  },
+			// [~2.0 beat breathing rest: 3.25 -> 5.25]
+
+			// Phrase 2 (beats 5.25 .. 12.0): ascending tension climb -> 1st sustained climax bend
+			{ 5.25f,  2, 4, 0.35f, false, false },
+			{ 5.60f,  4, 4, 0.35f, false, false },
+			{ 5.95f,  6, 4, 0.35f, false, false },
+			{ 6.30f,  0, 5, 0.45f, false, true  },
+			{ 6.85f,  tensionB, 5, 0.50f, false, false },
+			{ 8.00f,  4, 5, 2.25f, true,  true  },
+			// [~3.0 beat dramatic breathing rest: 10.25 -> 13.50]
+
+			// Phrase 3 (beats 13.50 .. 17.50): rapid 6-note virtuoso burst -> strong chord anchor
+			{ 13.50f, 0, 5, 0.28f, false, true  },
+			{ 13.78f, tensionA, 5, 0.28f, false, false },
+			{ 14.06f, 2, 5, 0.28f, false, false },
+			{ 14.34f, 4, 5, 0.28f, false, false },
+			{ 14.62f, symphonic ? 6 : 5, 5, 0.38f, false, false },
+			{ 15.00f, 4, 5, 1.15f, false, true  },
+			// [~2.5 beat breathing rest: 16.15 -> 18.75]
+
+			// Phrase 4 (beats 18.75 .. 26.5): soaring climb -> final sustained climax resolution
+			{ 18.75f, 2, 5, 0.35f, false, false },
+			{ 19.10f, 4, 5, 0.35f, false, false },
+			{ 19.45f, 6, 5, 0.40f, false, true  },
+			{ 20.00f, 0, 6, 1.75f, true,  true  },
+			{ 23.50f, 4, 5, 2.50f, true,  true  }
+		} };
+
+		SoloPhrase phrase{};
+		phrase.totalBeats = 32.0f;
+		phrase.count = static_cast<uint8_t>(kPhraseTemplate.size());
+
+		const uint8_t bpc = std::max<uint8_t>(1u, prog.barsPerChord);
+		for (size_t i = 0; i < kPhraseTemplate.size(); ++i) {
+			const RawSoloStep& src = kPhraseTemplate[i];
+			const uint8_t barIdx = static_cast<uint8_t>(src.beat / 4.0f);
+			const int chordDeg = static_cast<int>(prog.DegreeAt(barIdx / bpc));
+			int deg = src.relDeg;
+			if (flipContour && !src.climax && (i % 3u) == 1u) {
+				deg += 1;
+			}
+			SoloNoteEvent ev{};
+			ev.beatOffset = src.beat;
+			ev.midiNote = DegreeToMidi(key, chordDeg + deg, src.octave);
+			ev.durationBeats = src.dur;
+			ev.isSustainedClimax = src.climax;
+			ev.accent = src.accent;
+			phrase.notes[i] = ev;
+		}
+		return phrase;
 	}
 
 } // namespace music

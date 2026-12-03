@@ -23,7 +23,12 @@ namespace game {
 		float x = 0.0f;
 		float y = 0.0f;
 		float spin = 0.0f;
+		float beatOffset = 0.0f;
+		float durationBeats = 0.5f;
 		uint8_t noteIndex = 0u;
+		uint8_t midiNote = 60u;
+		bool isSustainedClimax = false;
+		bool accent = false;
 		bool hit = false;
 		bool missed = false;
 		bool active = false;
@@ -61,11 +66,13 @@ namespace game {
 		static constexpr float kCorePickupCharge = 35.0f;
 		static constexpr uint8_t kSpecialDurationBars = 8u;
 		static constexpr size_t kMaxSpecialCores = 4;
-		static constexpr size_t kMaxSoloOrbs = 24;
+		static constexpr size_t kMaxSoloOrbs = 32;
 		static constexpr size_t kMaxShockwaves = 8;
 
 		static const char* SpecialName(music::GenreId genre) noexcept;
 		static uint32_t SpecialColor(music::GenreId genre) noexcept;
+
+		void SetMusicContext(music::Key key, const music::ChordProgression& prog) noexcept;
 
 		void Reset() noexcept;
 		void Cancel(audio::AudioEngine& audio) noexcept;
@@ -129,6 +136,7 @@ namespace game {
 		int ActiveSoloOrbCount() const noexcept;
 		int ActiveSpecialCoreCount() const noexcept;
 		int ActiveShockwaveCount() const noexcept;
+		const std::array<SoloRibbonOrb, kMaxSoloOrbs>& SoloOrbs() const noexcept { return soloOrbs_; }
 		const std::array<SpecialShockwave, kMaxShockwaves>& Shockwaves() const noexcept { return shockwaves_; }
 
 		float ScrollSpeedMultiplier() const noexcept;
@@ -162,6 +170,9 @@ namespace game {
 		int soloNotesHit_ = 0;
 		int soloNotesMissed_ = 0;
 		uint32_t rngState_ = 0x7B59C3A1u;
+		music::Key key_{ music::PitchClass::D, music::ScaleType::Phrygian };
+		music::ChordProgression prog_{};
+		bool hasMusicContext_ = false;
 
 		std::array<SpecialCorePickup, kMaxSpecialCores> cores_{};
 		std::array<SoloRibbonOrb, kMaxSoloOrbs> soloOrbs_{};

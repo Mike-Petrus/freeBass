@@ -17,13 +17,26 @@ namespace music {
 		LeadFlourish
 	};
 
+	enum class GateGroupRole : uint8_t {
+		ChugCluster = 0,
+		TripletGallop,
+		QuarterAnchor,
+		HeavyChord,
+		SyncopatedPulse,
+		ArpCluster,
+		WobbleBurst,
+		LeadFlourish
+	};
+
 	// Fixed-size POD rhythm capture of player build-gate choices across 16 subdivisions.
 	struct RecordedRiffPattern {
 		uint16_t hitMask = 0u;
 		uint16_t accentMask = 0u;
 		uint16_t complexMask = 0u;
 		uint16_t flourishMask = 0u;
+		uint16_t palmMuteMask = 0u;
 		std::array<uint8_t, 16> laneStyles{}; // 0=None, 1=Straight, 2=Complex, 3=ChordShift, 4=LeadFlourish
+		std::array<uint8_t, 16> midiNotes{};  // 0 = unpitched step fallback, >0 = exact MIDI note recorded
 		uint8_t straightHits = 0u;
 		uint8_t complexHits = 0u;
 		uint8_t chordShiftHits = 0u;
@@ -46,8 +59,12 @@ namespace music {
 			mix(static_cast<uint32_t>(accentMask));
 			mix(static_cast<uint32_t>(complexMask));
 			mix(static_cast<uint32_t>(flourishMask));
+			mix(static_cast<uint32_t>(palmMuteMask));
 			for (uint8_t s : laneStyles) {
 				mix(static_cast<uint32_t>(s));
+			}
+			for (uint8_t n : midiNotes) {
+				mix(static_cast<uint32_t>(n));
 			}
 			mix(static_cast<uint32_t>(straightHits));
 			mix(static_cast<uint32_t>(complexHits));
@@ -88,6 +105,20 @@ namespace music {
 			}
 			valid = true;
 			RecomputeHash();
+		}
+
+		void RecordNote(uint8_t step16, uint8_t midiNote, BuildLaneStyle style, bool accented, bool palmMute) noexcept {
+			const uint8_t s = static_cast<uint8_t>(step16 & 15u);
+			const uint16_t bit = static_cast<uint16_t>(1u << s);
+			if (midiNote > 0u) {
+				midiNotes[s] = ClampMidiNote(midiNote);
+			}
+			if (palmMute) {
+				palmMuteMask = static_cast<uint16_t>(palmMuteMask | bit);
+			} else {
+				palmMuteMask = static_cast<uint16_t>(palmMuteMask & static_cast<uint16_t>(~bit));
+			}
+			RecordStep(s, style, accented);
 		}
 
 		uint8_t ActiveStepCount() const noexcept {
@@ -152,17 +183,61 @@ namespace music {
 		bool usedCustomRiff = false;
 	};
 
+	struct BuildGateNote {
+		float beatOffset = 0.0f;
+		uint8_t midiNote = 60u;
+		uint8_t velocity = 100u;
+		bool palmMute = false;
+	};
+
+	struct BuildGateOption {
+		GateGroupRole role = GateGroupRole::QuarterAnchor;
+		BuildLaneStyle style = BuildLaneStyle::Straight;
+		std::array<BuildGateNote, 4> notes{};
+		uint8_t noteCount = 1u;
+	};
+
+	struct BuildBarPlan {
+		std::array<BuildGateOption, 2> lanes{};
+		uint8_t laneCount = 2u;
+	};
+
+	struct SoloNoteEvent {
+		float beatOffset = 0.0f;
+		uint8_t midiNote = 60u;
+		float durationBeats = 0.5f;
+		bool isSustainedClimax = false;
+		bool accent = false;
+	};
+
+	struct SoloPhrase {
+		std::array<SoloNoteEvent, 32> notes{};
+		uint8_t count = 0u;
+		float totalBeats = 32.0f;
+	};
+
 	static_assert(std::is_trivially_copyable_v<SectionRoleRules>,
 				  "SectionRoleRules must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<GenreTheoryRules>,
 				  "GenreTheoryRules must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<ComposedArrangement>,
 				  "ComposedArrangement must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<BuildGateNote>,
+				  "BuildGateNote must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<BuildGateOption>,
+				  "BuildGateOption must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<BuildBarPlan>,
+				  "BuildBarPlan must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<SoloNoteEvent>,
+				  "SoloNoteEvent must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<SoloPhrase>,
+				  "SoloPhrase must be trivially copyable");
 
 	// Deterministic, zero-allocation music-theory improvisation engine.
 	class TheoryComposer {
 	public:
 		static const GenreTheoryRules& RulesFor(GenreId genre) noexcept;
+		static const char* GateRoleLabel(GateGroupRole role) noexcept;
 
 		// Returns true when chordRelativeDegree is a chord tone (root=0, 3rd=2, 5th=4, or 7th=6).
 		static bool IsChordToneOffset(int8_t chordRelativeDegree, GenreId genre) noexcept;
@@ -173,6 +248,18 @@ namespace music {
 													uint32_t seed,
 													uint8_t energyTier,
 													const RecordedRiffPattern* customRiff = nullptr) noexcept;
+
+		static BuildBarPlan GenerateBuildBar(GenreId genre,
+											 Key key,
+											 const ChordProgression& prog,
+											 uint8_t barIndex,
+											 uint8_t totalBars,
+											 uint32_t seed) noexcept;
+
+		static SoloPhrase GenerateSoloPhrase(GenreId genre,
+											 Key key,
+											 const ChordProgression& prog,
+											 uint32_t seed) noexcept;
 	};
 
 } // namespace music

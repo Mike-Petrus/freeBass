@@ -89,7 +89,12 @@ namespace game {
 		const music::GenrePack& pack = music::GetGenrePack(genre);
 		activeKey_ = pack.defaultKey;
 		bpm_ = pack.bpm;
-		chordDegree_ = pack.Section(music::SongSection::MainGroove).progression.DegreeAt(0);
+		const music::ChordProgression& prog = pack.Section(music::SongSection::MainGroove).progression;
+		chordDegree_ = prog.DegreeAt(0);
+		specialSystem_.SetMusicContext(activeKey_, prog);
+		if (playMode_ == ArenaPlayMode::LockInBuild) {
+			riffBuilder_.BeginBuild(activeGenre_, activeKey_, prog, activeBuildTargetWalls_, isEvolutionBridge_, rngState_ ^ 0x47u);
+		}
 
 		breakdownRoundActive_ = false;
 		progression_.inBreakdown = false;
@@ -504,7 +509,9 @@ namespace game {
 		nextBuildWallStep_ = (hasStepBaseline_ ? lastGlobalStep_ : fallbackStepCounter_) + 8ull;
 		relockRingPendingAfterBreakdown_ = false;
 		lastUnlockLockedCustomRiff_ = false;
-		riffBuilder_.BeginBuild(activeGenre_, activeBuildTargetWalls_, false);
+		const music::ChordProgression& lockProg = music::GetGenrePack(activeGenre_).Section(SongSectionForTrack(progression_.trackSection)).progression;
+		riffBuilder_.BeginBuild(activeGenre_, activeKey_, lockProg, activeBuildTargetWalls_, false, rngState_ ^ static_cast<uint32_t>(evolutionCount_ + 1) * 131u);
+		specialSystem_.SetMusicContext(activeKey_, lockProg);
 		dashTimer_ = 0.0f;
 		playerVx_ = 0.0f;
 		playerVy_ = 0.0f;
@@ -544,7 +551,9 @@ namespace game {
 		nextBuildWallStep_ = (hasStepBaseline_ ? lastGlobalStep_ : fallbackStepCounter_) + 6ull;
 		relockRingPendingAfterBreakdown_ = false;
 		lastUnlockLockedCustomRiff_ = false;
-		riffBuilder_.BeginBuild(activeGenre_, activeBuildTargetWalls_, true);
+		const music::ChordProgression& bridgeProg = music::GetGenrePack(activeGenre_).Section(SongSectionForTrack(progression_.trackSection)).progression;
+		riffBuilder_.BeginBuild(activeGenre_, activeKey_, bridgeProg, activeBuildTargetWalls_, true, rngState_ ^ static_cast<uint32_t>(evolutionCount_ + 1) * 257u);
+		specialSystem_.SetMusicContext(activeKey_, bridgeProg);
 		dashTimer_ = 0.0f;
 		playerVx_ = 0.0f;
 		playerVy_ = 0.0f;
@@ -755,6 +764,11 @@ namespace game {
 				w.passedLaneIndex = -1;
 				w.laneCount = 0;
 				w.lanes.fill(BuildWallLane{});
+				w.laneMidiNotes.fill(0u);
+				w.laneVelocities.fill(110u);
+				w.lanePalmMute.fill(false);
+				w.laneRoles.fill(music::GateGroupRole::QuarterAnchor);
+				w.noteBeatOffset = 0.0f;
 
 				auto addLane = [&](int slot, BuildGateLaneKind kind, float hw) {
 					if (slot < 0 || slot > 2 || w.laneCount >= 3) {
@@ -816,6 +830,13 @@ namespace game {
 				w.passedCleanly = false;
 				w.passedLaneIndex = -1;
 				w.lanes.fill(BuildWallLane{});
+				w.laneMidiNotes.fill(0u);
+				w.laneVelocities.fill(110u);
+				w.lanePalmMute.fill(false);
+				w.laneRoles.fill(resolvedLaneKind == BuildGateLaneKind::LeadFlourish
+					? music::GateGroupRole::LeadFlourish
+					: (resolvedLaneKind == BuildGateLaneKind::Complex ? music::GateGroupRole::TripletGallop : music::GateGroupRole::QuarterAnchor));
+				w.noteBeatOffset = 0.0f;
 				w.laneCount = 1;
 				w.lanes[0] = BuildWallLane{
 					centerX,
@@ -964,7 +985,9 @@ namespace game {
 		vfx.SetPalette(DefaultPaletteForGenre(activeGenre_));
 		vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
 		lastUnlockLockedCustomRiff_ = false;
-		riffBuilder_.BeginBuild(activeGenre_, activeBuildTargetWalls_, false);
+		const music::ChordProgression& lockProg = music::GetGenrePack(activeGenre_).Section(SongSectionForTrack(progression_.trackSection)).progression;
+		riffBuilder_.BeginBuild(activeGenre_, activeKey_, lockProg, activeBuildTargetWalls_, false, rngState_ ^ static_cast<uint32_t>(evolutionCount_ + 1) * 131u);
+		specialSystem_.SetMusicContext(activeKey_, lockProg);
 		SyncAudioLayer();
 		audio_.EnterLockInBuild(false);
 	}
@@ -1438,6 +1461,32 @@ namespace game {
 		const float baseY = kSpawnY + 0.4f;
 		SpawnBuildGateWallImmediate(wallNumber, baseY, plan.safeSlot, plan.complexSlot, plan.extraSlot, plan.extraKind);
 
+		for (int i = static_cast<int>(buildWalls_.size()) - 1; i >= 0; --i) {
+			BuildGateWall& dw = buildWalls_[static_cast<size_t>(i)];
+			if (dw.active && dw.wallKind == BuildWallKind::FullDownbeat && dw.wallNumber == wallNumber && !dw.resolved) {
+				for (int l = 0; l < dw.laneCount && l < 3; ++l) {
+					const BuildGateLaneKind lk = dw.lanes[static_cast<size_t>(l)].kind;
+					if (lk == BuildGateLaneKind::Safe) {
+						dw.laneMidiNotes[static_cast<size_t>(l)] = plan.safeMidiNote;
+						dw.laneVelocities[static_cast<size_t>(l)] = plan.safeVelocity;
+						dw.lanePalmMute[static_cast<size_t>(l)] = plan.safePalmMute;
+						dw.laneRoles[static_cast<size_t>(l)] = plan.safeRole;
+					} else if (lk == BuildGateLaneKind::Complex) {
+						dw.laneMidiNotes[static_cast<size_t>(l)] = plan.complexMidiNote;
+						dw.laneVelocities[static_cast<size_t>(l)] = plan.complexVelocity;
+						dw.lanePalmMute[static_cast<size_t>(l)] = plan.complexPalmMute;
+						dw.laneRoles[static_cast<size_t>(l)] = plan.complexRole;
+					} else {
+						dw.laneMidiNotes[static_cast<size_t>(l)] = plan.extraMidiNote;
+						dw.laneVelocities[static_cast<size_t>(l)] = plan.extraVelocity;
+						dw.lanePalmMute[static_cast<size_t>(l)] = plan.extraPalmMute;
+						dw.laneRoles[static_cast<size_t>(l)] = plan.extraRole;
+					}
+				}
+				break;
+			}
+		}
+
 		if (plan.subGateCount > 0) {
 			const float scrollSpeed = ComputeScrollSpeed(bpm_);
 			const float beatSec = static_cast<float>(60.0 / std::clamp(bpm_, 40.0, 240.0));
@@ -1458,6 +1507,17 @@ namespace game {
 											 sg.kind,
 											 sg.clusterIndex,
 											 sg.clusterTotal);
+				for (int j = static_cast<int>(buildWalls_.size()) - 1; j >= 0; --j) {
+					BuildGateWall& sw = buildWalls_[static_cast<size_t>(j)];
+					if (sw.active && sw.wallKind != BuildWallKind::FullDownbeat && sw.wallNumber == wallNumber && sw.laneMidiNotes[0] == 0u) {
+						sw.noteBeatOffset = sg.beatOffset;
+						sw.laneMidiNotes[0] = sg.midiNote;
+						sw.laneVelocities[0] = sg.velocity;
+						sw.lanePalmMute[0] = sg.palmMute;
+						sw.laneRoles[0] = sg.role;
+						break;
+					}
+				}
 			}
 		}
 	}
@@ -1990,6 +2050,8 @@ namespace game {
 		{
 			SpecialFrameEvents spEvents{};
 			if (input.specialPressed && isFreeFlightNow) {
+				const music::ChordProgression& activeProg = music::GetGenrePack(activeGenre_).Section(SongSectionForTrack(progression_.trackSection)).progression;
+				specialSystem_.SetMusicContext(activeKey_, activeProg);
 				specialSystem_.TryActivate(activeGenre_,
 										   effectiveBpm,
 										   telemetry.bar,
@@ -2325,8 +2387,17 @@ namespace game {
 								const BuildGateLaneKind recKind = isFlourishSub
 									? BuildGateLaneKind::LeadFlourish
 									: (isComplexSub ? BuildGateLaneKind::Complex : BuildGateLaneKind::Safe);
-								riffBuilder_.RecordGateChoice(w.wallNumber, w.subdivisionIndex, recKind, onBeat);
-								audio_.TriggerBuildRhythmHit(style, w.subdivisionIndex);
+								const uint8_t noteMidi = w.laneMidiNotes[0];
+								const music::GateGroupRole noteRole = w.laneRoles[0];
+								const bool notePalm = w.lanePalmMute[0];
+								const uint8_t noteVel = w.laneVelocities[0];
+								if (noteMidi > 0u) {
+									riffBuilder_.RecordGateNote(w.wallNumber, w.noteBeatOffset, noteMidi, recKind, notePalm, onBeat);
+									audio_.TriggerBuildNote(noteMidi, noteRole, notePalm, noteVel);
+								} else {
+									riffBuilder_.RecordGateChoice(w.wallNumber, w.subdivisionIndex, recKind, onBeat);
+									audio_.TriggerBuildRhythmHit(style, w.subdivisionIndex);
+								}
 								++buildRhythmHits_;
 
 								const int sideBit = (isComplexSub || isFlourishSub) ? 1 : 0;
@@ -2365,7 +2436,15 @@ namespace game {
 							}
 							lastBuildLaneSlot_ = lane.laneSlot;
 							lastSubGateSide_ = (lane.kind == BuildGateLaneKind::Complex || lane.kind == BuildGateLaneKind::LeadFlourish) ? 1 : 0;
-							riffBuilder_.RecordGateChoice(w.wallNumber, 0u, lane.kind, onBeat);
+							const uint8_t laneMidi = w.laneMidiNotes[static_cast<size_t>(hitLaneIdx)];
+							const music::GateGroupRole laneRole = w.laneRoles[static_cast<size_t>(hitLaneIdx)];
+							const bool lanePalm = w.lanePalmMute[static_cast<size_t>(hitLaneIdx)];
+							const uint8_t laneVel = w.laneVelocities[static_cast<size_t>(hitLaneIdx)];
+							if (laneMidi > 0u) {
+								riffBuilder_.RecordGateNote(w.wallNumber, 0.0f, laneMidi, lane.kind, lanePalm, onBeat);
+							} else {
+								riffBuilder_.RecordGateChoice(w.wallNumber, 0u, lane.kind, onBeat);
+							}
 
 							music::BuildLaneStyle style = music::BuildLaneStyle::Straight;
 							int baseScore = 50;
@@ -2397,7 +2476,11 @@ namespace game {
 							progression_.AddScore(totalBase);
 							AdvanceProgression(progPts, 10.0f, vfx);
 							AwardOnBeatBonus(telemetry.beatPhase, totalBase, playerX_, playerY_, vfx);
-							audio_.TriggerBuildRhythmHit(style, 0u);
+							if (laneMidi > 0u) {
+								audio_.TriggerBuildNote(laneMidi, laneRole, lanePalm, laneVel);
+							} else {
+								audio_.TriggerBuildRhythmHit(style, 0u);
+							}
 							audio_.CommitBuildGate(style, laneSwitched);
 
 							vfx.Particles().SpawnBurst(lane.centerX, playerY_, 38, 2.5f, 11.0f, 0.50f, laneCol, 2, 2.8f);
@@ -4310,19 +4393,21 @@ namespace game {
 					DrawLineClippedRect(fb, gx1, sy - armH, gx1, sy + armH, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, brCol, true);
 					DrawDiamond2D(fb, static_cast<int>(gx0), static_cast<int>(sy), isFlourishSub ? 5 : 3, brCol, true);
 					DrawDiamond2D(fb, static_cast<int>(gx1), static_cast<int>(sy), isFlourishSub ? 5 : 3, brCol, true);
+					const char* roleLbl = (w.laneMidiNotes[0] > 0u)
+						? music::TheoryComposer::GateRoleLabel(w.laneRoles[0])
+						: (isFlourishSub ? "FLOURISH" : (isComplexSub ? "TRIPLET" : "PULSE"));
 					if (isCompactCluster) {
-						std::array<char, 16> cBuf{};
+						std::array<char, 20> cBuf{};
 						if (w.clusterIndex == 0u) {
-							std::snprintf(cBuf.data(), cBuf.size(), "TRIPLET 1/%u", static_cast<unsigned>(w.clusterTotal));
+							std::snprintf(cBuf.data(), cBuf.size(), "%s 1/%u", roleLbl, static_cast<unsigned>(w.clusterTotal));
 						} else {
 							std::snprintf(cBuf.data(), cBuf.size(), "%u/%u", static_cast<unsigned>(w.clusterIndex + 1u), static_cast<unsigned>(w.clusterTotal));
 						}
 						const int subW = MeasurePixelTextWidth(cBuf.data(), 1);
 						DrawPixelTextShadowed(fb, static_cast<int>(0.5f * (gx0 + gx1)) - subW / 2, static_cast<int>(sy) - 11, cBuf.data(), 1, subCol, true);
 					} else {
-						const char* subTag = isFlourishSub ? "FLOURISH" : (isComplexSub ? "TRIPLET" : "PULSE");
-						const int subW = MeasurePixelTextWidth(subTag, 1);
-						DrawPixelTextShadowed(fb, static_cast<int>(0.5f * (gx0 + gx1)) - subW / 2, static_cast<int>(sy) - 14, subTag, 1, subCol, true);
+						const int subW = MeasurePixelTextWidth(roleLbl, 1);
+						DrawPixelTextShadowed(fb, static_cast<int>(0.5f * (gx0 + gx1)) - subW / 2, static_cast<int>(sy) - 14, roleLbl, 1, subCol, true);
 					}
 				}
 				continue;
@@ -4350,7 +4435,9 @@ namespace game {
 					sg.x1 = std::clamp(gR.x, sg.x0 + 12.0f, sx1 - 6.0f);
 					if (gl.kind == BuildGateLaneKind::Complex) {
 						sg.col = 0xFFD850FFu;
-						sg.tag = "COMPLEX";
+						sg.tag = (w.laneMidiNotes[static_cast<size_t>(i)] > 0u)
+							? music::TheoryComposer::GateRoleLabel(w.laneRoles[static_cast<size_t>(i)])
+							: "COMPLEX";
 					} else if (gl.kind == BuildGateLaneKind::ChordShift) {
 						sg.col = 0xB858FFFFu;
 						sg.tag = "CHORD";
@@ -4360,7 +4447,9 @@ namespace game {
 						sg.tag = "FLOURISH";
 					} else {
 						sg.col = 0x38E8FFFFu;
-						sg.tag = "SAFE";
+						sg.tag = (w.laneMidiNotes[static_cast<size_t>(i)] > 0u)
+							? music::TheoryComposer::GateRoleLabel(w.laneRoles[static_cast<size_t>(i)])
+							: "SAFE";
 					}
 					gaps[static_cast<size_t>(gapCount++)] = sg;
 				}

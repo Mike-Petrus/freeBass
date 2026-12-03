@@ -55,7 +55,8 @@ namespace audio {
 		CommitRecordedRiff,
 		TriggerLeadFlourishGate,
 		SetGenreSpecialActive,
-		TriggerSoloRibbonNote
+		TriggerSoloRibbonNote,
+		TriggerBuildNote
 	};
 
 	struct AudioCommand {
@@ -68,6 +69,7 @@ namespace audio {
 		uint8_t stepCount = 0;
 		music::GridDivision division = music::GridDivision::Sixteenth;
 		music::BuildLaneStyle buildStyle = music::BuildLaneStyle::Straight;
+		music::GateGroupRole gateRole = music::GateGroupRole::QuarterAnchor;
 		music::Key key{};
 		music::RecordedRiffPattern recordedRiff{};
 		int intValue = 0;
@@ -164,7 +166,10 @@ namespace audio {
 
 		// Phase 7B Genre Specials & Solo Note Ribbon Hooks (lock-free, breakdown-safe)
 		void SetGenreSpecialActive(bool active, music::GenreId genre) noexcept;
-		void TriggerSoloRibbonNote(uint8_t noteIndex, bool hit) noexcept;
+		void TriggerSoloRibbonNote(uint8_t noteIndex, bool hit, uint8_t midiNote = 0u, bool isSustainedClimax = false) noexcept;
+
+		// Phase 8 Theory-Driven Build Note Trigger (lock-free, breakdown-safe)
+		void TriggerBuildNote(uint8_t midiNote, music::GateGroupRole role, bool palmMute, uint8_t velocity = 112u) noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,
 								  uint8_t midiNote,

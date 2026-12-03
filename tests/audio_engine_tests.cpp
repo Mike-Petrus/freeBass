@@ -1,6 +1,7 @@
 #include "audio_engine/audio_engine.h"
 #include "audio_engine/dsp_synth.h"
 #include "audio_engine/fft.h"
+#include "audio_engine/guitar_amp.h"
 #include "audio_engine/spsc_queue.h"
 #include "audio_engine/telemetry.h"
 #include "music_core/music_core.h"
@@ -1698,6 +1699,107 @@ namespace {
 		}
 	}
 
+	void TestPhase8GuitarAmpCabIrAndBuildNotes(int& failures) {
+		// 1. GuitarCabIR 64-tap 4x12 FIR cuts harsh high-frequency fizz above 5 kHz relative to 1.8 kHz passband
+		{
+			audio::GuitarAmp amp{};
+			amp.Init(44100.0f);
+
+			auto measureCabRms = [&](float freqHz) -> double {
+				amp.Reset();
+				constexpr int kFrames = 2048;
+				double sumSq = 0.0;
+				for (int i = 0; i < kFrames; ++i) {
+					const float x = 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * freqHz * static_cast<float>(i) / 44100.0f);
+					float outL = 0.0f;
+					float outR = 0.0f;
+					amp.ProcessCabOnly(x, x, outL, outR);
+					CHECK(std::isfinite(outL) && std::isfinite(outR));
+					if (i >= 128) {
+						sumSq += static_cast<double>(outL * outL);
+					}
+				}
+				return std::sqrt(sumSq / static_cast<double>(kFrames - 128));
+			};
+
+			const double rms1800 = measureCabRms(1800.0f);
+			const double rms6500 = measureCabRms(6500.0f);
+			CHECK(rms1800 > 0.25);
+			CHECK(rms6500 < rms1800 * 0.15);
+		}
+
+		// 2. GuitarAmp::ProcessStereo produces finite, bounded [-1.0, 1.0] stereo output with genuine L != R double-tracking width
+		{
+			audio::GuitarAmp amp{};
+			amp.Init(44100.0f);
+			amp.TriggerPickTransient(true, 1.0f);
+
+			double diffSq = 0.0;
+			double sumSq = 0.0;
+			for (int i = 0; i < 2048; ++i) {
+				const float t = static_cast<float>(i) / 44100.0f;
+				const float sig = 0.45f * std::sin(2.0f * std::numbers::pi_v<float> * 146.83f * t) * std::exp(-t / 0.08f);
+				float outL = 0.0f;
+				float outR = 0.0f;
+				amp.ProcessStereo(sig, sig, 4.4f, true, std::exp(-t / 0.04f), 0.25f, ((i & 1) == 0 ? 0.1f : -0.1f), outL, outR);
+				CHECK(std::isfinite(outL) && std::isfinite(outR));
+				CHECK(outL >= -1.0f && outL <= 1.0f);
+				CHECK(outR >= -1.0f && outR <= 1.0f);
+				const float d = outL - outR;
+				const float s = outL + outR;
+				diffSq += static_cast<double>(d * d);
+				sumSq += static_cast<double>(s * s);
+			}
+			const double diffRms = std::sqrt(diffSq / 2048.0);
+			const double sumRms = std::sqrt(sumSq / 2048.0);
+			CHECK(sumRms > 0.05);
+			CHECK(diffRms > sumRms * 0.15);
+		}
+
+		// 3. AudioEngine::TriggerBuildNote across all 5 genres & roles + TriggerSoloRibbonNote with explicit MIDI & climax
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+		for (music::GenreId g : {
+				music::GenreId::DarkTechno,
+				music::GenreId::MelodicHouse,
+				music::GenreId::Dubstep,
+				music::GenreId::GrooveMetal,
+				music::GenreId::SymphonicMetal }) {
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(g);
+			engine->SetIntensityLayer(3u);
+			engine->SetPlaying(true);
+			engine->EnterLockInBuild(false);
+
+			const std::array<music::GateGroupRole, 4> roles = {
+				music::GateGroupRole::ChugCluster,
+				music::GateGroupRole::HeavyChord,
+				music::GateGroupRole::WobbleBurst,
+				music::GateGroupRole::LeadFlourish
+			};
+			double sumSq = 0.0;
+			for (size_t rIdx = 0; rIdx < roles.size(); ++rIdx) {
+				engine->TriggerBuildNote(static_cast<uint8_t>(45u + rIdx * 5u), roles[rIdx], rIdx == 0u, 116u);
+				for (int c = 0; c < 12; ++c) {
+					engine->RenderChunk(buf.data(), kChunkFrames);
+					for (float s : buf) {
+						CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+						sumSq += static_cast<double>(s * s);
+					}
+				}
+			}
+			CHECK(std::sqrt(sumSq / static_cast<double>(4u * 12u * kChunkFrames * 2u)) > 0.01);
+
+			engine->TriggerSoloRibbonNote(0u, true, 74u, true);
+			for (int c = 0; c < 12; ++c) {
+				engine->RenderChunk(buf.data(), kChunkFrames);
+				for (float s : buf) {
+					CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+				}
+			}
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1724,6 +1826,7 @@ int main() {
 	TestPhase6CMetalGuitarAndPowerAccentSanity(failures);
 	TestPhase7APhraseBoundaryTransitionsAndCustomRiff(failures);
 	TestPhase7BGenreSpecialsAndSoloRibbon(failures);
+	TestPhase8GuitarAmpCabIrAndBuildNotes(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

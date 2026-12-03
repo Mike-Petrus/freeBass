@@ -401,6 +401,9 @@ namespace audio {
 		drumTransientDuckDecayCoeff_ = ExpDecayCoeff(0.018f, sampleRate_);
 		kickTransientCarveDecayCoeff_ = ExpDecayCoeff(0.030f, sampleRate_);
 		snareTransientDuckDecayCoeff_ = ExpDecayCoeff(0.016f, sampleRate_);
+		rhythmMidCarveAttackCoeff_ = 1.0f - ExpDecayCoeff(0.006f, sampleRate_);
+		rhythmMidCarveReleaseCoeff_ = 1.0f - ExpDecayCoeff(0.080f, sampleRate_);
+		guitarAmp_.Init(sampleRate_);
 		railDropImpactDecayCoeff_ = ExpDecayCoeff(0.090f, sampleRate_);
 		spotlightAttackCoeff_ = 1.0f - ExpDecayCoeff(0.018f, sampleRate_);
 		spotlightReleaseCoeff_ = 1.0f - ExpDecayCoeff(0.300f, sampleRate_);
@@ -465,6 +468,8 @@ namespace audio {
 		drumTransientDuckEnv_ = 0.0f;
 		kickTransientCarveEnv_ = 0.0f;
 		snareTransientDuckEnv_ = 0.0f;
+		rhythmMidCarveEnv_ = 0.0f;
+		guitarAmp_.Reset();
 		fgDuckEnv_ = 0.0f;
 		fgDuckDepth_ = 0.52f;
 		fgDuckDecayCoeff_ = ExpDecayCoeff(0.09f, sampleRate_);
@@ -1005,6 +1010,9 @@ namespace audio {
 		bass_.velocity = velNorm;
 		bass_.palmMute = palmMute;
 		bass_.wobbleRate = wobbleRate;
+		if (profile_.bassMode == BassSynthMode::MetalGuitarRiff) {
+			guitarAmp_.TriggerPickTransient(palmMute, velNorm);
+		}
 		if (accent) {
 			bass_.accent = std::max(0.65f, std::clamp((static_cast<float>(velocity) - 85.0f) / 42.0f, 0.0f, 1.0f));
 		} else {
@@ -1859,37 +1867,24 @@ namespace audio {
 		const float preSigL = (preHighL + 0.46f * bodyBandL) * bass_.ampEnv;
 		const float preSigR = (rightRaw + 0.46f * bodyBandR) * bass_.ampEnv;
 
-		// Smooth soft-knee asymmetric tanh tube overdrive (zero harsh digital fizz)
-		const float softPreL = preSigL / (1.0f + 0.35f * std::abs(preSigL));
-		const float softPreR = preSigR / (1.0f + 0.35f * std::abs(preSigR));
-		const float drive = profile_.guitarDrive * (bass_.palmMute ? 0.90f : 1.06f) * (1.0f + 0.16f * bass_.accent);
-		const float bias = 0.11f;
-		const float biasOff = std::tanh(drive * bias);
-		const float stage1L = std::tanh(drive * (softPreL + bias)) - biasOff;
-		const float stage1R = std::tanh(drive * (softPreR + bias)) - biasOff;
-		const float stage2L = std::tanh(1.30f * stage1L);
-		const float stage2R = std::tanh(1.30f * stage1R);
-
-		// 4x12 Cabinet bandpass shaping (~125 Hz .. ~2.85 kHz)
-		float dummyLow = 0.0f;
-		float dummyBand = 0.0f;
-		float hpL = 0.0f;
-		float hpR = 0.0f;
-		bass_.cabHpfL.Process(stage2L, dummyLow, dummyBand, hpL);
-		bass_.cabHpfR.Process(stage2R, dummyLow, dummyBand, hpR);
-
+		// Dual-stage tube overdrive, palm-mute chug physics, hard-panned ~11ms double-tracking,
+		// 64-tap 4x12 Cab IR, ~110Hz HPF, and ~2.0kHz dynamic mid-pocket carve
+		const float drive = profile_.guitarDrive * (bass_.palmMute ? 0.92f : 1.06f) * (1.0f + 0.16f * bass_.accent);
 		float cabOutL = 0.0f;
 		float cabOutR = 0.0f;
-		float dummyHigh = 0.0f;
-		bass_.cabLpfL.Process(hpL, cabOutL, dummyBand, dummyHigh);
-		bass_.cabLpfR.Process(hpR, cabOutR, dummyBand, dummyHigh);
-
-		// Subtle sub-anchor (dedicated MetalBassVoice carries the full electric bass octave below)
-		const float bassGuitarSub = std::sin(kTwoPi * bass_.subPhase) * bass_.ampEnv * (bass_.palmMute ? 0.05f : 0.07f);
+		guitarAmp_.ProcessStereo(preSigL,
+								 preSigR,
+								 drive,
+								 bass_.palmMute,
+								 bass_.filterEnv,
+								 rhythmMidCarveEnv_,
+								 NextNoise(),
+								 cabOutL,
+								 cabOutR);
 
 		const float gain = bass_.velocity * profile_.guitarLevel;
-		outL = std::tanh((cabOutL * 0.86f + bassGuitarSub) * 1.02f) * gain;
-		outR = std::tanh((cabOutR * 0.86f + bassGuitarSub) * 1.02f) * gain;
+		outL = std::tanh(cabOutL * 1.04f) * gain;
+		outR = std::tanh(cabOutR * 1.04f) * gain;
 	}
 
 	float DspSynth::RenderMetalBass(bool updateFilterCoeffs) noexcept {
@@ -1955,6 +1950,7 @@ namespace audio {
 								   float& outR,
 								   float& outSendL,
 								   float& outSendR) noexcept {
+		(void)updateFilterCoeffs;
 		outL = 0.0f;
 		outR = 0.0f;
 		outSendL = 0.0f;
@@ -2015,44 +2011,15 @@ namespace audio {
 		const float subHarm = std::sin(kTwoPi * metalLead_.subPhase);
 		const float pickupSig = 0.58f * saw + 0.34f * narrowPulse + 0.14f * subHarm + pluckTransient;
 
-		if (updateFilterCoeffs) {
-			metalLead_.midPreFilter.SetParams(980.0f, 0.38f, sampleRate_);
-			metalLead_.bodyFilter.SetParams(380.0f, 0.36f, sampleRate_);
-			metalLead_.cabHpf.SetParams(140.0f, 0.32f, sampleRate_);
-			metalLead_.cabLpf.SetParams(2800.0f, 0.24f, sampleRate_);
-		}
+		// Route centered singing lead through dedicated brighter lead preamp stage + 4x12 Cab IR
+		constexpr float kLeadDrive = 3.7f;
+		float cabLeadL = 0.0f;
+		float cabLeadR = 0.0f;
+		guitarAmp_.ProcessLead(pickupSig * metalLead_.ampEnv, kLeadDrive, cabLeadL, cabLeadR);
 
-		// Warm low-mid body (~380 Hz) + gentle mid presence -> smooth soft-knee tube overdrive
-		float midL = 0.0f;
-		float midB = 0.0f;
-		float midH = 0.0f;
-		metalLead_.midPreFilter.Process(pickupSig, midL, midB, midH);
-		float bodyL = 0.0f;
-		float bodyB = 0.0f;
-		float bodyH = 0.0f;
-		metalLead_.bodyFilter.Process(pickupSig, bodyL, bodyB, bodyH);
-		const float preBoosted = (pickupSig + 0.42f * bodyB + 0.48f * midB) * metalLead_.ampEnv;
-		const float softPre = preBoosted / (1.0f + 0.32f * std::abs(preBoosted));
-
-		constexpr float kLeadDrive = 3.6f;
-		constexpr float kLeadBias = 0.10f;
-		const float biasOff = std::tanh(kLeadDrive * kLeadBias);
-		const float stage1 = std::tanh(kLeadDrive * (softPre + kLeadBias)) - biasOff;
-		const float stage2 = std::tanh(1.35f * stage1);
-
-		// 2-pole guitar cabinet filter (~140 Hz HPF + ~2.8 kHz LPF)
-		float dummyLow = 0.0f;
-		float dummyBand = 0.0f;
-		float hpOut = 0.0f;
-		metalLead_.cabHpf.Process(stage2, dummyLow, dummyBand, hpOut);
-		float cabOut = 0.0f;
-		float dummyHigh = 0.0f;
-		metalLead_.cabLpf.Process(hpOut, cabOut, dummyBand, dummyHigh);
-
-		const float gain = metalLead_.velocity * profile_.polyLeadLevel * 0.98f;
-		const float mono = std::tanh(cabOut * 1.02f) * gain;
-		outL = mono * 0.94f;
-		outR = mono * 1.04f;
+		const float gain = metalLead_.velocity * profile_.polyLeadLevel * 1.02f;
+		outL = std::tanh(cabLeadL * 1.04f) * gain;
+		outR = std::tanh(cabLeadR * 1.04f) * gain;
 		const float sendAmt = std::max(profile_.delaySendLead, 0.30f);
 		outSendL = outL * sendAmt;
 		outSendR = outR * sendAmt;
@@ -2731,7 +2698,7 @@ namespace audio {
 			metalLeadSendL += pinchSendL * pinchScale;
 			metalLeadSendR += pinchSendR * pinchScale;
 
-			// Sampled TSF Electric Guitar -> Warm Tube Amp + Tight Cabinet EQ (140 Hz / 360 Hz body / 2.75 kHz cab LPF)
+			// Sampled TSF Electric Guitar -> Dedicated Lead Preamp + 4x12 Cab IR
 			float extGtrL = 0.0f;
 			float extGtrR = 0.0f;
 			if (hasExternalGuitar) {
@@ -2739,35 +2706,13 @@ namespace audio {
 				const float inR = externalGuitarStereo[i * 2u + 1u] * externalGuitarGain;
 				const float gtrMono = 0.5f * (inL + inR);
 
-				float bLow = 0.0f;
-				float bBand = 0.0f;
-				float bHigh = 0.0f;
-				extGtrBiteFilter_.Process(gtrMono, bLow, bBand, bHigh);
-				float bodyLow = 0.0f;
-				float bodyBand = 0.0f;
-				float bodyHigh = 0.0f;
-				extGtrBodyFilter_.Process(gtrMono, bodyLow, bodyBand, bodyHigh);
-				const float preBoost = gtrMono + 0.45f * bodyBand + 0.38f * bBand;
-				const float softPre = preBoost / (1.0f + 0.32f * std::abs(preBoost));
-
-				constexpr float kExtGtrDrive = 3.4f;
-				constexpr float kExtGtrBias = 0.09f;
-				const float biasOff = std::tanh(kExtGtrDrive * kExtGtrBias);
-				const float st1 = std::tanh(kExtGtrDrive * (softPre + kExtGtrBias)) - biasOff;
-				const float st2 = std::tanh(1.30f * st1);
-
-				float dummyLow = 0.0f;
-				float dummyBand = 0.0f;
-				float hpOut = 0.0f;
-				extGtrCabHpf_.Process(st2, dummyLow, dummyBand, hpOut);
-				float cabOut = 0.0f;
-				float dummyHigh = 0.0f;
-				extGtrCabLpf_.Process(hpOut, cabOut, dummyBand, dummyHigh);
+				float extCabL = 0.0f;
+				float extCabR = 0.0f;
+				guitarAmp_.ProcessExternalLead(gtrMono, 3.4f, extCabL, extCabR);
 
 				const float gtrGain = std::max(profile_.polyLeadLevel, 0.40f) * smoothedMix_.leadGain * spotlightGains_.lead;
-				const float amped = std::tanh(cabOut * 1.04f) * gtrGain;
-				extGtrL = amped * 0.95f;
-				extGtrR = amped * 1.05f;
+				extGtrL = std::tanh(extCabL * 1.04f) * gtrGain;
+				extGtrR = std::tanh(extCabR * 1.04f) * gtrGain;
 				const float gtrSend = std::max(profile_.delaySendLead, 0.30f);
 				metalLeadSendL += extGtrL * gtrSend;
 				metalLeadSendR += extGtrR * gtrSend;
@@ -2842,6 +2787,13 @@ namespace audio {
 				delaySendL += orchDryL * 0.24f;
 				delaySendR += orchDryR * 0.24f;
 			}
+
+			// Update ~2.0 kHz rhythm guitar mid-pocket carve envelope from Lead Guitar, Strings, and Snare energy
+			const float leadPresence = std::min(1.0f, (std::abs(metalLeadL) + std::abs(metalLeadR) + std::abs(extGtrL) + std::abs(extGtrR)) * 2.2f);
+			const float orchPresence = std::min(1.0f, (std::abs(orchDryL) + std::abs(orchDryR)) * 1.4f);
+			const float carveTarget = std::clamp(snareTransientDuckEnv_ * 0.90f + leadPresence * 0.78f + orchPresence * 0.55f, 0.0f, 1.0f);
+			const float carveCoeff = (carveTarget > rhythmMidCarveEnv_) ? rhythmMidCarveAttackCoeff_ : rhythmMidCarveReleaseCoeff_;
+			rhythmMidCarveEnv_ += carveCoeff * (carveTarget - rhythmMidCarveEnv_);
 
 			if (updateCoeffs) {
 				UpdateBusFilters(layerNorm, peakPolyEnv);

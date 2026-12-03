@@ -8,33 +8,41 @@ An interactive music-reactive visualizer and twin-stick geometric arcade game wr
 
 - **Generative Multi-Genre Music Engine (`src/music_core/`):**
   - Pure C++20, zero-dependency, allocation-free theory and sequencing core (`music_core`).
-  - **5 Genre Packs:** `Dark Techno`, `Melodic House`, `Dubstep`, `Groove Metal`, and `Symphonic Metal`, each with 5 song sections, 6 combinatorial pools (`drumPool`, `bassPool`, 4-bar Call-and-Response `leadPool`, `progPool`), 4 `arpMotifs`, 3 `fills`, 3 dedicated 1-bar `bassFills`, 3 dedicated 1-bar `leadFills`, 3 `BreakdownTemplate`s, and 3 2-bar `SignatureBreak`s.
-  - **Deterministic `SongDirector`:** 12-bar `Verse -> PreHook -> Hook -> StripBack` arrangement arc, 4/8-bar automatic breathing variations, non-repeating `EvolveTrack()` mutations, key/mode modulation (`Phrygian`, `PhrygianDominant`, `HarmonicMinor`, etc.), and sample-accurate quantization (`BpmClock`).
+  - **5 Genre Packs:** `Dark Techno`, `Melodic House`, `Dubstep`, `Groove Metal`, and `Symphonic Metal`, each with 5 song sections, combinatorial 10-slot pools (`drumPool`, `bassPool`, 4-bar Call-and-Response `leadPool`, `progPool`), 4 `arpMotifs`, 3 `fills`, 3 `bassFills`, 3 `leadFills`, 3 `BreakdownTemplate`s, 6 progressive `BuildStageProfile`s, and 4 2-bar `SignatureBreak`s (including `UnisonBreak`).
+  - **Theory-Driven `TheoryComposer` & `SongDirector`:**
+    - Key- and chord-locked `ComposeVariation()` with kick-locked bass, strong-beat chord tones, and genre-authentic `leadFlourish` + `turnaroundFillDrums`.
+    - **Genre-Intelligent Build Gates (`GenerateBuildBar`):** Composes contrasting Left/Right `BuildBarPlan` lanes (`ChugCluster`, `TripletGallop`, `QuarterAnchor`, `HeavyChord`, `SyncopatedPulse`, `ArpCluster`, `WobbleBurst`, `LeadFlourish`) locked to the active key and chord progression.
+    - **Expressive Phrased Solos (`GenerateSoloPhrase`):** Composes 8-bar solos with rapid 16th/triplet bursts, deliberate `1.75–2.5` beat breathing rests, chord-tone landings, and sustained bend/vibrato climax targets.
+    - **Phrase-Locked `SongDirector`:** 12-bar `Verse -> PreHook -> Hook -> StripBack` arc, phrase-aligned transition queueing, `RecordedRiffPattern` playback (preserving exact improvised MIDI notes and palm-mute articulation), and sample-accurate quantization (`BpmClock`).
 
 - **Real-Time Lock-Free Audio Engine (`src/audio_engine/`):**
-  - Allocation-free SDL3 audio callback communicating with the main loop via a lock-free `SpscQueue` and wait-free `TripleBuffer<AudioTelemetry>` (32-band `Fft256` spectrum, kick/mid/high energy, arrangement/breakdown telemetry, and `activeSpotlightMode`).
-  - **`DspSynth` + Hybrid `TinySoundFont` Playback:** Native stereo DSP voices (punchy upper-bass & transient beater-click double-bass kick, crisp snare/tom/china percussion, `MetalBassVoice`, cabinet-filtered electric guitar chains, orchestral bus, stereo flanger/shimmer rail modulation, and ~1.5s breakdown exit resolution ramps) with optional `assets/GeneralUser-GS.sf2` hybrid SoundFont synthesis and clean offline fallback.
-  - **`SpotlightMode` Mix Override Controller:** Smooth per-bus mix ducking/boosting (`ChordCut`, `DrumFill`, `BassFill`, `GuitarLeadFill`) so player-triggered chord gates and fills cleanly cut through the arrangement.
+  - Allocation-free SDL3 audio callback communicating with the main loop via a lock-free `SpscQueue` and wait-free `TripleBuffer<AudioTelemetry>` (32-band `Fft256` spectrum, kick/mid/high energy, phrase/build/special telemetry, and `activeSpotlightMode`).
+  - **`GuitarAmp` + Embedded 64-Tap 4x12 Cab IR (`GuitarCabIR`):**
+    - Pre-computed 64-tap Blackman-windowed 4x12 cabinet FIR impulse response (`140 Hz` cabinet thump, `2.1 kHz` bite, `3.6 kHz` speaker cone notch, and steep roll-off above `4.2 kHz`).
+    - Hard-panned `~11 ms` L/R double-tracking with asymmetric tube saturation, `~8 ms` pick-scrape transients, `~122 Hz` palm-mute bridge resonance, `~110 Hz` rhythm high-pass filtering, dedicated centered lead preamp routing, and a dynamic `~2.0 kHz` mid-pocket carve triggered by snare, lead guitar, and orchestral strings.
+  - **`DspSynth` + Hybrid `TinySoundFont` Playback:** Native stereo DSP voices (double-bass kick, crisp snare/tom/china percussion, `MetalBassVoice`, FM wobble bass, orchestral bus, stereo flanger/shimmer rail modulation, and `SpotlightMode` mix override) with optional `assets/GeneralUser-GS.sf2` hybrid SoundFont synthesis and clean offline fallback.
+  - **Note-Accurate Build & Special Hooks:** Lock-free `TriggerBuildNote`, `TriggerSoloRibbonNote` (exact MIDI + sustained climax bends), `CommitRecordedRiff`, `TriggerLeadFlourishGate`, and `SetGenreSpecialActive`.
 
 - **Twin-Stick Arcade Arena & CPU Software Visualizer (`src/game/`):**
-  - Centered **3:4 arcade playfield** rendered on top of the project's software framebuffer, depth buffer, and Blinn-Phong / wireframe 3D pipeline with phosphor trails and pixel bursts.
-  - **`WingVisualizer` & 8 Color Palettes:** Quarter-resolution symmetrically mirrored procedural backdrop with 7 normal modes (`Bars`, `Blobs`, `Plasma`, `Fractal`, `Vortex`, `Moire`, `Aurora`) and 2 breakdown-exclusive modes (`Supernova`, `Hyperstorm`) plus smooth ~1.5s palette transitions.
+  - Centered **3:4 arcade playfield** rendered on top of the software framebuffer, depth buffer, and Blinn-Phong / wireframe 3D pipeline with phosphor trails and pixel bursts.
+  - **`WingVisualizer` & 8 Color Palettes:** Quarter-resolution symmetrically mirrored procedural backdrop with 7 normal modes (`Bars`, `Blobs`, `Plasma`, `Fractal`, `Vortex`, `Moire`, `Aurora`) and 2 breakdown-exclusive modes (`Supernova`, `Hyperstorm`) plus smooth palette transitions.
   - **Musical Gameplay Mechanics:**
-    - **Beat-Synced Fire & Beat-Dash** (`Space` / `RMB` / gamepad `L1`/`L2`/`Cross`) with afterimages and damage immunity windows.
-    - **Staggered Chord-Progression Slalom Gates** & **Drone Tunnels** driving real-time harmonic responses and `SpotlightMode::ChordCut`.
-    - **Gapped `PhaseSweepBarrier`s:** Cleanly weave through the open cyan portal (`CLEAN WEAVE`) or Beat-Dash directly through the solid beam (`PHASE BREAK`) for high risk/reward.
-    - **`BezierModRail` Lock-On Curves:** Glide along scrolling cubic Bezier splines driving real-time stereo flanger/shimmer modulation (`SetRailModulation`) while freely aiming/shooting hazards ahead or emergency-ejecting with Dash.
-    - **Spotlight Fill Targets & Hazards:** Shatter `HeavyJuggernaut` (`Drum` fill), `RiffFillNode` (`Bass` fill), `ArpPrism` (`GuitarLead` fill), `SweepingSentinel`, and `PulseMine` blast chains across the `1X -> 2X -> 4X -> 8X -> 20X BREAKDOWN` ladder.
+    - **Lock-In Rhythm-Build & Evolution Bridge (`RiffBuilder`):** Ride the Lock-In rail through role-labeled theory-composed gates (`CHUG`, `TRIPLET`, `ANCHOR`, `CHORD`, `PULSE`, `ARP`, `WOBBLE`, `FLOURISH`) that trigger note-accurate genre audio and record your improvised riff for Free-Flight.
+    - **Held Genre Specials (`SpecialSystem`):** Collect `SpecialCore` pickups to charge `0% -> 100%` and trigger signature 8-bar Free-Flight modes (`VELVET BRIDGE`, `SHRED SOLO`, `VIRTUOSO CADENZA`, `ACID HYPNOSIS`, `RIDDIM OVERLOAD`), including `SoloPhrase`-driven non-uniform solo note ribbons with breathing rests and glowing gold/white starburst climax orbs.
+    - **Beat-Synced Fire & Beat-Dash** (`Space` / `RMB` / gamepad `L1`/`L2`/`Cross`) with afterimages, `PhaseSweepBarrier` weaves/breaks, and damage immunity windows.
+    - **Chained `BezierModRail` Lock-On Curves:** Ride centered cubic Bezier rails driving real-time stereo flanger/shimmer modulation (`SetRailModulation`) and chain across open space via exit launches (`PERFECT CHAIN!`).
+    - **Arcade Combat & Progression:** `EnemySystem` (`SwarmDrone`, `FlankSkimmer`, `BeatTurret`), Unison Staccato Breaks, staggered Chord-Progression Slalom Gates, Drone Tunnels, Spotlight targets (`HeavyJuggernaut`, `RiffFillNode`, `ArpPrism`), `SweepingSentinel`, and `PulseMine` chains across the `1X -> 2X -> 4X -> 8X -> 12X -> 20X BREAKDOWN` ladder.
 
 ---
 
 ## Controls & Hotkeys
 
 ### Gameplay (Keyboard + Mouse)
-- `WASD`: Move craft
+- `WASD`: Move craft (lateral rail in `LockInBuild`; full 2D arena in `FreeFlight`)
 - `Mouse Cursor`: Aim
-- `Left Mouse Button`: Fire Beat-Pulse Shots (on-beat shots deal bonus damage)
-- `Space` / `Right Mouse Button`: Beat-Dash (`1.05s` cooldown; shatters `PhaseSweepBarrier`, shards, & cores, or ejects from `BezierModRail`)
+- `Left Mouse Button`: Fire Beat-Pulse Shots (Free-Flight; on-beat shots deal bonus damage)
+- `Space` / `Right Mouse Button`: Beat-Dash (`1.05s` cooldown; shatters `PhaseSweepBarrier` & cores, or launches from `BezierModRail` exit zones `t >= 0.72` into chained rails)
+- `E` / `Middle Mouse Button`: Activate Genre Special when `100%` charged (Free-Flight only)
 - `Enter` / `R`: Restart when in Game Over state
 
 ### Gameplay (SDL Gamepad / DualSense)
@@ -42,10 +50,15 @@ An interactive music-reactive visualizer and twin-stick geometric arcade game wr
 - `Right Stick`: Aim (auto-switches cleanly between Mouse and Right Stick)
 - `R2` / `R1`: Fire Beat-Pulse Shots
 - `L2` / `L1` / `Cross (South)`: Beat-Dash
+- `Triangle (North)`: Activate Genre Special when `100%` charged (Free-Flight only)
 - `Start` / `Cross (South)`: Restart when in Game Over state
 
 ### Sandbox & Synth Hotkeys
 - `G`: Cycle genres (`DARK TECHNO` -> `MELODIC HOUSE` -> `DUBSTEP` -> `GROOVE METAL` -> `SYMPHONIC METAL`)
+- `H`: Instantly charge Genre Special to `100%` in Free-Flight (playtest hotkey)
+- `L`: Enter Seamless Evolution Bridge (`BRIDGE 1/3..3/3`) or step through `LockInBuild` walls
+- `U`: Queue a bar-aligned 2-bar Unison Staccato Break
+- `J`: Spawn a chained `BezierModRail` ahead of the player in Free-Flight
 - `B`: Trigger the active genre's 8-bar Breakdown sequence (`Tension -> Drop`)
 - `N`: Queue a 2-bar Genre Signature Break
 - `V`: Cycle procedural Wing Visualizer mode
@@ -72,13 +85,13 @@ third_party/
 assets/                        # Optional GeneralUser-GS.sf2 SoundFont (ignored in git)
 src/
     ├── main.cpp               # SDL3 window, audio callback bridge, & scene loop
-    ├── music_core/            # Pure C++20 music theory, genres, patterns, clock, & SongDirector
-    ├── audio_engine/          # SDL3 stream, lock-free SPSC/TripleBuffer telemetry, DspSynth, & TSF
-    └── game/                  # Arena gameplay, VFX, WingVisualizer, ColorPalette, & Twin-Stick input
+    ├── music_core/            # Pure C++20 music theory, genres, clock, TheoryComposer, & SongDirector
+    ├── audio_engine/          # SDL3 stream, SPSC/TripleBuffer, GuitarAmp + Cab IR, DspSynth, & TSF
+    └── game/                  # ArenaGame, RiffBuilder, SpecialSystem, EnemySystem, VFX, & Twin-Stick input
 tests/
-    ├── music_core_tests.cpp   # Theory, fills, genre packs, & SongDirector determinism tests
-    ├── audio_engine_tests.cpp # SPSC/TripleBuffer, FFT, DSP synth, Metal Bass, & Spotlight mix tests
-    └── game_tests.cpp         # Progression, Bezier rail, gapped barriers, hazards, & wing VFX tests
+    ├── music_core_tests.cpp   # Theory, BuildBarPlan, SoloPhrase, genre packs, & SongDirector tests
+    ├── audio_engine_tests.cpp # SPSC/TripleBuffer, FFT, GuitarAmp/CabIR, DspSynth, & Special/Build note tests
+    └── game_tests.cpp         # Progression, RiffBuilder, SpecialSystem, Bezier rail, enemies, & VFX tests
 external/                      # linalg.h
 math/                          # Vec/Mat, color helpers, transforms, projections
 renderer/                      # Software Framebuffer, Depthbuffer, line/triangle rasterizer

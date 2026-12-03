@@ -317,8 +317,17 @@ namespace game {
 			uint8_t subdivisionIndex = 0u;
 			uint8_t clusterIndex = 0u;
 			uint8_t clusterTotal = 1u;
+			float noteBeatOffset = 0.0f;
 			bool complexSideIsRight = true;
 			std::array<BuildWallLane, 3> lanes{};
+			std::array<uint8_t, 3> laneMidiNotes{};
+			std::array<uint8_t, 3> laneVelocities{ 110u, 110u, 110u };
+			std::array<bool, 3> lanePalmMute{};
+			std::array<music::GateGroupRole, 3> laneRoles{
+				music::GateGroupRole::QuarterAnchor,
+				music::GateGroupRole::HeavyChord,
+				music::GateGroupRole::ChugCluster
+			};
 			int laneCount = 0;
 			bool resolved = false;
 			bool passedCleanly = false;
@@ -586,7 +595,7 @@ namespace game {
 		std::array<PowerUpPickup, 8> powerUps_{};
 		std::array<PhaseSweepBarrier, 4> barriers_{};
 		std::array<DashAfterimage, 12> afterimages_{};
-		std::array<BuildGateWall, 36> buildWalls_{};
+		std::array<BuildGateWall, 48> buildWalls_{};
 		ReLockEvolutionRing relockRing_{};
 		std::array<UnisonLaser, 8> unisonLasers_{};
 		std::array<UnisonMissile, 16> unisonMissiles_{};

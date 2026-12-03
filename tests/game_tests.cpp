@@ -1730,6 +1730,100 @@ namespace {
 		}
 	}
 
+	void TestPhase8TheoryRiffGatesAndSoloPhrasing(int& failures) {
+		// 1. RiffBuilder::PlanWall emits exact gate count matching BuildBarPlan across all 5 genres
+		for (music::GenreId g : {
+				music::GenreId::DarkTechno,
+				music::GenreId::MelodicHouse,
+				music::GenreId::Dubstep,
+				music::GenreId::GrooveMetal,
+				music::GenreId::SymphonicMetal }) {
+			game::RiffBuilder rb{};
+			rb.BeginBuild(g, game::kLockInInitialWalls, false);
+			for (int w = 1; w < game::kLockInInitialWalls; ++w) {
+				const game::RiffWallPlan plan = rb.PlanWall(w);
+				const int expectedSubGates = static_cast<int>(plan.barPlan.lanes[0].noteCount) +
+											 static_cast<int>(plan.barPlan.lanes[1].noteCount);
+				CHECK(plan.subGateCount == expectedSubGates);
+				for (int i = 0; i < plan.subGateCount; ++i) {
+					CHECK(plan.subGates[static_cast<size_t>(i)].active);
+					CHECK(plan.subGates[static_cast<size_t>(i)].midiNote > 0u);
+				}
+			}
+
+			// RecordGateNote stores exact MIDI note & palmMute into RecordedRiffPattern
+			rb.RecordGateNote(1, 0.5f, 45u, game::BuildGateLaneKind::Complex, true, true);
+			CHECK(rb.HasCustomRiff());
+			CHECK(rb.RecordedRiff().midiNotes[2] == 45u);
+			CHECK((rb.RecordedRiff().palmMuteMask & static_cast<uint16_t>(1u << 2)) != 0u);
+		}
+
+		// 2. ArenaGame BuildWall spawning matches RiffWallPlan sub-gate count + main wall
+		{
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(music::GenreId::GrooveMetal);
+			auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+			auto arena = std::make_unique<game::ArenaGame>(*engine);
+			arena->Reset(*vfx);
+
+			const game::RiffWallPlan firstPlan = arena->ActiveRiffBuilder().PlanWall(1);
+			game::InputState idleInput{};
+			idleInput.aimX = 0.0f;
+			idleInput.aimY = 1.0f;
+			for (int i = 0; i < 80; ++i) {
+				arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+				if (arena->ActiveBuildWallCount() > 0) {
+					break;
+				}
+			}
+			CHECK(arena->ActiveBuildWallCount() == 1 + firstPlan.subGateCount);
+		}
+
+		// 3. SpecialSystem places non-uniformly spaced orbs from SoloPhrase with >= 2 sustained climax orbs
+		{
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(music::GenreId::SymphonicMetal);
+			auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+			auto arena = std::make_unique<game::ArenaGame>(*engine);
+			arena->Reset(*vfx);
+			arena->SetActiveGenre(music::GenreId::SymphonicMetal, *vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			CHECK(arena->HandleInstantSpecialChargeHotkey(*vfx));
+
+			game::InputState spInput{};
+			spInput.aimY = 1.0f;
+			spInput.specialPressed = true;
+			arena->Update(0.016f, spInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->Special().IsActive());
+
+			const auto& orbs = arena->Special().SoloOrbs();
+			float minDy = 999.0f;
+			float maxDy = 0.0f;
+			float prevY = -999.0f;
+			int activeCount = 0;
+			int climaxCount = 0;
+			for (const game::SoloRibbonOrb& orb : orbs) {
+				if (!orb.active) {
+					continue;
+				}
+				if (activeCount > 0) {
+					const float dy = orb.y - prevY;
+					CHECK(dy > 0.05f);
+					minDy = std::min(minDy, dy);
+					maxDy = std::max(maxDy, dy);
+				}
+				if (orb.isSustainedClimax) {
+					++climaxCount;
+				}
+				prevY = orb.y;
+				++activeCount;
+			}
+			CHECK(activeCount >= 16);
+			CHECK(climaxCount >= 2);
+			CHECK(maxDy >= minDy * 2.5f);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1760,6 +1854,7 @@ int main() {
 	TestPhase6C2BezierRailHotkeyAndClearEffect(failures);
 	TestPhase7ARiffBuilderAndRailAim(failures);
 	TestPhase7BTripletsPortalsRailsAndSpecials(failures);
+	TestPhase8TheoryRiffGatesAndSoloPhrasing(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

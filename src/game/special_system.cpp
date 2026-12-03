@@ -1,6 +1,7 @@
 #include "game/special_system.h"
 
 #include "math/transform.h"
+#include "music_core/theory_composer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,12 @@ namespace game {
 		case music::GenreId::Dubstep:
 		default: return 0xC058FFFFu;
 		}
+	}
+
+	void SpecialSystem::SetMusicContext(music::Key key, const music::ChordProgression& prog) noexcept {
+		key_ = key;
+		prog_ = prog;
+		hasMusicContext_ = true;
 	}
 
 	void SpecialSystem::Reset() noexcept {
@@ -159,23 +166,61 @@ namespace game {
 	}
 
 	void SpecialSystem::SpawnSoloRibbon(music::GenreId genre, float baseScrollSpeed, double bpm) noexcept {
-		const int orbCount = (genre == music::GenreId::SymphonicMetal) ? 22 : 20;
-		const float barSec = static_cast<float>(4.0 * 60.0 / std::clamp(bpm, 40.0, 240.0));
-		const float ribbonSpanDist = baseScrollSpeed * barSec * 6.2f;
-		const float stepY = std::clamp(ribbonSpanDist / static_cast<float>(orbCount), 1.65f, 2.75f);
-		const float maxX = kArenaHalfW - 1.45f;
-		const float phaseScale = (genre == music::GenreId::SymphonicMetal) ? 0.62f : 0.54f;
+		const music::GenrePack& pack = music::GetGenrePack(genre);
+		const music::Key useKey = hasMusicContext_ ? key_ : pack.defaultKey;
+		const music::ChordProgression& useProg = hasMusicContext_
+			? prog_
+			: pack.Section(music::SongSection::MainGroove).progression;
 
-		for (int i = 0; i < orbCount && i < static_cast<int>(soloOrbs_.size()); ++i) {
+		const music::SoloPhrase phrase = music::TheoryComposer::GenerateSoloPhrase(genre, useKey, useProg, ++rngState_);
+		const float beatSec = static_cast<float>(60.0 / std::clamp(bpm, 40.0, 240.0));
+		const float distPerBeat = std::max(0.85f, baseScrollSpeed * beatSec * 0.85f);
+		const float maxX = kArenaHalfW - 1.45f;
+
+		float prevX = 0.0f;
+		float prevBeat = 0.0f;
+		int phraseDir = 1;
+		uint8_t minMidi = 127u;
+		uint8_t maxMidi = 0u;
+		for (uint8_t i = 0u; i < phrase.count; ++i) {
+			minMidi = std::min(minMidi, phrase.notes[i].midiNote);
+			maxMidi = std::max(maxMidi, phrase.notes[i].midiNote);
+		}
+		const float midiSpan = std::max(6.0f, static_cast<float>(maxMidi - minMidi));
+
+		for (uint8_t i = 0u; i < phrase.count && i < static_cast<uint8_t>(soloOrbs_.size()); ++i) {
+			const music::SoloNoteEvent& ev = phrase.notes[i];
 			SoloRibbonOrb& orb = soloOrbs_[static_cast<size_t>(i)];
-			const float wave = std::sin(static_cast<float>(i) * phaseScale);
-			orb.x = std::clamp(wave * maxX, -maxX, maxX);
-			orb.y = kArenaHalfH + 0.55f + static_cast<float>(i) * stepY;
+
+			if (i > 0u && (ev.beatOffset - prevBeat) >= 1.35f) {
+				phraseDir = -phraseDir; // Sweep cleanly to opposite corridor side across breathing rests
+			}
+			const float pitchNorm = (static_cast<float>(ev.midiNote - minMidi) / midiSpan) * 2.0f - 1.0f;
+			const float zigzag = std::sin(static_cast<float>(i) * 1.15f) * 0.52f;
+			float targetX = std::clamp((pitchNorm * 0.65f + zigzag * 0.55f) * static_cast<float>(phraseDir) * maxX, -maxX, maxX);
+			if (ev.isSustainedClimax) {
+				targetX = std::clamp(targetX * 0.65f, -maxX * 0.72f, maxX * 0.72f);
+			}
+			if (i > 0u && (ev.beatOffset - prevBeat) < 1.0f) {
+				const float maxStep = 1.65f;
+				targetX = std::clamp(targetX, prevX - maxStep, prevX + maxStep);
+			}
+
+			orb.x = std::clamp(targetX, -maxX, maxX);
+			orb.y = kArenaHalfH + 0.55f + ev.beatOffset * distPerBeat;
 			orb.spin = static_cast<float>(i) * 0.35f;
-			orb.noteIndex = static_cast<uint8_t>(i);
+			orb.beatOffset = ev.beatOffset;
+			orb.durationBeats = ev.durationBeats;
+			orb.noteIndex = i;
+			orb.midiNote = ev.midiNote;
+			orb.isSustainedClimax = ev.isSustainedClimax;
+			orb.accent = ev.accent;
 			orb.hit = false;
 			orb.missed = false;
 			orb.active = true;
+
+			prevX = orb.x;
+			prevBeat = ev.beatOffset;
 		}
 	}
 
@@ -329,15 +374,22 @@ namespace game {
 					orb.active = false;
 					++soloNotesHit_;
 					++soloStreak_;
-					audio.TriggerSoloRibbonNote(orb.noteIndex, true);
+					audio.TriggerSoloRibbonNote(orb.noteIndex, true, orb.midiNote, orb.isSustainedClimax);
 
-					outEvents.scoreAwarded += 40 + std::min(12, soloStreak_) * 15;
-					outEvents.comboAwarded += 1;
-					outEvents.progressPoints += 1;
-					outEvents.breakdownCharge += 6.0f;
+					outEvents.scoreAwarded += (orb.isSustainedClimax ? 100 : 40) + std::min(12, soloStreak_) * 15;
+					outEvents.comboAwarded += orb.isSustainedClimax ? 2 : 1;
+					outEvents.progressPoints += orb.isSustainedClimax ? 2 : 1;
+					outEvents.breakdownCharge += orb.isSustainedClimax ? 12.0f : 6.0f;
 
-					vfx.Particles().SpawnBurst(orb.x, orb.y, 26, 2.2f, 9.5f, 0.40f, ribbonCol, 2, 3.0f);
-					vfx.TriggerRailFlash(ribbonCol, 0.55f);
+					if (orb.isSustainedClimax) {
+						vfx.Particles().SpawnBurst(orb.x, orb.y, 48, 3.0f, 13.5f, 0.58f, 0xFFD850FFu, 2, 2.6f);
+						vfx.Particles().SpawnBurst(orb.x, orb.y, 28, 2.5f, 10.5f, 0.48f, 0xFFFFFFFFu, 2, 2.8f);
+						vfx.SpawnShockwave(orb.x, orb.y, 0xFFD850FFu);
+						vfx.TriggerRailFlash(0xFFF4B0FFu, 0.90f);
+					} else {
+						vfx.Particles().SpawnBurst(orb.x, orb.y, 26, 2.2f, 9.5f, 0.40f, ribbonCol, 2, 3.0f);
+						vfx.TriggerRailFlash(ribbonCol, 0.55f);
+					}
 
 					if (isSymphonic && (soloStreak_ % 4) == 0) {
 						SpawnShockwaveInternal(playerX, playerY, 5.40f, 0.55f, 0xFFD850FFu, true, true);
@@ -416,12 +468,16 @@ namespace game {
 			}
 		}
 
-		// 2. Solo Note Ribbon guideline & orbs (Guitar Hero–style stream)
+		// 2. Solo Note Ribbon guideline & orbs (Guitar Hero–style stream with phrase breathing gaps)
 		const uint32_t ribbonCol = SpecialColor(activeGenre_);
 		for (size_t i = 0; i + 1 < soloOrbs_.size(); ++i) {
 			const SoloRibbonOrb& a = soloOrbs_[i];
 			const SoloRibbonOrb& b = soloOrbs_[i + 1];
 			if (!a.active || !b.active || a.missed || b.missed) {
+				continue;
+			}
+			// Leave open space across deliberate >= 1.35-beat breathing rests
+			if ((b.beatOffset - a.beatOffset) >= 1.35f) {
 				continue;
 			}
 			if ((a.y < -kArenaHalfH - 1.0f && b.y < -kArenaHalfH - 1.0f) ||
@@ -442,6 +498,38 @@ namespace game {
 			if (!orb.active || orb.y > kArenaHalfH + 1.2f || orb.y < -kArenaHalfH - 1.2f) {
 				continue;
 			}
+			if (orb.isSustainedClimax && !orb.missed) {
+				// Larger glowing gold/white starburst orb for sustained bend + vibrato climax notes
+				const float pulse = 0.5f + 0.5f * std::sin(elapsedSeconds * 12.0f);
+				const float s = 1.62f + 0.24f * pulse + beatDecay * 0.28f;
+				const uint32_t climaxCol = LerpColor(0xFFD850FFu, 0xFFFFFFFFu, 0.35f + 0.55f * pulse);
+				const math::Mat4f model = mul(
+					math::Translate(math::Vec3f{ orb.x, orb.y, 0.0f }),
+					math::RotateZ(orb.spin * 1.4f),
+					math::RotateY(orb.spin * 0.6f),
+					math::Scale(math::Vec3f{ s, s, s }));
+				vfx.DrawWireframe(fb, vfx.HyperStarWire(), model, climaxCol, true);
+
+				math::Vec3f scr{};
+				if (vfx.Camera().WorldToScreen(math::Vec3f{ orb.x, orb.y, 0.0f }, scr)) {
+					const float haloR = 20.0f + 4.0f * pulse + beatDecay * 5.0f;
+					DrawCircle2D(fb, scr.x, scr.y, haloR, 18, 0xFFD850FFu, true);
+					DrawCircle2D(fb, scr.x, scr.y, haloR * 0.66f, 14, 0xFFFFFFFFu, true);
+					for (int r = 0; r < 8; ++r) {
+						const float a = orb.spin + static_cast<float>(r) * (kPi * 0.25f);
+						DrawLineClippedRect(fb,
+											scr.x + std::cos(a) * (haloR * 0.52f),
+											scr.y + std::sin(a) * (haloR * 0.52f),
+											scr.x + std::cos(a) * (haloR + 6.0f),
+											scr.y + std::sin(a) * (haloR + 6.0f),
+											lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2,
+											0xFFFFFFFFu,
+											true);
+					}
+				}
+				continue;
+			}
+
 			const uint32_t orbCol = orb.missed
 				? 0x552233FFu
 				: LerpColor(ribbonCol, 0xFFFFFFFFu, 0.40f + 0.45f * beatDecay);

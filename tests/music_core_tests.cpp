@@ -1213,6 +1213,97 @@ namespace {
 		CHECK(dir.ActiveBass().StepAt(3u).velocity > 0u);
 	}
 
+	void TestPhase8TheoryBuildBarsAndSoloPhrases(int& failures) {
+		using namespace music;
+
+		const std::array<GenreId, kGenreCount> genres = {
+			GenreId::DarkTechno,
+			GenreId::MelodicHouse,
+			GenreId::Dubstep,
+			GenreId::GrooveMetal,
+			GenreId::SymphonicMetal
+		};
+
+		// 1. GenerateBuildBar across all 5 genres & 6 bars: key-locked notes, role coverage,
+		//    LeadFlourish on final bar, and higher note density in Metal than MelodicHouse.
+		std::array<int, kGenreCount> totalNotesPerGenre{};
+		for (size_t gi = 0; gi < genres.size(); ++gi) {
+			const GenreId g = genres[gi];
+			const GenrePack& pack = GetGenrePack(g);
+			const ChordProgression& prog = pack.Section(SongSection::MainGroove).progression;
+			bool sawFlourishOnFinal = false;
+
+			for (uint8_t bar = 0u; bar < 6u; ++bar) {
+				const BuildBarPlan plan = TheoryComposer::GenerateBuildBar(g, pack.defaultKey, prog, bar, 6u, 0x12345678u);
+				CHECK(plan.laneCount == 2u);
+
+				for (uint8_t lane = 0u; lane < plan.laneCount; ++lane) {
+					const BuildGateOption& opt = plan.lanes[lane];
+					CHECK(opt.noteCount >= 1u && opt.noteCount <= 4u);
+					CHECK(TheoryComposer::GateRoleLabel(opt.role)[0] != '\0');
+					totalNotesPerGenre[gi] += static_cast<int>(opt.noteCount);
+
+					float prevBeat = -1.0f;
+					for (uint8_t n = 0u; n < opt.noteCount; ++n) {
+						const BuildGateNote& gn = opt.notes[n];
+						CHECK(gn.beatOffset >= 0.0f && gn.beatOffset < 4.0f);
+						CHECK(gn.beatOffset >= prevBeat);
+						CHECK(IsInScale(pack.defaultKey, gn.midiNote));
+						CHECK(gn.velocity >= 40u && gn.velocity <= 127u);
+						prevBeat = gn.beatOffset;
+					}
+
+					if (bar == 5u && opt.role == GateGroupRole::LeadFlourish) {
+						sawFlourishOnFinal = true;
+						CHECK(opt.noteCount == 1u);
+						CHECK(opt.style == BuildLaneStyle::LeadFlourish);
+					}
+				}
+			}
+			CHECK(sawFlourishOnFinal);
+		}
+
+		// Metal has denser rhythm clusters than dreamy MelodicHouse across a 6-bar build
+		const int houseNotes = totalNotesPerGenre[static_cast<size_t>(GenreId::MelodicHouse)];
+		const int grooveNotes = totalNotesPerGenre[static_cast<size_t>(GenreId::GrooveMetal)];
+		const int symphNotes = totalNotesPerGenre[static_cast<size_t>(GenreId::SymphonicMetal)];
+		CHECK(grooveNotes > houseNotes);
+		CHECK(symphNotes > houseNotes);
+
+		// 2. GenerateSoloPhrase produces non-uniform expressive phrasing (rapid bursts + breathing rests + sustained climaxes)
+		for (GenreId g : { GenreId::GrooveMetal, GenreId::SymphonicMetal }) {
+			const GenrePack& pack = GetGenrePack(g);
+			const ChordProgression& prog = pack.Section(SongSection::MainGroove).progression;
+			const SoloPhrase phrase = TheoryComposer::GenerateSoloPhrase(g, pack.defaultKey, prog, 0x99887766u);
+			CHECK(phrase.count >= 16u && phrase.count <= 28u);
+			CHECK(phrase.totalBeats >= 28.0f);
+
+			float minDelta = 999.0f;
+			float maxDelta = 0.0f;
+			int climaxCount = 0;
+			for (uint8_t i = 0u; i < phrase.count; ++i) {
+				const SoloNoteEvent& ev = phrase.notes[i];
+				CHECK(IsInScale(pack.defaultKey, ev.midiNote));
+				CHECK(ev.beatOffset >= 0.0f && ev.beatOffset < phrase.totalBeats);
+				CHECK(ev.durationBeats > 0.1f);
+				if (ev.isSustainedClimax) {
+					++climaxCount;
+					CHECK(ev.durationBeats >= 1.5f);
+				}
+				if (i > 0u) {
+					const float dt = ev.beatOffset - phrase.notes[i - 1u].beatOffset;
+					CHECK(dt > 0.15f);
+					minDelta = std::min(minDelta, dt);
+					maxDelta = std::max(maxDelta, dt);
+				}
+			}
+			CHECK(minDelta <= 0.55f);
+			CHECK(maxDelta >= 1.40f);
+			CHECK(maxDelta >= minDelta * 3.0f);
+			CHECK(climaxCount >= 2);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1226,6 +1317,7 @@ int main() {
 	TestGenreLibrary(failures);
 	TestSongDirector(failures);
 	TestTheoryComposerAndPhraseTransitions(failures);
+	TestPhase8TheoryBuildBarsAndSoloPhrases(failures);
 
 	if (failures == 0) {
 		std::cout << "music_core_tests: all checks passed.\n";

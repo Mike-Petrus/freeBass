@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio_engine/guitar_amp.h"
 #include "audio_engine/telemetry.h"
 #include "music_core/chords.h"
 #include "music_core/genre_library.h"
@@ -526,6 +527,10 @@ namespace audio {
 		float kickTransientCarveDecayCoeff_ = 0.999f;
 		float snareTransientDuckEnv_ = 0.0f;
 		float snareTransientDuckDecayCoeff_ = 0.999f;
+		float rhythmMidCarveEnv_ = 0.0f;
+		float rhythmMidCarveAttackCoeff_ = 0.01f;
+		float rhythmMidCarveReleaseCoeff_ = 0.999f;
+		GuitarAmp guitarAmp_{};
 
 		float fgDuckEnv_ = 0.0f;
 		float fgDuckDepth_ = 0.52f;

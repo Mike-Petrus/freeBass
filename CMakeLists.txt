@@ -46,6 +46,7 @@ add_executable(audio_engine_tests
 	tests/audio_engine_tests.cpp
 	src/audio_engine/audio_engine.cpp
 	src/audio_engine/dsp_synth.cpp
+	src/audio_engine/guitar_amp.cpp
 	src/audio_engine/tsf_impl.cpp
 )
 target_link_libraries(audio_engine_tests PRIVATE music_core SDL3::SDL3)
@@ -66,6 +67,7 @@ add_executable(game_tests
 	src/game/wing_visualizer.cpp
 	src/audio_engine/audio_engine.cpp
 	src/audio_engine/dsp_synth.cpp
+	src/audio_engine/guitar_amp.cpp
 	src/audio_engine/tsf_impl.cpp
 	renderer/draw.cpp
 	renderer/rasterizer.cpp
@@ -86,6 +88,7 @@ add_executable(freebass
 	src/main.cpp
 	src/audio_engine/audio_engine.cpp
 	src/audio_engine/dsp_synth.cpp
+	src/audio_engine/guitar_amp.cpp
 	src/audio_engine/tsf_impl.cpp
 	src/game/arena_game.cpp
 	src/game/color_palette.cpp
