@@ -156,6 +156,33 @@ namespace game {
 			return m;
 		}
 
+		WireMesh CreateHyperStarWire() {
+			WireMesh m;
+			// 8-point pulsing star wireframe: 16 equatorial alternating outer/inner vertices + 2 Z-apexes (18 total <= 64)
+			constexpr int kPoints = 8;
+			constexpr float kOuterR = 0.56f;
+			constexpr float kInnerR = 0.24f;
+			for (int i = 0; i < kPoints * 2; ++i) {
+				const float angle = static_cast<float>(i) * (kPi / static_cast<float>(kPoints));
+				const float r = ((i & 1) == 0) ? kOuterR : kInnerR;
+				m.vertices.push_back(math::Vec3f{ std::cos(angle) * r, std::sin(angle) * r, 0.0f });
+			}
+			const int frontApex = 16;
+			const int backApex = 17;
+			m.vertices.push_back(math::Vec3f{ 0.0f, 0.0f, 0.26f });
+			m.vertices.push_back(math::Vec3f{ 0.0f, 0.0f, -0.26f });
+
+			for (int i = 0; i < kPoints * 2; ++i) {
+				const int next = (i + 1) % (kPoints * 2);
+				m.edges.push_back({ i, next });
+				if ((i & 1) == 0) {
+					m.edges.push_back({ frontApex, i });
+					m.edges.push_back({ backApex, i });
+				}
+			}
+			return m;
+		}
+
 		WireMesh CreateOctahedronWire() {
 			WireMesh m;
 			m.vertices = {
@@ -313,6 +340,44 @@ namespace game {
 				{ 0, 8 }, { 8, 4 }, { 4, 6 }, { 6, 1 },
 				{ 0, 2 }, { 2, 1 }, { 2, 7 }, { 2, 8 },
 				{ 7, 1 }, { 8, 1 }, { 3, 2 }, { 4, 2 }
+			};
+			return m;
+		}
+
+		WireMesh CreateDroneChevronWire() {
+			WireMesh m;
+			// Crisp wireframe diamond/chevron drone pointing +Y
+			m.vertices = {
+				{  0.0f,   0.46f,  0.0f },  // 0: Nose
+				{  0.38f, -0.22f,  0.0f },  // 1: Right wingtip
+				{  0.0f,  -0.06f,  0.18f }, // 2: Center dorsal notch
+				{ -0.38f, -0.22f,  0.0f },  // 3: Left wingtip
+				{  0.0f,  -0.38f, -0.10f }  // 4: Rear tail vertex
+			};
+			m.edges = {
+				{ 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 },
+				{ 0, 2 }, { 1, 4 }, { 3, 4 }, { 2, 4 }
+			};
+			return m;
+		}
+
+		WireMesh CreateFlankSkimmerWire() {
+			WireMesh m;
+			// Fast angular twin-wing raider silhouette pointing +Y
+			m.vertices = {
+				{  0.0f,   0.62f,  0.0f },  // 0: Spear nose
+				{  0.22f,  0.10f,  0.0f },  // 1: Right shoulder
+				{ -0.22f,  0.10f,  0.0f },  // 2: Left shoulder
+				{  0.76f, -0.34f,  0.06f }, // 3: Right swept wingtip
+				{ -0.76f, -0.34f,  0.06f }, // 4: Left swept wingtip
+				{  0.34f, -0.46f, -0.06f }, // 5: Right twin blade tail
+				{ -0.34f, -0.46f, -0.06f }, // 6: Left twin blade tail
+				{  0.0f,  -0.22f,  0.22f }  // 7: Cockpit crest
+			};
+			m.edges = {
+				{ 0, 1 }, { 1, 3 }, { 3, 5 }, { 5, 1 },
+				{ 0, 2 }, { 2, 4 }, { 4, 6 }, { 6, 2 },
+				{ 0, 7 }, { 7, 1 }, { 7, 2 }, { 7, 5 }, { 7, 6 }
 			};
 			return m;
 		}
@@ -881,6 +946,7 @@ namespace game {
 		: camera_(screenWidth, screenHeight),
 		  wings_(screenWidth, screenHeight, camera_.ComputeLaneRect()),
 		  diamondWire_(CreateDiamondWire()),
+		  hyperStarWire_(CreateHyperStarWire()),
 		  octahedronWire_(CreateOctahedronWire()),
 		  spikedOctahedronWire_(CreateSpikedOctahedronWire()),
 		  pylonWire_(CreatePylonWire()),
@@ -889,6 +955,8 @@ namespace game {
 		  playerWire_(CreatePlayerWire()),
 		  armorPlateWire_(CreateArmorPlateWire()),
 		  sentinelWire_(CreateSentinelWire()),
+		  droneChevronWire_(CreateDroneChevronWire()),
+		  flankSkimmerWire_(CreateFlankSkimmerWire()),
 		  playerSolidMesh_(CreatePlayerCraftMesh()),
 		  coreCubeMesh_(CreateCube()),
 		  coreOctahedronMesh_(CreateOctahedronMesh()) {
@@ -1144,6 +1212,25 @@ namespace game {
 		const float maxRingW = static_cast<float>(lane.width) * 0.48f;
 		const float maxRingH = static_cast<float>(lane.height) * 0.46f;
 
+		// 2B. Subtle Horizontal Beat Horizon Wave across the 3:4 playfield (low-alpha peripheral pulse)
+		{
+			float beatWrapped = telemetry.beatPhase - std::floor(telemetry.beatPhase);
+			if (beatWrapped < 0.0f) {
+				beatWrapped += 1.0f;
+			}
+			const float quarterPunch = std::pow(1.0f - std::clamp(beatWrapped, 0.0f, 1.0f), 5.0f);
+			if (quarterPunch > 0.03f) {
+				const float minX = static_cast<float>(lane.left + 3);
+				const float maxX = static_cast<float>(lane.right - 3);
+				const uint32_t horizonCore = ScaleColor(cpal.primaryRail, 0.24f * quarterPunch);
+				const uint32_t horizonHalo = ScaleColor(cpal.secondaryGlow, 0.12f * quarterPunch);
+				DrawLineClippedRect(fb, minX, laneCy, maxX, laneCy, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, horizonCore, true);
+				const float waveOffset = beatWrapped * 68.0f;
+				DrawLineClippedRect(fb, minX, laneCy - waveOffset, maxX, laneCy - waveOffset, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, horizonHalo, true);
+				DrawLineClippedRect(fb, minX, laneCy + waveOffset, maxX, laneCy + waveOffset, lane.left + 2, lane.top + 2, lane.right - 2, lane.bottom - 2, horizonHalo, true);
+			}
+		}
+
 		// Converging Warp Rings during BreakdownTension (pulling inward toward center)
 		for (const ConvergingRing& cr : convergingRings_) {
 			if (!cr.active) {
@@ -1298,6 +1385,13 @@ namespace game {
 			DrawLineClipped(fb, prevRx, prevRy, nrx, ny, railCol, true);
 			DrawLineClipped(fb, prevRx + 1.0f, prevRy, nrx + 1.0f, ny, railGlowCol, true);
 
+			// Subtle outer-rail kick glow on every downbeat
+			if (kickSig > 0.05f) {
+				const uint32_t kickOuterCol = ScaleColor(cpal.primaryRail, 0.26f * kickSig);
+				DrawLineClipped(fb, prevLx - 4.0f, prevRy, nlx - 4.0f, ny, kickOuterCol, true);
+				DrawLineClipped(fb, prevRx + 4.0f, prevRy, nrx + 4.0f, ny, kickOuterCol, true);
+			}
+
 			if (isDrop) {
 				const uint32_t outerCol = ScaleColor(pal.secondary, 0.55f + 0.45f * kickSig);
 				DrawLineClipped(fb, prevLx - 5.0f, prevRy, nlx - 5.0f, ny, outerCol, true);
@@ -1330,17 +1424,19 @@ namespace game {
 
 	void VfxRenderer::RenderBeatMetronome(Framebuffer& fb,
 										  const audio::AudioTelemetry& telemetry,
-										  float beatDiamondFlash) const noexcept {
+										  float beatDiamondFlash,
+										  float playerWorldY) const noexcept {
 		const LaneRect lane = camera_.ComputeLaneRect();
 		const ColorPalette cpal = CurrentColorPalette();
 		const float phase = telemetry.beatPhase - std::floor(telemetry.beatPhase);
 		const float wrapped = (phase < 0.0f) ? (phase + 1.0f) : phase;
 		const float remaining = 1.0f - std::clamp(wrapped, 0.0f, 1.0f);
+		const float quarterPunch = std::pow(1.0f - std::clamp(wrapped, 0.0f, 1.0f), 4.0f);
 		const float downbeatGlow = std::max(
 			std::clamp(beatDiamondFlash, 0.0f, 1.0f),
 			std::pow(1.0f - std::min(wrapped, 1.0f - wrapped) * 2.0f, 3.0f));
 
-		// Bottom-margin converging beat bar + central Beat Diamond
+		// Secondary indicator: Bottom-margin converging beat bar + central Beat Diamond
 		const int laneCx = (lane.left + lane.right) / 2;
 		const int metY = lane.bottom - 40;
 		const int trackHalfW = std::max(40, lane.width / 2 - 36);
@@ -1369,19 +1465,42 @@ namespace game {
 			DrawDiamond2D(fb, laneCx, metY, std::max(2, diamondR - 3), 0xFFFFFFFFu, true);
 		}
 
-		// Subtle twin vertical rail ticks converging toward corridor midpoint on both 3:4 rails
+		// Primary peripheral cue: Eye-Level Side Rail Notches (at player Y band and mid-lane) pulsing inward on quarter beats
 		const float laneCy = 0.5f * static_cast<float>(lane.top + lane.bottom);
+		float eyeY = laneCy;
+		math::Vec3f playerBandScr{};
+		if (camera_.WorldToScreen(math::Vec3f{ 0.0f, playerWorldY, 0.0f }, playerBandScr)) {
+			eyeY = std::clamp(playerBandScr.y, static_cast<float>(lane.top + 42), static_cast<float>(lane.bottom - 58));
+		}
+
+		const uint32_t notchCol = LerpColor(cpal.primaryRail, 0xFFF4B0FFu, 0.35f + 0.65f * quarterPunch);
+		const uint32_t notchGlow = ScaleColor(notchCol, 0.52f);
+		const float eyeLen = 9.0f + quarterPunch * 18.0f;
+		const float midLen = 6.0f + quarterPunch * 12.0f;
+
 		const float railHalfSpan = static_cast<float>(lane.height) * 0.38f;
 		const float railTickDy = remaining * railHalfSpan;
 		const uint32_t railTickCol = ScaleColor(tickCol, 0.65f);
 		for (int side : { -1, 1 }) {
 			const float rx = static_cast<float>((side < 0) ? lane.left : lane.right);
-			const float dir = static_cast<float>(side);
+			const float inward = (side < 0) ? 1.0f : -1.0f;
 			const float topY = laneCy - railTickDy;
 			const float botY = laneCy + railTickDy;
-			DrawLineClipped(fb, rx, topY, rx + dir * 7.0f, topY, railTickCol, true);
-			DrawLineClipped(fb, rx, botY, rx + dir * 7.0f, botY, railTickCol, true);
-			DrawLineClipped(fb, rx, laneCy, rx + dir * (5.0f + downbeatGlow * 4.0f), laneCy, diamondCol, true);
+			DrawLineClipped(fb, rx, topY, rx - inward * 6.0f, topY, railTickCol, true);
+			DrawLineClipped(fb, rx, botY, rx - inward * 6.0f, botY, railTickCol, true);
+
+			// Mid-lane inward notch
+			DrawLineClipped(fb, rx, laneCy, rx + inward * midLen, laneCy, notchCol, true);
+			DrawLineClipped(fb, rx, laneCy - 1.0f, rx + inward * (midLen * 0.72f), laneCy - 1.0f, notchGlow, true);
+			DrawLineClipped(fb, rx, laneCy + 1.0f, rx + inward * (midLen * 0.72f), laneCy + 1.0f, notchGlow, true);
+
+			// Player eye-level inward notch (with diamond tip on beat punch)
+			DrawLineClipped(fb, rx, eyeY, rx + inward * eyeLen, eyeY, notchCol, true);
+			DrawLineClipped(fb, rx, eyeY - 1.0f, rx + inward * (eyeLen * 0.78f), eyeY - 1.0f, notchGlow, true);
+			DrawLineClipped(fb, rx, eyeY + 1.0f, rx + inward * (eyeLen * 0.78f), eyeY + 1.0f, notchGlow, true);
+			if (quarterPunch > 0.30f) {
+				DrawDiamond2D(fb, static_cast<int>(std::lround(rx + inward * eyeLen)), static_cast<int>(std::lround(eyeY)), 3, 0xFFF4B0FFu, true);
+			}
 		}
 	}
 

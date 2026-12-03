@@ -1421,6 +1421,75 @@ namespace {
 		}
 	}
 
+	void TestPhase6CMetalGuitarAndPowerAccentSanity(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		// 1. Verify GrooveMetal & SymphonicMetal rhythm chugs, lead guitar, and Heavy Octave/Fifth Power Accent
+		//    produce finite, bounded [-1.0, 1.0] stereo output with warm cabinet roll-off above ~3 kHz.
+		for (music::GenreId mg : { music::GenreId::GrooveMetal, music::GenreId::SymphonicMetal }) {
+			audio::DspSynth synth(44100);
+			synth.ApplyGenreProfile(mg);
+			synth.SetIntensityLayer(4u, true);
+
+			// Rhythm chug + open chord + lead + power accent
+			synth.NoteOnBassEx(38u, 118u, true, true, music::WobbleRate::None);
+			synth.NoteOnLeadEx(62u, 112u, true);
+			synth.TriggerPinchHarmonic(62u, 120u, 0.20f);
+
+			double totalSumSq = 0.0;
+			double highDiffSumSq = 0.0; // Simple 1st-order high-pass proxy emphasizing high-frequency fizz
+			float prevMono = 0.0f;
+
+			for (int c = 0; c < 40; ++c) {
+				if (c == 16) {
+					synth.NoteOnBassEx(38u, 120u, true, false, music::WobbleRate::None);
+				}
+				synth.Render(buf.data(), kChunkFrames);
+				for (uint32_t i = 0; i < kChunkFrames; ++i) {
+					const float l = buf[i * 2u];
+					const float r = buf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f);
+					CHECK(r >= -1.0f && r <= 1.0f);
+					const float mono = 0.5f * (l + r);
+					totalSumSq += static_cast<double>(mono * mono);
+					const float diff = mono - prevMono;
+					highDiffSumSq += static_cast<double>(diff * diff);
+					prevMono = mono;
+				}
+			}
+
+			const double rms = std::sqrt(totalSumSq / static_cast<double>(40u * kChunkFrames));
+			const double diffRms = std::sqrt(highDiffSumSq / static_cast<double>(40u * kChunkFrames));
+			CHECK(rms > 0.02);
+			CHECK(diffRms < rms * 0.45);
+		}
+
+		// 2. External TSF guitar amp/cabinet chain renders bounded and warm
+		{
+			audio::DspSynth synth(44100);
+			synth.ApplyGenreProfile(music::GenreId::GrooveMetal);
+			synth.SetIntensityLayer(3u, true);
+			std::array<float, kChunkFrames * 2u> extGtr{};
+			for (uint32_t i = 0; i < kChunkFrames; ++i) {
+				const float phase = static_cast<float>(i) / 44100.0f;
+				const float sig = 0.30f * std::sin(2.0f * std::numbers::pi_v<float> * 293.66f * phase);
+				extGtr[i * 2u] = sig;
+				extGtr[i * 2u + 1u] = sig;
+			}
+			double sumSq = 0.0;
+			for (int c = 0; c < 12; ++c) {
+				synth.Render(buf.data(), kChunkFrames, nullptr, 0.0f, extGtr.data(), 1.0f);
+				for (float s : buf) {
+					CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+					sumSq += static_cast<double>(s * s);
+				}
+			}
+			CHECK(std::sqrt(sumSq / static_cast<double>(12u * kChunkFrames * 2u)) > 0.015);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1444,6 +1513,7 @@ int main() {
 	TestProgressiveBuildStagesAndUnisonBreaks(failures);
 	TestMasterDjRailFilterSweepAndDubstepSubIsolation(failures);
 	TestPhase6BAudioMixUnisonAndDjFilter(failures);
+	TestPhase6CMetalGuitarAndPowerAccentSanity(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

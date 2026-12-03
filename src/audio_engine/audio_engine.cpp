@@ -1724,16 +1724,21 @@ namespace audio {
 			}
 
 			if (isMetalGenre) {
-				// Ground-pounding metal breakdowns use sparse pinch-harmonic scream accents (no rapid solo shredding)
+				// Ground-pounding metal breakdowns use tight high-register Distortion Guitar / Heavy Octave-Fifth Power Accents
 				if (leadStep.velocity > 0u) {
-					const int pinchOct = 4 + static_cast<int>(leadStep.octaveOffset);
-					const music::MidiNote pinchMidi = music::DegreeToMidi(activeKey_, activeChordDegree_ + static_cast<int>(leadStep.scaleDegree), pinchOct);
-					const float pinchDurSec = std::clamp(
-						static_cast<float>(std::max<uint8_t>(1u, leadStep.gateSixteenths)) *
-							static_cast<float>(clock_.SamplesPerSixteenth()) / static_cast<float>(kSampleRate),
-						0.10f,
-						0.24f);
-					dspSynth_.TriggerPinchHarmonic(pinchMidi, leadStep.velocity, pinchDurSec);
+					const int accentOct = 4 + static_cast<int>(leadStep.octaveOffset);
+					const music::MidiNote accentMidi = music::DegreeToMidi(activeKey_, activeChordDegree_ + static_cast<int>(leadStep.scaleDegree), accentOct);
+					if (guitarSynth_ != nullptr) {
+						const uint32_t accentSamples = DurationFromSixteenths(static_cast<double>(std::max<uint8_t>(1u, leadStep.gateSixteenths)));
+						TriggerGuitarLeadNote(accentMidi, leadStep.velocity, accentSamples, false, true);
+					} else {
+						const float accentDurSec = std::clamp(
+							static_cast<float>(std::max<uint8_t>(1u, leadStep.gateSixteenths)) *
+								static_cast<float>(clock_.SamplesPerSixteenth()) / static_cast<float>(kSampleRate),
+							0.10f,
+							0.24f);
+						dspSynth_.TriggerPinchHarmonic(accentMidi, leadStep.velocity, accentDurSec);
+					}
 				}
 			} else {
 				if (arpRemainingSteps_ == 0u) {

@@ -90,12 +90,12 @@ namespace audio {
 		float wobbleGritDrive = 3.0f;
 
 		// Groove-Metal Distorted Guitar Riff Voice
-		float guitarDrive = 6.2f;
+		float guitarDrive = 4.6f;
 		float guitarCabLowHz = 125.0f;
-		float guitarCabHighHz = 3650.0f;
+		float guitarCabHighHz = 2750.0f;
 		float guitarPalmMuteDecaySec = 0.068f;
 		float guitarOpenDecaySec = 0.48f;
-		float guitarLevel = 0.64f;
+		float guitarLevel = 0.60f;
 
 		// Polyphonic Detuned Supersaw / Dark Pluck (channels 1 & 2)
 		float polyDetuneCents = 14.0f;
@@ -316,6 +316,8 @@ namespace audio {
 			SvfFilter cabLpfL{};
 			SvfFilter cabHpfR{};
 			SvfFilter cabLpfR{};
+			SvfFilter cabBodyL{};
+			SvfFilter cabBodyR{};
 		};
 
 		struct PolyVoice {
@@ -350,6 +352,7 @@ namespace audio {
 			float velocity = 1.0f;
 			bool accented = false;
 			SvfFilter midPreFilter{};
+			SvfFilter bodyFilter{};
 			SvfFilter cabHpf{};
 			SvfFilter cabLpf{};
 		};
@@ -360,11 +363,14 @@ namespace audio {
 			float ageSec = 0.0f;
 			float durationSec = 0.18f;
 			float oscPhase = 0.0f;
+			float fifthPhase = 0.0f;
+			float octPhase = 0.0f;
 			float harmPhase = 0.0f;
 			float vibratoPhase = 0.0f;
 			float env = 0.0f;
 			float velocity = 1.0f;
 			SvfFilter screamBpFilter{};
+			SvfFilter bodyFilter{};
 			SvfFilter cabHpf{};
 			SvfFilter cabLpf{};
 		};
@@ -495,6 +501,7 @@ namespace audio {
 		SvfFilter orchPresenceL_{};
 		SvfFilter orchPresenceR_{};
 		SvfFilter extGtrBiteFilter_{};
+		SvfFilter extGtrBodyFilter_{};
 		SvfFilter extGtrCabHpf_{};
 		SvfFilter extGtrCabLpf_{};
 		SvfFilter extBassGrowlFilter_{};

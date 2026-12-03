@@ -67,18 +67,42 @@ namespace game {
 
 	// Track Evolution & Multiplier Ladder rules
 	inline constexpr int kGatesForEvolution = 3;
+	inline constexpr int kMaxMultiplierTier = 5;
 	inline constexpr int kBreakdownMultiplier = 20;
 	inline constexpr uint8_t kTrackSectionCount = 4u;
 	inline constexpr float kBreakdownChargeTarget = 100.0f;
-	inline constexpr std::array<int, 4> kMultiplierTiers = { 1, 2, 4, 8 };
-	inline constexpr std::array<int, 4> kMultiplierStepThresholds = { 6, 10, 14, 0 };
+	inline constexpr float kBreakdownReadyInitialBuffer = 55.0f;
+	inline constexpr float kComboDecayGraceSec = 2.5f;
+	inline constexpr float kTierDrainRateUnitsPerSec = 4.2f;
+	inline constexpr float kBreakdownChargeDrainPerSec = 22.0f;
+	inline constexpr std::array<int, 6> kMultiplierTiers = { 1, 2, 4, 8, 12, 20 };
+	inline constexpr std::array<int, 6> kMultiplierStepThresholds = { 12, 16, 20, 24, 28, 0 };
 
-	// Pure C++ progression & scoring state machine for the 1x->2x->4x->8x->20x Breakdown loop.
+	// Multi-tier orb scoring
+	inline constexpr int kBaseOrbPoints = 10;
+
+	enum class OrbTier : uint8_t {
+		Standard = 0,
+		GoldPrism = 1,
+		HyperStar = 2
+	};
+
+	constexpr int ComputeOrbBasePoints(OrbTier tier) noexcept {
+		switch (tier) {
+		case OrbTier::GoldPrism: return kBaseOrbPoints * 3;
+		case OrbTier::HyperStar: return kBaseOrbPoints * 6;
+		case OrbTier::Standard:
+		default: return kBaseOrbPoints;
+		}
+	}
+
+	// Pure C++ progression & scoring state machine for the 1x->2x->4x->8x->12x->20x Breakdown loop.
 	struct TrackProgressionState {
 		int64_t score = 0;
-		int multiplierTier = 0; // 0..3 -> 1x, 2x, 4x, 8x
-		int tierProgress = 0;
-		float breakdownCharge = 0.0f; // [0, 100] unlocked at 8x
+		int multiplierTier = 0; // 0..5 -> 1x, 2x, 4x, 8x, 12x, 20x
+		float tierProgress = 0.0f;
+		float breakdownCharge = 0.0f; // [0, 100] stability buffer unlocked at 20x
+		float inactivityTimer = 0.0f;
 		bool inBreakdown = false;
 		int consecutiveGates = 0;
 		uint8_t trackSection = 0;
@@ -87,38 +111,47 @@ namespace game {
 		void Reset() noexcept {
 			score = 0;
 			multiplierTier = 0;
-			tierProgress = 0;
+			tierProgress = 0.0f;
 			breakdownCharge = 0.0f;
+			inactivityTimer = 0.0f;
 			inBreakdown = false;
 			consecutiveGates = 0;
 			trackSection = 0;
 			totalEvolutions = 0;
 		}
 
+		void TouchActivity() noexcept {
+			inactivityTimer = 0.0f;
+		}
+
 		int ActiveMultiplier() const noexcept {
 			if (inBreakdown) {
 				return kBreakdownMultiplier;
 			}
-			const size_t idx = static_cast<size_t>(std::clamp(multiplierTier, 0, 3));
+			const size_t idx = static_cast<size_t>(std::clamp(multiplierTier, 0, kMaxMultiplierTier));
 			return kMultiplierTiers[idx];
 		}
 
 		bool IsAtMaxLadderTier() const noexcept {
-			return !inBreakdown && multiplierTier >= 3;
+			return !inBreakdown && multiplierTier >= kMaxMultiplierTier;
+		}
+
+		bool CanSpawnBreakdownCore() const noexcept {
+			return !inBreakdown && ActiveMultiplier() >= kBreakdownMultiplier;
 		}
 
 		float TierProgressNorm() const noexcept {
 			if (inBreakdown) {
 				return 1.0f;
 			}
-			if (multiplierTier >= 3) {
+			if (multiplierTier >= kMaxMultiplierTier) {
 				return std::clamp(breakdownCharge / kBreakdownChargeTarget, 0.0f, 1.0f);
 			}
 			const int needed = kMultiplierStepThresholds[static_cast<size_t>(multiplierTier)];
 			if (needed <= 0) {
 				return 1.0f;
 			}
-			return std::clamp(static_cast<float>(tierProgress) / static_cast<float>(needed), 0.0f, 1.0f);
+			return std::clamp(tierProgress / static_cast<float>(needed), 0.0f, 1.0f);
 		}
 
 		void AddScore(int basePoints) noexcept {
@@ -128,47 +161,73 @@ namespace game {
 			score += static_cast<int64_t>(basePoints) * static_cast<int64_t>(ActiveMultiplier());
 		}
 
-		// Advances ladder progress or charges the 8x Breakdown Meter.
-		// Returns true if charging at 8x just reached 100% and triggered the 20x Breakdown.
+		// Advances ladder progress or tops up the 20x stability buffer.
+		// Never auto-starts Breakdown; returns true only on the exact transition into 20x.
 		bool AdvanceMultiplierProgress(int progressPoints, float breakdownChargeBonus = 0.0f) noexcept {
 			if (inBreakdown) {
 				return false;
 			}
-			if (multiplierTier < 3) {
-				tierProgress += std::max(0, progressPoints);
-				while (multiplierTier < 3) {
-					const int threshold = kMultiplierStepThresholds[static_cast<size_t>(multiplierTier)];
+			TouchActivity();
+			if (multiplierTier < kMaxMultiplierTier) {
+				tierProgress += static_cast<float>(std::max(0, progressPoints));
+				while (multiplierTier < kMaxMultiplierTier) {
+					const float threshold = static_cast<float>(kMultiplierStepThresholds[static_cast<size_t>(multiplierTier)]);
 					if (tierProgress < threshold) {
 						break;
 					}
 					tierProgress -= threshold;
 					++multiplierTier;
 				}
-				if (multiplierTier >= 3) {
-					tierProgress = 0;
-					breakdownCharge = std::clamp(breakdownCharge + std::max(0.0f, breakdownChargeBonus), 0.0f, kBreakdownChargeTarget);
-					if (breakdownCharge >= kBreakdownChargeTarget) {
-						StartBreakdown();
-						return true;
-					}
+				if (multiplierTier >= kMaxMultiplierTier) {
+					tierProgress = 0.0f;
+					breakdownCharge = std::clamp(kBreakdownReadyInitialBuffer + std::max(0.0f, breakdownChargeBonus), 0.0f, kBreakdownChargeTarget);
+					return true;
 				}
 				return false;
 			}
 
 			const float delta = (breakdownChargeBonus > 0.0f)
 				? breakdownChargeBonus
-				: static_cast<float>(std::max(0, progressPoints)) * 7.5f;
+				: static_cast<float>(std::max(0, progressPoints)) * 6.0f;
 			breakdownCharge = std::clamp(breakdownCharge + delta, 0.0f, kBreakdownChargeTarget);
-			if (breakdownCharge >= kBreakdownChargeTarget) {
-				StartBreakdown();
-				return true;
-			}
 			return false;
+		}
+
+		void UpdateInactivityDecay(float dt, bool decayAllowed) noexcept {
+			if (!decayAllowed || inBreakdown || dt <= 0.0f) {
+				return;
+			}
+			if (multiplierTier == 0 && tierProgress <= 0.0f && breakdownCharge <= 0.0f) {
+				return;
+			}
+			inactivityTimer += dt;
+			if (inactivityTimer <= kComboDecayGraceSec) {
+				return;
+			}
+			const float activeDt = std::min(dt, inactivityTimer - kComboDecayGraceSec);
+			if (multiplierTier >= kMaxMultiplierTier) {
+				breakdownCharge -= kBreakdownChargeDrainPerSec * activeDt;
+				if (breakdownCharge < 0.0f) {
+					const float overflowSec = -breakdownCharge / kBreakdownChargeDrainPerSec;
+					breakdownCharge = 0.0f;
+					multiplierTier = kMaxMultiplierTier - 1;
+					tierProgress = std::max(0.0f, static_cast<float>(kMultiplierStepThresholds[static_cast<size_t>(multiplierTier)]) - overflowSec * kTierDrainRateUnitsPerSec);
+				}
+			} else {
+				tierProgress -= kTierDrainRateUnitsPerSec * activeDt;
+				while (tierProgress < 0.0f && multiplierTier > 0) {
+					--multiplierTier;
+					tierProgress += static_cast<float>(kMultiplierStepThresholds[static_cast<size_t>(multiplierTier)]);
+				}
+				tierProgress = std::max(0.0f, tierProgress);
+			}
 		}
 
 		void StartBreakdown() noexcept {
 			inBreakdown = true;
+			multiplierTier = kMaxMultiplierTier;
 			breakdownCharge = kBreakdownChargeTarget;
+			inactivityTimer = 0.0f;
 		}
 
 		bool ForceTriggerBreakdown() noexcept {
@@ -185,15 +244,17 @@ namespace game {
 			}
 			inBreakdown = false;
 			multiplierTier = 0;
-			tierProgress = 0;
+			tierProgress = 0.0f;
 			breakdownCharge = 0.0f;
+			inactivityTimer = 0.0f;
 		}
 
 		void OnShieldDamage() noexcept {
 			if (!inBreakdown) {
 				multiplierTier = std::max(0, multiplierTier - 1);
-				tierProgress = 0;
+				tierProgress = 0.0f;
 				breakdownCharge = 0.0f;
+				inactivityTimer = 0.0f;
 			}
 		}
 
@@ -498,6 +559,7 @@ namespace game {
 	inline constexpr float kBezierEntryRingRadius = 1.12f;
 	inline constexpr float kBezierChainCaptureRadius = 2.85f;
 	inline constexpr float kBezierChainCaptureConeDot = 0.25f;
+	inline constexpr float kBezierLockedScrollScale = 0.35f;
 
 	inline bool CanMagneticChainCapture(BezierPoint2D shipPos,
 										BezierPoint2D travelDir,

@@ -124,40 +124,57 @@ namespace {
 		state.Reset();
 		CHECK(state.ActiveMultiplier() == 1);
 		CHECK(!state.IsAtMaxLadderTier());
+		CHECK(!state.CanSpawnBreakdownCore());
 		CHECK(!state.inBreakdown);
 
 		// Score multiplies by current tier (1x)
 		state.AddScore(10);
 		CHECK(state.score == 10);
 
-		// Climb 1x -> 2x -> 4x -> 8x via thresholds {6, 10, 14}
-		CHECK(!state.AdvanceMultiplierProgress(6));
+		// Climb 1x -> 2x -> 4x -> 8x -> 12x -> 20x via thresholds {12, 16, 20, 24, 28}
+		CHECK(!state.AdvanceMultiplierProgress(12));
 		CHECK(state.ActiveMultiplier() == 2);
+		CHECK(!state.CanSpawnBreakdownCore());
 		state.AddScore(10);
 		CHECK(state.score == 30);
 
-		CHECK(!state.AdvanceMultiplierProgress(10));
+		CHECK(!state.AdvanceMultiplierProgress(16));
 		CHECK(state.ActiveMultiplier() == 4);
+		CHECK(!state.CanSpawnBreakdownCore());
 
-		CHECK(!state.AdvanceMultiplierProgress(14));
+		CHECK(!state.AdvanceMultiplierProgress(20));
 		CHECK(state.ActiveMultiplier() == 8);
+		CHECK(!state.CanSpawnBreakdownCore());
+
+		CHECK(!state.AdvanceMultiplierProgress(24));
+		CHECK(state.ActiveMultiplier() == 12);
+		CHECK(!state.CanSpawnBreakdownCore());
+
+		// Transition into 20x returns true (20X READY prompt) without auto-starting Breakdown
+		CHECK(state.AdvanceMultiplierProgress(28));
+		CHECK(state.ActiveMultiplier() == 20);
 		CHECK(state.IsAtMaxLadderTier());
-		CHECK(Near(state.breakdownCharge, 0.0f));
+		CHECK(state.CanSpawnBreakdownCore());
+		CHECK(!state.inBreakdown);
+		CHECK(Near(state.breakdownCharge, game::kBreakdownReadyInitialBuffer));
 
-		// Charge breakdown at 8x, then verify damage drops 1 tier and clears charge
-		CHECK(!state.AdvanceMultiplierProgress(0, 45.0f));
-		CHECK(Near(state.breakdownCharge, 45.0f));
+		// Shield damage at 20x drops 1 tier to 12x and clears breakdownCharge
 		state.OnShieldDamage();
-		CHECK(state.ActiveMultiplier() == 4);
+		CHECK(state.ActiveMultiplier() == 12);
+		CHECK(!state.CanSpawnBreakdownCore());
 		CHECK(Near(state.breakdownCharge, 0.0f));
 
-		// Climb back to 8x and fill meter to 100% -> triggers 20x Breakdown
-		CHECK(!state.AdvanceMultiplierProgress(14));
-		CHECK(state.ActiveMultiplier() == 8);
-		CHECK(!state.AdvanceMultiplierProgress(0, 60.0f));
-		CHECK(state.AdvanceMultiplierProgress(0, 40.0f));
+		// Climb back to 20x -> still does NOT auto-trigger Breakdown until core shatter
+		CHECK(state.AdvanceMultiplierProgress(28));
+		CHECK(state.ActiveMultiplier() == 20);
+		CHECK(!state.inBreakdown);
+		CHECK(state.CanSpawnBreakdownCore());
+
+		// Shattering Armored Breakdown Core forces breakdown immediately and locks 20x
+		CHECK(state.ForceTriggerBreakdown());
 		CHECK(state.inBreakdown);
 		CHECK(state.ActiveMultiplier() == 20);
+		CHECK(!state.CanSpawnBreakdownCore());
 
 		const int64_t scoreBefore = state.score;
 		state.AddScore(10);
@@ -171,11 +188,6 @@ namespace {
 		CHECK(state.score == scoreBefore + 200 + 250 * 20);
 		CHECK(state.trackSection == 2u);
 		CHECK(Near(state.breakdownCharge, 0.0f));
-
-		// Shattering Armored Breakdown Core forces breakdown immediately
-		CHECK(state.ForceTriggerBreakdown());
-		CHECK(state.inBreakdown);
-		CHECK(state.ActiveMultiplier() == 20);
 	}
 
 	void TestGateStreakAndTrackEvolution(int& failures) {
@@ -325,12 +337,21 @@ namespace {
 
 		std::array<float, audio::AudioEngine::kRenderChunkFrames * 2u> stereoBuf{};
 
-		// Path A: Natural 1x -> 2x -> 4x -> 8x -> fill breakdown charge to 100% -> 20x
-		arena->GrantProgressionForTest(30, 0.0f, *vfx); // 6 + 10 + 14 = 30 -> 8x
-		CHECK(arena->ActiveMultiplier() == 8);
+		// Climb 1x -> 2x -> 4x -> 8x -> 12x -> 20x (12 + 16 + 20 + 24 + 28 = 100 pts)
+		// Reaching 20x unlocks the Armored Breakdown Core without auto-starting Breakdown
+		arena->GrantProgressionForTest(100, 0.0f, *vfx);
+		CHECK(arena->ActiveMultiplier() == 20);
 		CHECK(!arena->InBreakdown());
 
-		arena->GrantProgressionForTest(0, 100.0f, *vfx);
+		// Shattering an Armored Breakdown Core at 20x triggers Breakdown + AudioEngine Breakdown
+		arena->SpawnBreakdownCoreAt(arena->PlayerX(), arena->PlayerY(), 4);
+		CHECK(arena->ActiveBreakdownCoreCount() == 1);
+		game::InputState dashInput{};
+		dashInput.aimX = 0.0f;
+		dashInput.aimY = 1.0f;
+		dashInput.dashPressed = true;
+		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
+
 		CHECK(arena->InBreakdown());
 		CHECK(arena->ActiveMultiplier() == 20);
 		CHECK(game::IsBreakdownWingMode(vfx->CurrentWingMode()));
@@ -346,25 +367,6 @@ namespace {
 		for (int c = 0; c < 12; ++c) {
 			engine->RenderChunk(stereoBuf.data(), audio::AudioEngine::kRenderChunkFrames);
 		}
-		CHECK(engine->IsBreakdownActive());
-		CHECK(engine->ReadTelemetry().breakdownPhase == audio::kBreakdownPhaseTension);
-
-		// Path B: Shattering an Armored Breakdown Core also triggers 20x + AudioEngine Breakdown
-		engine->InitOffline(music::GenreId::DarkTechno);
-		arena->Reset(*vfx);
-		arena->EnterFreeFlightForTest(*vfx);
-		CHECK(!arena->InBreakdown());
-
-		arena->SpawnBreakdownCoreAt(arena->PlayerX(), arena->PlayerY(), 4);
-		game::InputState dashInput{};
-		dashInput.aimX = 0.0f;
-		dashInput.aimY = 1.0f;
-		dashInput.dashPressed = true;
-		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
-
-		CHECK(arena->InBreakdown());
-		CHECK(arena->ActiveMultiplier() == 20);
-		engine->RenderChunk(stereoBuf.data(), audio::AudioEngine::kRenderChunkFrames);
 		CHECK(engine->IsBreakdownActive());
 		CHECK(engine->ReadTelemetry().breakdownPhase == audio::kBreakdownPhaseTension);
 	}
@@ -886,6 +888,514 @@ namespace {
 		CHECK(onBeatScore > offBeatScore);
 	}
 
+	void TestPhase6CTransitionCleanup(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::DarkTechno);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Exiting LockInBuild into FreeFlight clears ALL remaining BuildWalls & PartialSubGates
+		arena->Reset(*vfx);
+		for (int i = 0; i < 36; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		for (int w = 1; w <= 5; ++w) {
+			arena->SpawnBuildGateWallImmediate(w, arena->PlayerY() + 0.04f, 1, 2);
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		// Leave extra sub-gates and walls floating above before resolving the 6th wall
+		arena->SpawnPartialSubGateImmediate(5, arena->PlayerY() + 2.5f, true, true, 1u);
+		arena->SpawnPartialSubGateImmediate(5, arena->PlayerY() + 3.5f, false, false, 1u);
+		arena->SpawnBuildGateWallImmediate(6, arena->PlayerY() + 0.04f, 1, 2);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::FreeFlight);
+		CHECK(arena->ActiveBuildWallCount() == 0);
+
+		// 2. Entering EvolutionBridge clears Unison pillars, missiles, barriers, enemies & bolts
+		audio::AudioTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.signatureBreakActive = 2u;
+		tel.unisonHitCounter = 0u;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		tel.unisonHitCounter = 1u;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		arena->SpawnPhaseSweepBarrierImmediate(3.0f, 0.4f, 0.0f, 1.4f);
+		arena->SpawnBeatTurretAt(0.0f, 4.0f, 4, 4.0f);
+		tel.beatPhase = 0.99f;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		tel.beatPhase = 0.02f;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		tel.beatPhase = 0.99f;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		tel.beatPhase = 0.02f;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		CHECK(arena->ActiveUnisonLaserCount() > 0);
+		CHECK(arena->ActiveUnisonMissileCount() > 0);
+		CHECK(arena->ActiveBarrierCount() > 0);
+		CHECK(arena->ActiveEnemyCount() > 0);
+		CHECK(arena->ActiveEnemyBoltCount() > 0);
+
+		arena->EnterEvolutionBridgeMode(*vfx);
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::LockInBuild);
+		CHECK(arena->ActiveUnisonLaserCount() == 0);
+		CHECK(arena->ActiveUnisonMissileCount() == 0);
+		CHECK(arena->ActiveBarrierCount() == 0);
+		CHECK(arena->ActiveEnemyCount() == 0);
+		CHECK(arena->ActiveEnemyBoltCount() == 0);
+
+		// 3. Exiting EvolutionBridge into FreeFlight leaves 0 build walls/sub-gates
+		arena->SpawnPartialSubGateImmediate(2, arena->PlayerY() + 3.0f, true, true, 1u);
+		for (int bw = 1; bw <= 3; ++bw) {
+			arena->SpawnBuildGateWallImmediate(bw, arena->PlayerY() + 0.04f, 0, 1, 2);
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::FreeFlight);
+		CHECK(arena->ActiveBuildWallCount() == 0);
+
+		// 4. Entering Breakdown clears rails, build walls, and enemies
+		arena->SpawnChainedBezierRailsImmediate(2);
+		arena->SpawnSwarmDroneAt(0.0f, 2.0f, 1);
+		CHECK(arena->ActiveRailCount() > 0);
+		CHECK(arena->ActiveEnemyCount() > 0);
+		arena->TriggerTestBreakdown(*vfx);
+		CHECK(arena->InBreakdown());
+		CHECK(arena->ActiveRailCount() == 0);
+		CHECK(arena->ActiveBuildWallCount() == 0);
+		CHECK(arena->ActiveEnemyCount() == 0);
+	}
+
+	void TestPhase6CStrictComboDecayAndBreakdownLock(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::GrooveMetal);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Passing all 6 intro LockInBuild walls awards score but NEVER advances multiplier past 1x or combo past 0
+		arena->Reset(*vfx);
+		for (int i = 0; i < 36; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		for (int w = 1; w <= 6; ++w) {
+			const int safeSlot = (w & 1) ? 1 : 0;
+			arena->SpawnBuildGateWallImmediate(w, arena->PlayerY() + 0.04f, safeSlot, 2);
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::FreeFlight);
+		CHECK(arena->Score() > 0);
+		CHECK(arena->ActiveMultiplier() == 1);
+		CHECK(arena->Combo() == 0);
+
+		// 2. Free-Flight inactivity drains combo & multiplier after 2.5s grace window
+		arena->GrantProgressionForTest(28, 0.0f, *vfx); // 12 + 16 -> 4x
+		CHECK(arena->ActiveMultiplier() == 4);
+		for (int i = 0; i < 60; ++i) { // 1.8s < 2.5s grace -> preserved
+			arena->Update(0.03f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->ActiveMultiplier() == 4);
+		for (int i = 0; i < 200; ++i) { // +6.0s inactivity -> drains cleanly down
+			arena->Update(0.03f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->ActiveMultiplier() < 4);
+
+		// 3. Decay pauses during EvolutionBridge (align on open lane slot 0 so wall 1 doesn't damage player)
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->GrantProgressionForTest(28, 0.0f, *vfx); // 4x
+		CHECK(arena->ActiveMultiplier() == 4);
+		arena->EnterEvolutionBridgeMode(*vfx);
+		game::InputState moveLeft = idleInput;
+		moveLeft.moveX = -1.0f;
+		for (int i = 0; i < 35; ++i) {
+			arena->Update(0.02f, moveLeft, engine->ReadTelemetry(), *vfx);
+			if (arena->PlayerX() <= -3.5f) {
+				break;
+			}
+		}
+		for (int i = 0; i < 150; ++i) { // 4.5s inside bridge -> must NOT drain or inflate above 4x
+			arena->Update(0.03f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->ActiveMultiplier() == 4);
+
+		// 4. Shield damage drops 1 multiplier tier & resets Breakdown charge; 20x stays locked during Breakdown
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		for (int i = 0; i < 36; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		arena->GrantProgressionForTest(48, 0.0f, *vfx); // 12 + 16 + 20 -> 8x
+		CHECK(arena->ActiveMultiplier() == 8);
+		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY(), 0.0f, 4.5f, 0.5f);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields - 1);
+		CHECK(arena->ActiveMultiplier() == 4);
+
+		// Enter Breakdown -> 20x stays locked even on non-lethal shield hit, then resets to 1x when Breakdown finishes
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		for (int i = 0; i < 36; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		arena->TriggerTestBreakdown(*vfx);
+		CHECK(arena->InBreakdown());
+		CHECK(arena->ActiveMultiplier() == 20);
+		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY(), 0.0f, 4.5f, 0.5f);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields - 1);
+		CHECK(arena->InBreakdown());
+		CHECK(arena->ActiveMultiplier() == 20);
+
+		// Survive & complete Breakdown naturally -> resets cleanly to 1x
+		for (int i = 0; i < 900; ++i) {
+			game::InputState bdInput = idleInput;
+			bdInput.fireHeld = true;
+			bdInput.dashPressed = (arena->ActiveBarrierCount() > 0);
+			arena->Update(0.02f, bdInput, engine->ReadTelemetry(), *vfx);
+			if (!arena->InBreakdown()) {
+				break;
+			}
+		}
+		CHECK(!arena->IsGameOver());
+		CHECK(!arena->InBreakdown());
+		CHECK(arena->ActiveMultiplier() == 1);
+	}
+
+	void TestPhase6CEnemySystem(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::DarkTechno);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState fireInput{};
+		fireInput.aimX = 0.0f;
+		fireInput.aimY = 1.0f;
+		fireInput.fireHeld = true;
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Spawn SwarmDrone, FlankSkimmer, BeatTurret inside bounds; shoot down & verify combo/score/bolt clear
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->SpawnSwarmDroneAt(0.0f, arena->PlayerY() + 2.2f, 1);
+		arena->SpawnFlankSkimmerAt(0.0f, arena->PlayerY() + 3.2f, 2);
+		arena->SpawnBeatTurretAt(0.0f, 4.5f, 4, 4.5f);
+		CHECK(arena->ActiveEnemyCount() == 3);
+		CHECK(arena->Enemies().AllEnemiesWithinCorridor());
+
+		// Trigger 2 quarter-note beat pulses so BeatTurret fires a plasma bolt
+		audio::AudioTelemetry tel{};
+		tel.bpm = 132.0;
+		for (int b = 0; b < 2; ++b) {
+			tel.beatPhase = 0.98f;
+			arena->Update(0.016f, idleInput, tel, *vfx);
+			tel.beatPhase = 0.02f;
+			arena->Update(0.016f, idleInput, tel, *vfx);
+		}
+		CHECK(arena->ActiveEnemyBoltCount() > 0);
+		CHECK(arena->Enemies().AllEnemiesWithinCorridor());
+
+		const int64_t scoreBefore = arena->Score();
+		for (int i = 0; i < 120; ++i) {
+			arena->Update(0.02f, fireInput, engine->ReadTelemetry(), *vfx);
+			if (arena->ActiveEnemyCount() == 0) {
+				break;
+			}
+		}
+		CHECK(arena->ActiveEnemyCount() == 0);
+		CHECK(arena->Score() > scoreBefore);
+		CHECK(arena->Combo() > 0);
+	}
+
+	void TestPhase6CFastRailPositionAndFairUnison(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::MelodicHouse);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Chained BezierModRail completes fast and leaves ship safely inside mid-to-upper lane (not bottom edge)
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->SpawnChainedBezierRailsImmediate(2);
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->IsRailLocked());
+
+		bool chainCompleted = false;
+		for (int i = 0; i < 150; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+			if (!arena->IsRailLocked() && arena->ActiveRailCount() > 0) {
+				// Completed final segment if all rails marked completed or chain finished
+			}
+			if (!arena->IsRailLocked() && arena->Score() >= 350) {
+				chainCompleted = true;
+				break;
+			}
+		}
+		CHECK(chainCompleted);
+		CHECK(arena->PlayerY() > -game::kArenaHalfH + 3.0f);
+
+		// 2. Fair Unison Break telegraphs (>=2 beats for pillars, >=40% contiguous safe corridor, >=1 beat for missiles)
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->SetEvolutionCountForTest(2);
+		audio::AudioTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.signatureBreakActive = 2u;
+		tel.unisonHitCounter = 0u;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		tel.unisonHitCounter = 1u;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+
+		CHECK(arena->ActiveUnisonLaserCount() == 2);
+		CHECK(arena->FirstActiveUnisonLaserTelegraph() >= 0.72f);
+		CHECK(arena->ComputeMaxUnisonSafeCorridorFraction() >= 0.40f);
+		CHECK(arena->ActiveUnisonMissileCount() == 4);
+		CHECK(arena->FirstActiveUnisonMissileTelegraph() >= 0.35f);
+	}
+
+	void TestPhase6C2Strict20xBreakdownCoreGate(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::DarkTechno);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		for (int i = 0; i < 36; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx); // Expire initial 0.6s invuln
+		}
+
+		// 1. ArmoredBreakdownCore MUST NOT spawn at 1x, 2x, 4x, 8x, or 12x
+		const std::array<int, 4> tierSteps = { 12, 16, 20, 24 };
+		const std::array<int, 4> expectedMults = { 2, 4, 8, 12 };
+		arena->SpawnBreakdownCoreAt(0.0f, 3.0f, 6);
+		CHECK(arena->ActiveMultiplier() == 1);
+		CHECK(arena->ActiveBreakdownCoreCount() == 0);
+		for (size_t t = 0; t < tierSteps.size(); ++t) {
+			arena->GrantProgressionForTest(tierSteps[t], 0.0f, *vfx);
+			CHECK(arena->ActiveMultiplier() == expectedMults[t]);
+			arena->SpawnBreakdownCoreAt(0.0f, 3.0f, 6);
+			CHECK(arena->ActiveBreakdownCoreCount() == 0);
+		}
+
+		// 2. Reaching 20x does NOT auto-start Breakdown, and unlocks BreakdownCore spawn
+		arena->GrantProgressionForTest(28, 0.0f, *vfx);
+		CHECK(arena->ActiveMultiplier() == 20);
+		CHECK(!arena->InBreakdown());
+		arena->SpawnBreakdownCoreAt(0.0f, 3.5f, 6);
+		CHECK(arena->ActiveBreakdownCoreCount() == 1);
+
+		// 3. Dropping below 20x via shield damage cleanly dissolves unshattered BreakdownCore
+		arena->SpawnPhaseSweepBarrierImmediate(arena->PlayerY(), 0.0f, 4.5f, 0.5f);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->ActiveMultiplier() == 12);
+		CHECK(arena->ActiveBreakdownCoreCount() == 0);
+		CHECK(!arena->InBreakdown());
+
+		// 4. Dropping below 20x via inactivity decay also dissolves unshattered BreakdownCore
+		arena->GrantProgressionForTest(28, 0.0f, *vfx);
+		CHECK(arena->ActiveMultiplier() == 20);
+		arena->SpawnBreakdownCoreAt(0.0f, 3.5f, 6);
+		CHECK(arena->ActiveBreakdownCoreCount() == 1);
+		for (int i = 0; i < 200; ++i) { // ~6s idle -> drains past 2.5s grace and 55.0 stability buffer
+			arena->Update(0.03f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->ActiveMultiplier() < 20);
+		CHECK(arena->ActiveBreakdownCoreCount() == 0);
+
+		// 5. Shattering BreakdownCore at 20x starts Breakdown, blocks extra core spawns, locks 20x across damage, and resets to 1x at end
+		arena->GrantProgressionForTest(100, 0.0f, *vfx);
+		CHECK(arena->ActiveMultiplier() == 20);
+		arena->SpawnBreakdownCoreAt(arena->PlayerX(), arena->PlayerY() + 0.1f, 4);
+		CHECK(arena->ActiveBreakdownCoreCount() == 1);
+		game::InputState dashInput = idleInput;
+		dashInput.dashPressed = true;
+		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->InBreakdown());
+		CHECK(arena->ActiveMultiplier() == 20);
+
+		arena->SpawnBreakdownCoreAt(0.0f, 3.5f, 6);
+		CHECK(arena->ActiveBreakdownCoreCount() == 0);
+
+		for (int i = 0; i < 900; ++i) {
+			game::InputState bdInput = idleInput;
+			bdInput.fireHeld = true;
+			bdInput.dashPressed = (arena->ActiveBarrierCount() > 0);
+			arena->Update(0.02f, bdInput, engine->ReadTelemetry(), *vfx);
+			if (!arena->InBreakdown()) {
+				break;
+			}
+		}
+		CHECK(!arena->InBreakdown());
+		CHECK(arena->ActiveMultiplier() == 1);
+	}
+
+	void TestPhase6C2BreakdownOrbTiers(int& failures) {
+		CHECK(game::ComputeOrbBasePoints(game::OrbTier::Standard) == 10);
+		CHECK(game::ComputeOrbBasePoints(game::OrbTier::GoldPrism) == 30);
+		CHECK(game::ComputeOrbBasePoints(game::OrbTier::HyperStar) == 60);
+
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::MelodicHouse);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Verify exact 20x score scaling on Standard (10*20=200), GoldPrism (30*20=600), and HyperStar (60*20=1200)
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->TriggerTestBreakdown(*vfx);
+		CHECK(arena->InBreakdown());
+		CHECK(arena->ActiveMultiplier() == 20);
+
+		const int64_t s0 = arena->Score();
+		arena->SpawnOrbAt(arena->PlayerX(), arena->PlayerY() + 0.05f, game::OrbTier::Standard);
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->Score() - s0 == 200);
+
+		const int64_t s1 = arena->Score();
+		arena->SpawnOrbAt(arena->PlayerX(), arena->PlayerY() + 0.05f, game::OrbTier::GoldPrism);
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->Score() - s1 == 600);
+
+		const int64_t s2 = arena->Score();
+		arena->SpawnOrbAt(arena->PlayerX(), arena->PlayerY() + 0.05f, game::OrbTier::HyperStar);
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->Score() - s2 == 1200);
+		CHECK(arena->IsHyperCalloutActive());
+
+		// 2. Natural BreakdownDrop spawns GoldPrism & HyperStar orbs
+		std::array<float, audio::AudioEngine::kRenderChunkFrames * 2u> stereoBuf{};
+		bool sawGold = false;
+		bool sawHyper = false;
+		for (int i = 0; i < 400; ++i) {
+			engine->RenderChunk(stereoBuf.data(), audio::AudioEngine::kRenderChunkFrames);
+			arena->Update(0.03f, idleInput, engine->ReadTelemetry(), *vfx);
+			if (arena->BreakdownPhase() == audio::kBreakdownPhaseDrop) {
+				if (arena->ActiveOrbCount(game::OrbTier::GoldPrism) > 0) {
+					sawGold = true;
+				}
+				if (arena->ActiveOrbCount(game::OrbTier::HyperStar) > 0) {
+					sawHyper = true;
+				}
+				if (sawGold && sawHyper) {
+					break;
+				}
+			}
+		}
+		CHECK(sawGold);
+		CHECK(sawHyper);
+
+		// 3. Normal Free-Flight never spawns GoldPrism or HyperStar orbs
+		engine->InitOffline(music::GenreId::MelodicHouse);
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		for (int i = 0; i < 160; ++i) {
+			engine->RenderChunk(stereoBuf.data(), audio::AudioEngine::kRenderChunkFrames);
+			arena->Update(0.03f, idleInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->ActiveOrbCount(game::OrbTier::GoldPrism) == 0);
+			CHECK(arena->ActiveOrbCount(game::OrbTier::HyperStar) == 0);
+		}
+	}
+
+	void TestPhase6C2BezierRailHotkeyAndClearEffect(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::DarkTechno);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// 1. Hotkey J is blocked during LockInBuild, UnisonBreak, and Breakdown
+		arena->Reset(*vfx);
+		CHECK(!arena->HandleSpawnRailHotkey(*vfx));
+
+		arena->EnterFreeFlightForTest(*vfx);
+		audio::AudioTelemetry unisonTel{};
+		unisonTel.bpm = 132.0;
+		unisonTel.signatureBreakActive = 2u;
+		arena->Update(0.016f, idleInput, unisonTel, *vfx);
+		CHECK(!arena->HandleSpawnRailHotkey(*vfx));
+
+		arena->TriggerTestBreakdown(*vfx);
+		CHECK(!arena->HandleSpawnRailHotkey(*vfx));
+
+		// 2. In FreeFlight, hotkey J immediately spawns a chained BezierModRail
+		engine->InitOffline(music::GenreId::DarkTechno);
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		CHECK(arena->HandleSpawnRailHotkey(*vfx));
+		CHECK(arena->ActiveRailCount() >= 2);
+
+		// 3. Completing Segment 1 triggers ClearingRailEffect + cascading particles and fades out cleanly
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->SpawnChainedBezierRailsImmediate(2);
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->IsRailLocked());
+		CHECK(arena->LockedRailChainIndex() == 0);
+
+		bool triggeredClearEffect = false;
+		for (int i = 0; i < 120; ++i) {
+			arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+			if (arena->LockedRailChainIndex() == 1 && arena->ActiveClearingRailEffectCount() >= 1) {
+				triggeredClearEffect = true;
+				break;
+			}
+		}
+		CHECK(triggeredClearEffect);
+		CHECK(vfx->Particles().ActiveCount() > 0);
+
+		// Finish Segment 2 as well, then wait >0.45s so all ClearingRailEffect traces fade out cleanly
+		for (int i = 0; i < 120; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+			if (!arena->IsRailLocked()) {
+				break;
+			}
+		}
+		CHECK(!arena->IsRailLocked());
+		for (int i = 0; i < 30; ++i) { // 0.60s > 0.45s fade duration
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->ActiveClearingRailEffectCount() == 0);
+
+		// 4. Frequent automatic rail cadence (~10-14 bars of Free-Flight; 132 BPM -> 1 bar = 1.818s)
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		bool autoSpawnedRail = false;
+		for (int i = 0; i < 650; ++i) { // up to 32.5s (~17.8 bars) with clamped dt=0.05s
+			arena->SetInvulnerableForTest(1.0f);
+			arena->Update(0.05f, idleInput, engine->ReadTelemetry(), *vfx);
+			if (arena->ActiveRailCount() > 0) {
+				autoSpawnedRail = true;
+				break;
+			}
+		}
+		CHECK(!arena->IsGameOver());
+		CHECK(autoSpawnedRail);
+	}
+
 } // namespace
 
 int main() {
@@ -907,6 +1417,13 @@ int main() {
 	TestHeavyJuggernautAndSweepingSentinel(failures);
 	TestLockInBuildAndRelockRing(failures);
 	TestUnisonBreakSyncAndOnBeatWindow(failures);
+	TestPhase6CTransitionCleanup(failures);
+	TestPhase6CStrictComboDecayAndBreakdownLock(failures);
+	TestPhase6CEnemySystem(failures);
+	TestPhase6CFastRailPositionAndFairUnison(failures);
+	TestPhase6C2Strict20xBreakdownCoreGate(failures);
+	TestPhase6C2BreakdownOrbTiers(failures);
+	TestPhase6C2BezierRailHotkeyAndClearEffect(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

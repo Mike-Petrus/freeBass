@@ -283,12 +283,12 @@ namespace audio {
 			p.bassGlideSec = 0.008f;
 			p.bassLevel = 0.68f;
 
-			p.guitarDrive = 6.5f;
+			p.guitarDrive = 4.6f;
 			p.guitarCabLowHz = 125.0f;
-			p.guitarCabHighHz = 3650.0f;
+			p.guitarCabHighHz = 2750.0f;
 			p.guitarPalmMuteDecaySec = 0.068f;
 			p.guitarOpenDecaySec = 0.48f;
-			p.guitarLevel = 0.66f;
+			p.guitarLevel = 0.60f;
 
 			p.polyDetuneCents = 8.0f;
 			p.polyStereoSpread = 0.65f;
@@ -335,12 +335,12 @@ namespace audio {
 			p.bassGlideSec = 0.008f;
 			p.bassLevel = 0.60f;
 
-			p.guitarDrive = 6.2f;
+			p.guitarDrive = 4.4f;
 			p.guitarCabLowHz = 135.0f;
-			p.guitarCabHighHz = 3550.0f;
+			p.guitarCabHighHz = 2700.0f;
 			p.guitarPalmMuteDecaySec = 0.066f;
 			p.guitarOpenDecaySec = 0.46f;
-			p.guitarLevel = 0.56f; // Carve room for orchestral strings/choir/brass + lead guitar
+			p.guitarLevel = 0.52f; // Carve room for orchestral strings/choir/brass + lead guitar without clipping drums
 
 			p.polyDetuneCents = 12.0f;
 			p.polyStereoSpread = 0.82f;
@@ -445,6 +445,7 @@ namespace audio {
 		orchPresenceL_.Reset();
 		orchPresenceR_.Reset();
 		extGtrBiteFilter_.Reset();
+		extGtrBodyFilter_.Reset();
 		extGtrCabHpf_.Reset();
 		extGtrCabLpf_.Reset();
 		extBassGrowlFilter_.Reset();
@@ -515,23 +516,28 @@ namespace audio {
 		bass_.formant2Filter.SetParams(1450.0f, 0.76f, sampleRate_);
 		bass_.growlHpfL.SetParams(130.0f, 0.24f, sampleRate_);
 		bass_.growlHpfR.SetParams(130.0f, 0.24f, sampleRate_);
-		bass_.cabHpfL.SetParams(profile_.guitarCabLowHz, 0.36f, sampleRate_);
-		bass_.cabLpfL.SetParams(profile_.guitarCabHighHz, 0.32f, sampleRate_);
-		bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.36f, sampleRate_);
-		bass_.cabLpfR.SetParams(profile_.guitarCabHighHz, 0.32f, sampleRate_);
-		metalLead_.midPreFilter.SetParams(1200.0f, 0.45f, sampleRate_);
-		metalLead_.cabHpf.SetParams(140.0f, 0.34f, sampleRate_);
-		metalLead_.cabLpf.SetParams(3400.0f, 0.32f, sampleRate_);
-		pinchHarmonic_.screamBpFilter.SetParams(1800.0f, 0.72f, sampleRate_);
-		pinchHarmonic_.cabHpf.SetParams(300.0f, 0.34f, sampleRate_);
-		pinchHarmonic_.cabLpf.SetParams(4600.0f, 0.30f, sampleRate_);
+		bass_.cabHpfL.SetParams(profile_.guitarCabLowHz, 0.34f, sampleRate_);
+		bass_.cabLpfL.SetParams(profile_.guitarCabHighHz, 0.24f, sampleRate_);
+		bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.34f, sampleRate_);
+		bass_.cabLpfR.SetParams(profile_.guitarCabHighHz, 0.24f, sampleRate_);
+		bass_.cabBodyL.SetParams(340.0f, 0.36f, sampleRate_);
+		bass_.cabBodyR.SetParams(340.0f, 0.36f, sampleRate_);
+		metalLead_.midPreFilter.SetParams(980.0f, 0.38f, sampleRate_);
+		metalLead_.bodyFilter.SetParams(380.0f, 0.36f, sampleRate_);
+		metalLead_.cabHpf.SetParams(140.0f, 0.32f, sampleRate_);
+		metalLead_.cabLpf.SetParams(2800.0f, 0.24f, sampleRate_);
+		pinchHarmonic_.screamBpFilter.SetParams(950.0f, 0.40f, sampleRate_);
+		pinchHarmonic_.bodyFilter.SetParams(340.0f, 0.38f, sampleRate_);
+		pinchHarmonic_.cabHpf.SetParams(135.0f, 0.32f, sampleRate_);
+		pinchHarmonic_.cabLpf.SetParams(2750.0f, 0.24f, sampleRate_);
 		orchHpfL_.SetParams(95.0f, 0.18f, sampleRate_);
 		orchHpfR_.SetParams(95.0f, 0.18f, sampleRate_);
 		orchPresenceL_.SetParams(2400.0f, 0.38f, sampleRate_);
 		orchPresenceR_.SetParams(2400.0f, 0.38f, sampleRate_);
-		extGtrBiteFilter_.SetParams(1400.0f, 0.48f, sampleRate_);
-		extGtrCabHpf_.SetParams(140.0f, 0.34f, sampleRate_);
-		extGtrCabLpf_.SetParams(3800.0f, 0.30f, sampleRate_);
+		extGtrBiteFilter_.SetParams(1100.0f, 0.38f, sampleRate_);
+		extGtrBodyFilter_.SetParams(360.0f, 0.38f, sampleRate_);
+		extGtrCabHpf_.SetParams(140.0f, 0.32f, sampleRate_);
+		extGtrCabLpf_.SetParams(2750.0f, 0.24f, sampleRate_);
 		extBassGrowlFilter_.SetParams(430.0f, 0.44f, sampleRate_);
 		extBassCabLpf_.SetParams(1450.0f, 0.28f, sampleRate_);
 		metalBass_.growlFilter.SetParams(420.0f, 0.44f, sampleRate_);
@@ -552,10 +558,12 @@ namespace audio {
 		SetBpm(bpm_);
 		closedHat_.hpFilter.SetParams(profile_.hatHpHz, 0.2f, sampleRate_);
 		openHat_.hpFilter.SetParams(profile_.hatHpHz * 0.92f, 0.2f, sampleRate_);
-		bass_.cabHpfL.SetParams(profile_.guitarCabLowHz, 0.36f, sampleRate_);
-		bass_.cabLpfL.SetParams(profile_.guitarCabHighHz, 0.32f, sampleRate_);
-		bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.36f, sampleRate_);
-		bass_.cabLpfR.SetParams(profile_.guitarCabHighHz, 0.32f, sampleRate_);
+		bass_.cabHpfL.SetParams(profile_.guitarCabLowHz, 0.34f, sampleRate_);
+		bass_.cabLpfL.SetParams(profile_.guitarCabHighHz, 0.24f, sampleRate_);
+		bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.34f, sampleRate_);
+		bass_.cabLpfR.SetParams(profile_.guitarCabHighHz, 0.24f, sampleRate_);
+		bass_.cabBodyL.SetParams(340.0f, 0.36f, sampleRate_);
+		bass_.cabBodyR.SetParams(340.0f, 0.36f, sampleRate_);
 	}
 
 	void DspSynth::ApplyGenreProfile(music::GenreId genre) noexcept {
@@ -568,10 +576,12 @@ namespace audio {
 		SetBpm(pack.bpm);
 		closedHat_.hpFilter.SetParams(profile_.hatHpHz, 0.2f, sampleRate_);
 		openHat_.hpFilter.SetParams(profile_.hatHpHz * 0.92f, 0.2f, sampleRate_);
-		bass_.cabHpfL.SetParams(profile_.guitarCabLowHz, 0.36f, sampleRate_);
-		bass_.cabLpfL.SetParams(profile_.guitarCabHighHz, 0.32f, sampleRate_);
-		bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.36f, sampleRate_);
-		bass_.cabLpfR.SetParams(profile_.guitarCabHighHz, 0.32f, sampleRate_);
+		bass_.cabHpfL.SetParams(profile_.guitarCabLowHz, 0.34f, sampleRate_);
+		bass_.cabLpfL.SetParams(profile_.guitarCabHighHz, 0.24f, sampleRate_);
+		bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.34f, sampleRate_);
+		bass_.cabLpfR.SetParams(profile_.guitarCabHighHz, 0.24f, sampleRate_);
+		bass_.cabBodyL.SetParams(340.0f, 0.36f, sampleRate_);
+		bass_.cabBodyR.SetParams(340.0f, 0.36f, sampleRate_);
 		bass_.svf.Reset();
 		bass_.preHpf.Reset();
 		bass_.formant1Filter.Reset();
@@ -893,6 +903,7 @@ namespace audio {
 			metalLead_.subPhase = 0.0f;
 			metalLead_.vibratoPhase = 0.0f;
 			metalLead_.midPreFilter.Reset();
+			metalLead_.bodyFilter.Reset();
 			metalLead_.cabHpf.Reset();
 			metalLead_.cabLpf.Reset();
 		}
@@ -978,6 +989,8 @@ namespace audio {
 			bass_.formant2Filter.Reset();
 			bass_.growlHpfL.Reset();
 			bass_.growlHpfR.Reset();
+			bass_.cabBodyL.Reset();
+			bass_.cabBodyR.Reset();
 			bass_.vowelVariant = static_cast<uint8_t>((bass_.vowelVariant + 1u) % 3u);
 		} else if (wobbleRate != bass_.wobbleRate && wobbleRate != music::WobbleRate::None) {
 			bass_.wobbleLfoPhase = 0.0f;
@@ -1082,24 +1095,28 @@ namespace audio {
 		if (velocity == 0u) {
 			return;
 		}
+		// Musical Heavy Octave / Fifth Power Accent (replaces shrill synthetic squeal)
 		const uint8_t clampedNote = music::ClampMidiNote(midiNote);
 		const float baseFreq = std::max(90.0f, static_cast<float>(music::MidiToFreqHz(clampedNote)));
 		pinchHarmonic_.active = true;
 		pinchHarmonic_.baseFreqHz = baseFreq;
 		pinchHarmonic_.ageSec = 0.0f;
-		pinchHarmonic_.durationSec = std::clamp(durationSec, 0.08f, 0.35f);
+		pinchHarmonic_.durationSec = std::clamp(durationSec, 0.09f, 0.32f);
 		pinchHarmonic_.oscPhase = 0.0f;
-		pinchHarmonic_.harmPhase = 0.15f;
+		pinchHarmonic_.fifthPhase = 0.14f;
+		pinchHarmonic_.octPhase = 0.27f;
+		pinchHarmonic_.harmPhase = 0.0f;
 		pinchHarmonic_.vibratoPhase = 0.0f;
 		pinchHarmonic_.env = 1.0f;
 		pinchHarmonic_.velocity = std::clamp(static_cast<float>(velocity) / 127.0f, 0.25f, 1.0f);
 		pinchHarmonic_.screamBpFilter.Reset();
+		pinchHarmonic_.bodyFilter.Reset();
 		pinchHarmonic_.cabHpf.Reset();
 		pinchHarmonic_.cabLpf.Reset();
-		const float screamHz = std::clamp(baseFreq * 4.0f, 950.0f, 4200.0f);
-		pinchHarmonic_.screamBpFilter.SetParams(screamHz, 0.72f, sampleRate_);
-		pinchHarmonic_.cabHpf.SetParams(300.0f, 0.34f, sampleRate_);
-		pinchHarmonic_.cabLpf.SetParams(4600.0f, 0.30f, sampleRate_);
+		pinchHarmonic_.screamBpFilter.SetParams(950.0f, 0.40f, sampleRate_);
+		pinchHarmonic_.bodyFilter.SetParams(340.0f, 0.38f, sampleRate_);
+		pinchHarmonic_.cabHpf.SetParams(135.0f, 0.32f, sampleRate_);
+		pinchHarmonic_.cabLpf.SetParams(2750.0f, 0.24f, sampleRate_);
 	}
 
 	void DspSynth::SetDroneChord(bool active, music::Key key, int chordDegree, float swellTarget) noexcept {
@@ -1773,10 +1790,10 @@ namespace audio {
 
 		// Fast pick-attack transient for chug definition
 		bass_.pickTransientEnv *= ExpDecayCoeff(0.0035f, sampleRate_);
-		const float pickClick = NextNoise() * bass_.pickTransientEnv * (bass_.palmMute ? 0.34f : 0.22f);
+		const float pickClick = NextNoise() * bass_.pickTransientEnv * (bass_.palmMute ? 0.18f : 0.12f);
 
 		// Dynamic palm-mute vs open ringing decay
-		const float attackStep = invSampleRate_ / 0.0022f;
+		const float attackStep = invSampleRate_ / 0.0024f;
 		const float decayTime = bass_.palmMute ? profile_.guitarPalmMuteDecaySec : profile_.guitarOpenDecaySec;
 		const float sustainFloor = bass_.palmMute ? 0.06f : 0.72f;
 		const float decayCoeff = ExpDecayCoeff(decayTime, sampleRate_);
@@ -1801,48 +1818,59 @@ namespace audio {
 
 		bass_.filterEnv *= ExpDecayCoeff(bass_.palmMute ? 0.038f : 0.24f, sampleRate_);
 
-		const float rawRoot = BleppedSaw(bass_.oscPhase, rootDt) + 0.35f * BleppedSquare(bass_.oscPhase, rootDt);
+		const float warmSine = 0.15f * std::sin(kTwoPi * bass_.oscPhase);
+		const float rawRoot = BleppedSaw(bass_.oscPhase, rootDt) + 0.18f * BleppedSquare(bass_.oscPhase, rootDt) + warmSine;
 		const float rawFifth = BleppedSaw(bass_.fifthPhase, fifthDt);
 		const float rawOct = BleppedSaw(bass_.octPhase, octDt);
-		const float rawDetune = BleppedSaw(bass_.detuneRootPhase, detuneDt) + 0.30f * BleppedSquare(bass_.detuneRootPhase, detuneDt);
+		const float rawDetune = BleppedSaw(bass_.detuneRootPhase, detuneDt) + 0.16f * BleppedSquare(bass_.detuneRootPhase, detuneDt) + warmSine;
 
 		// Tight pre-gain chord mix (double-tracked L/R variation)
-		const float dryL = (0.58f * rawRoot + 0.42f * rawFifth + 0.22f * rawOct + pickClick) * 0.65f;
-		const float dryR = (0.58f * rawDetune + 0.42f * rawFifth + 0.22f * rawOct + pickClick * 0.9f) * 0.65f;
+		const float dryL = (0.58f * rawRoot + 0.40f * rawFifth + 0.18f * rawOct + pickClick) * 0.62f;
+		const float dryR = (0.58f * rawDetune + 0.40f * rawFifth + 0.18f * rawOct + pickClick * 0.9f) * 0.62f;
 
 		if (updateFilterCoeffs) {
 			const float preCut = bass_.palmMute ? 115.0f : 92.0f;
 			bass_.preHpf.SetParams(preCut, 0.24f, sampleRate_);
 
-			const float openBoost = 0.70f + 0.35f * smoothedFilterOpenness_ + 0.20f * layerNorm;
-			const float palmCutoff = 420.0f + 1650.0f * bass_.filterEnv;
-			const float openCutoff = profile_.guitarCabHighHz * openBoost + 900.0f * bass_.filterEnv;
-			const float cabHighHz = std::clamp(bass_.palmMute ? palmCutoff : openCutoff, 380.0f, 4400.0f);
+			const float openBoost = 0.72f + 0.26f * smoothedFilterOpenness_ + 0.12f * layerNorm;
+			const float palmCutoff = 380.0f + 1250.0f * bass_.filterEnv;
+			const float openCutoff = profile_.guitarCabHighHz * openBoost + 450.0f * bass_.filterEnv;
+			const float cabHighHz = std::clamp(bass_.palmMute ? palmCutoff : openCutoff, 380.0f, 2850.0f);
 
-			bass_.cabHpfL.SetParams(profile_.guitarCabLowHz, 0.38f, sampleRate_);
-			bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.38f, sampleRate_);
-			bass_.cabLpfL.SetParams(cabHighHz, 0.32f, sampleRate_);
-			bass_.cabLpfR.SetParams(cabHighHz * 1.03f, 0.32f, sampleRate_);
+			bass_.cabHpfL.SetParams(profile_.guitarCabLowHz, 0.34f, sampleRate_);
+			bass_.cabHpfR.SetParams(profile_.guitarCabLowHz, 0.34f, sampleRate_);
+			bass_.cabLpfL.SetParams(cabHighHz, 0.24f, sampleRate_);
+			bass_.cabLpfR.SetParams(cabHighHz * 1.02f, 0.24f, sampleRate_);
+			bass_.cabBodyL.SetParams(340.0f, 0.36f, sampleRate_);
+			bass_.cabBodyR.SetParams(340.0f, 0.36f, sampleRate_);
 		}
 
-		// Pre-EQ high-pass removes low mud before distortion stage
+		// Pre-EQ high-pass removes sub mud while adding warm low-mid body (~340 Hz) before saturation
 		float preL = 0.0f;
 		float preBand = 0.0f;
 		float preHighL = 0.0f;
 		bass_.preHpf.Process(dryL, preL, preBand, preHighL);
-		const float preSigL = preHighL * bass_.ampEnv;
-		const float preSigR = (dryR * 0.85f + preHighL * 0.15f) * bass_.ampEnv;
+		float bodyLowL = 0.0f, bodyBandL = 0.0f, bodyHighL = 0.0f;
+		float bodyLowR = 0.0f, bodyBandR = 0.0f, bodyHighR = 0.0f;
+		bass_.cabBodyL.Process(preHighL, bodyLowL, bodyBandL, bodyHighL);
+		const float rightRaw = dryR * 0.85f + preHighL * 0.15f;
+		bass_.cabBodyR.Process(rightRaw, bodyLowR, bodyBandR, bodyHighR);
 
-		// Multi-stage asymmetric tube overdrive (even + odd harmonics)
-		const float drive = profile_.guitarDrive * (bass_.palmMute ? 0.92f : 1.15f) * (1.0f + 0.22f * bass_.accent);
-		const float bias = 0.14f;
+		const float preSigL = (preHighL + 0.46f * bodyBandL) * bass_.ampEnv;
+		const float preSigR = (rightRaw + 0.46f * bodyBandR) * bass_.ampEnv;
+
+		// Smooth soft-knee asymmetric tanh tube overdrive (zero harsh digital fizz)
+		const float softPreL = preSigL / (1.0f + 0.35f * std::abs(preSigL));
+		const float softPreR = preSigR / (1.0f + 0.35f * std::abs(preSigR));
+		const float drive = profile_.guitarDrive * (bass_.palmMute ? 0.90f : 1.06f) * (1.0f + 0.16f * bass_.accent);
+		const float bias = 0.11f;
 		const float biasOff = std::tanh(drive * bias);
-		const float stage1L = std::tanh(drive * (preSigL + bias)) - biasOff;
-		const float stage1R = std::tanh(drive * (preSigR + bias)) - biasOff;
-		const float stage2L = std::tanh(1.85f * stage1L);
-		const float stage2R = std::tanh(1.85f * stage1R);
+		const float stage1L = std::tanh(drive * (softPreL + bias)) - biasOff;
+		const float stage1R = std::tanh(drive * (softPreR + bias)) - biasOff;
+		const float stage2L = std::tanh(1.30f * stage1L);
+		const float stage2R = std::tanh(1.30f * stage1R);
 
-		// 4x12 Cabinet bandpass shaping (~125 Hz .. ~3.8 kHz)
+		// 4x12 Cabinet bandpass shaping (~125 Hz .. ~2.85 kHz)
 		float dummyLow = 0.0f;
 		float dummyBand = 0.0f;
 		float hpL = 0.0f;
@@ -1860,8 +1888,8 @@ namespace audio {
 		const float bassGuitarSub = std::sin(kTwoPi * bass_.subPhase) * bass_.ampEnv * (bass_.palmMute ? 0.05f : 0.07f);
 
 		const float gain = bass_.velocity * profile_.guitarLevel;
-		outL = std::tanh((cabOutL * 0.88f + bassGuitarSub) * 1.12f) * gain;
-		outR = std::tanh((cabOutR * 0.88f + bassGuitarSub) * 1.12f) * gain;
+		outL = std::tanh((cabOutL * 0.86f + bassGuitarSub) * 1.02f) * gain;
+		outR = std::tanh((cabOutR * 0.86f + bassGuitarSub) * 1.02f) * gain;
 	}
 
 	float DspSynth::RenderMetalBass(bool updateFilterCoeffs) noexcept {
@@ -1988,25 +2016,31 @@ namespace audio {
 		const float pickupSig = 0.58f * saw + 0.34f * narrowPulse + 0.14f * subHarm + pluckTransient;
 
 		if (updateFilterCoeffs) {
-			metalLead_.midPreFilter.SetParams(1200.0f, 0.45f, sampleRate_);
-			metalLead_.cabHpf.SetParams(140.0f, 0.34f, sampleRate_);
-			metalLead_.cabLpf.SetParams(3400.0f, 0.32f, sampleRate_);
+			metalLead_.midPreFilter.SetParams(980.0f, 0.38f, sampleRate_);
+			metalLead_.bodyFilter.SetParams(380.0f, 0.36f, sampleRate_);
+			metalLead_.cabHpf.SetParams(140.0f, 0.32f, sampleRate_);
+			metalLead_.cabLpf.SetParams(2800.0f, 0.24f, sampleRate_);
 		}
 
-		// Pre-emphasis ~1.2 kHz mid boost -> cascaded asymmetric tube overdrive
+		// Warm low-mid body (~380 Hz) + gentle mid presence -> smooth soft-knee tube overdrive
 		float midL = 0.0f;
 		float midB = 0.0f;
 		float midH = 0.0f;
 		metalLead_.midPreFilter.Process(pickupSig, midL, midB, midH);
-		const float preBoosted = (pickupSig + 0.95f * midB) * metalLead_.ampEnv;
+		float bodyL = 0.0f;
+		float bodyB = 0.0f;
+		float bodyH = 0.0f;
+		metalLead_.bodyFilter.Process(pickupSig, bodyL, bodyB, bodyH);
+		const float preBoosted = (pickupSig + 0.42f * bodyB + 0.48f * midB) * metalLead_.ampEnv;
+		const float softPre = preBoosted / (1.0f + 0.32f * std::abs(preBoosted));
 
-		constexpr float kLeadDrive = 5.4f;
-		constexpr float kLeadBias = 0.12f;
+		constexpr float kLeadDrive = 3.6f;
+		constexpr float kLeadBias = 0.10f;
 		const float biasOff = std::tanh(kLeadDrive * kLeadBias);
-		const float stage1 = std::tanh(kLeadDrive * (preBoosted + kLeadBias)) - biasOff;
-		const float stage2 = std::tanh(2.15f * stage1);
+		const float stage1 = std::tanh(kLeadDrive * (softPre + kLeadBias)) - biasOff;
+		const float stage2 = std::tanh(1.35f * stage1);
 
-		// 2-pole guitar cabinet filter (~140 Hz HPF + ~3.4 kHz LPF)
+		// 2-pole guitar cabinet filter (~140 Hz HPF + ~2.8 kHz LPF)
 		float dummyLow = 0.0f;
 		float dummyBand = 0.0f;
 		float hpOut = 0.0f;
@@ -2015,11 +2049,11 @@ namespace audio {
 		float dummyHigh = 0.0f;
 		metalLead_.cabLpf.Process(hpOut, cabOut, dummyBand, dummyHigh);
 
-		const float gain = metalLead_.velocity * profile_.polyLeadLevel * 1.05f;
-		const float mono = std::tanh(cabOut * 1.10f) * gain;
+		const float gain = metalLead_.velocity * profile_.polyLeadLevel * 0.98f;
+		const float mono = std::tanh(cabOut * 1.02f) * gain;
 		outL = mono * 0.94f;
 		outR = mono * 1.04f;
-		const float sendAmt = std::max(profile_.delaySendLead, 0.32f);
+		const float sendAmt = std::max(profile_.delaySendLead, 0.30f);
 		outSendL = outL * sendAmt;
 		outSendR = outR * sendAmt;
 	}
@@ -2038,13 +2072,13 @@ namespace audio {
 		}
 
 		pinchHarmonic_.ageSec += invSampleRate_;
-		pinchHarmonic_.vibratoPhase = WrapPhase(pinchHarmonic_.vibratoPhase + 8.5f * invSampleRate_);
 
 		if (pinchHarmonic_.ageSec <= pinchHarmonic_.durationSec) {
-			const float attackTarget = std::clamp(pinchHarmonic_.ageSec / 0.004f, 0.15f, 1.0f);
-			pinchHarmonic_.env = attackTarget * (1.0f - 0.18f * (pinchHarmonic_.ageSec / pinchHarmonic_.durationSec));
+			const float attackTarget = std::clamp(pinchHarmonic_.ageSec / 0.0045f, 0.15f, 1.0f);
+			const float sustainCurve = 1.0f - 0.30f * (pinchHarmonic_.ageSec / pinchHarmonic_.durationSec);
+			pinchHarmonic_.env = attackTarget * sustainCurve;
 		} else {
-			pinchHarmonic_.env *= ExpDecayCoeff(0.032f, sampleRate_);
+			pinchHarmonic_.env *= ExpDecayCoeff(0.028f, sampleRate_);
 			if (pinchHarmonic_.env < 1e-4f) {
 				pinchHarmonic_.env = 0.0f;
 				pinchHarmonic_.active = false;
@@ -2052,60 +2086,59 @@ namespace audio {
 			}
 		}
 
-		// Fast upward pitch bend (+3.8 semitones) + tight aggressive vibrato
-		const float bendSemis = 3.8f * (1.0f - std::exp(-pinchHarmonic_.ageSec / 0.032f));
-		const float vibRamp = std::clamp(pinchHarmonic_.ageSec / 0.035f, 0.0f, 1.0f);
-		const float vibSemis = 0.32f * vibRamp * std::sin(kTwoPi * pinchHarmonic_.vibratoPhase);
-		const float pitchFactor = std::pow(2.0f, (bendSemis + vibSemis) / 12.0f);
+		// Grounded Heavy Octave / Fifth Power Accent (subtle 14ms pick settle, zero shrill siren bend)
+		const float pickSettleSemis = 0.12f * std::exp(-pinchHarmonic_.ageSec / 0.014f);
+		const float pitchFactor = std::pow(2.0f, pickSettleSemis / 12.0f);
 
-		const float freqHz = std::clamp(pinchHarmonic_.baseFreqHz * pitchFactor, 60.0f, sampleRate_ * 0.18f);
-		const float dt = freqHz * invSampleRate_;
-		const float harmDt = std::clamp(freqHz * 4.0f, 120.0f, sampleRate_ * 0.44f) * invSampleRate_;
-		pinchHarmonic_.oscPhase = WrapPhase(pinchHarmonic_.oscPhase + dt);
-		pinchHarmonic_.harmPhase = WrapPhase(pinchHarmonic_.harmPhase + harmDt);
+		const float rootHz = std::clamp(pinchHarmonic_.baseFreqHz * 0.5f * pitchFactor, 65.0f, sampleRate_ * 0.18f);
+		const float fifthHz = rootHz * 1.498307f;
+		const float octHz = rootHz * 2.0f;
 
-		// Pinch-harmonic overtone stack: suppressed fundamental, screaming 3x + 4x partials + pick squeak
-		const float fund = std::sin(kTwoPi * pinchHarmonic_.oscPhase);
-		const float thirdHarm = std::sin(kTwoPi * WrapPhase(pinchHarmonic_.oscPhase * 3.0f));
-		const float fourthScream = BleppedPulse(pinchHarmonic_.harmPhase, harmDt, 0.32f);
-		const float secondSaw = BleppedSaw(WrapPhase(pinchHarmonic_.oscPhase * 2.0f), std::min(0.45f, dt * 2.0f));
-		const float pickTransient = NextNoise() * 0.28f * std::exp(-pinchHarmonic_.ageSec / 0.008f);
-		const float rawPickup = 0.16f * fund + 0.48f * thirdHarm + 0.58f * fourthScream + 0.24f * secondSaw + pickTransient;
+		const float rootDt = rootHz * invSampleRate_;
+		const float fifthDt = fifthHz * invSampleRate_;
+		const float octDt = octHz * invSampleRate_;
+		pinchHarmonic_.oscPhase = WrapPhase(pinchHarmonic_.oscPhase + rootDt);
+		pinchHarmonic_.fifthPhase = WrapPhase(pinchHarmonic_.fifthPhase + fifthDt);
+		pinchHarmonic_.octPhase = WrapPhase(pinchHarmonic_.octPhase + octDt);
+
+		// Tight palm-muted low root + perfect 5th + crisp upper octave guitar accent
+		const float rootSig = BleppedSaw(pinchHarmonic_.oscPhase, rootDt) + 0.18f * std::sin(kTwoPi * pinchHarmonic_.oscPhase);
+		const float fifthSig = BleppedSaw(pinchHarmonic_.fifthPhase, fifthDt);
+		const float octSig = BleppedSaw(pinchHarmonic_.octPhase, octDt);
+		const float pickTransient = NextNoise() * 0.16f * std::exp(-pinchHarmonic_.ageSec / 0.006f);
+		const float rawPickup = 0.54f * rootSig + 0.36f * fifthSig + 0.32f * octSig + pickTransient;
 
 		if (updateFilterCoeffs) {
-			const float screamHz = std::clamp(freqHz * 4.0f, 950.0f, 4400.0f);
-			pinchHarmonic_.screamBpFilter.SetParams(screamHz, 0.72f, sampleRate_);
-			pinchHarmonic_.cabHpf.SetParams(300.0f, 0.34f, sampleRate_);
-			pinchHarmonic_.cabLpf.SetParams(4600.0f, 0.30f, sampleRate_);
+			pinchHarmonic_.screamBpFilter.SetParams(950.0f, 0.40f, sampleRate_);
+			pinchHarmonic_.bodyFilter.SetParams(340.0f, 0.38f, sampleRate_);
+			pinchHarmonic_.cabHpf.SetParams(135.0f, 0.32f, sampleRate_);
+			pinchHarmonic_.cabLpf.SetParams(2750.0f, 0.24f, sampleRate_);
 		}
 
-		float bpLow = 0.0f;
-		float bpBand = 0.0f;
-		float bpHigh = 0.0f;
+		float bodyLow = 0.0f, bodyBand = 0.0f, bodyHigh = 0.0f;
+		pinchHarmonic_.bodyFilter.Process(rawPickup, bodyLow, bodyBand, bodyHigh);
+		float bpLow = 0.0f, bpBand = 0.0f, bpHigh = 0.0f;
 		pinchHarmonic_.screamBpFilter.Process(rawPickup, bpLow, bpBand, bpHigh);
-		const float driven = (rawPickup * 0.52f + bpBand * 1.15f) * pinchHarmonic_.env;
+		const float shaped = (rawPickup * 0.72f + bodyBand * 0.48f + bpBand * 0.28f) * pinchHarmonic_.env;
+		const float softPre = shaped / (1.0f + 0.35f * std::abs(shaped));
 
-		constexpr float kPinchDrive = 5.6f;
-		constexpr float kPinchBias = 0.10f;
-		const float biasOff = std::tanh(kPinchDrive * kPinchBias);
-		const float stage1 = std::tanh(kPinchDrive * (driven + kPinchBias)) - biasOff;
-		const float stage2 = std::tanh(2.1f * stage1);
+		constexpr float kAccentDrive = 3.8f;
+		constexpr float kAccentBias = 0.10f;
+		const float biasOff = std::tanh(kAccentDrive * kAccentBias);
+		const float stage1 = std::tanh(kAccentDrive * (softPre + kAccentBias)) - biasOff;
+		const float stage2 = std::tanh(1.30f * stage1);
 
-		float hpLow = 0.0f;
-		float hpBand = 0.0f;
-		float hpOut = 0.0f;
+		float hpLow = 0.0f, hpBand = 0.0f, hpOut = 0.0f;
 		pinchHarmonic_.cabHpf.Process(stage2, hpLow, hpBand, hpOut);
-		float cabOut = 0.0f;
-		float lpBand = 0.0f;
-		float lpHigh = 0.0f;
+		float cabOut = 0.0f, lpBand = 0.0f, lpHigh = 0.0f;
 		pinchHarmonic_.cabLpf.Process(hpOut, cabOut, lpBand, lpHigh);
 
-		const float gain = pinchHarmonic_.velocity * std::max(profile_.polyLeadLevel, 0.36f) * 1.15f;
-		const float mono = std::tanh(cabOut * 1.08f) * gain;
-		outL = mono * 0.92f;
-		outR = mono * 1.08f;
-		outSendL = outL * 0.42f;
-		outSendR = outR * 0.42f;
+		const float gain = pinchHarmonic_.velocity * std::max(profile_.polyLeadLevel, 0.34f) * 0.96f;
+		const float mono = std::tanh(cabOut * 1.02f) * gain;
+		outL = mono * 0.94f;
+		outR = mono * 1.06f;
+		outSendL = outL * 0.26f;
+		outSendR = outR * 0.26f;
 	}
 
 	void DspSynth::RenderBassOrRiff(float layerNorm,
@@ -2698,7 +2731,7 @@ namespace audio {
 			metalLeadSendL += pinchSendL * pinchScale;
 			metalLeadSendR += pinchSendR * pinchScale;
 
-			// Sampled TSF Electric Guitar -> DSP High-Gain Tube Amp + Tight Cabinet EQ (140 Hz / 1.4 kHz / 3.8 kHz)
+			// Sampled TSF Electric Guitar -> Warm Tube Amp + Tight Cabinet EQ (140 Hz / 360 Hz body / 2.75 kHz cab LPF)
 			float extGtrL = 0.0f;
 			float extGtrR = 0.0f;
 			if (hasExternalGuitar) {
@@ -2710,13 +2743,18 @@ namespace audio {
 				float bBand = 0.0f;
 				float bHigh = 0.0f;
 				extGtrBiteFilter_.Process(gtrMono, bLow, bBand, bHigh);
-				const float preBoost = gtrMono + 0.85f * bBand;
+				float bodyLow = 0.0f;
+				float bodyBand = 0.0f;
+				float bodyHigh = 0.0f;
+				extGtrBodyFilter_.Process(gtrMono, bodyLow, bodyBand, bodyHigh);
+				const float preBoost = gtrMono + 0.45f * bodyBand + 0.38f * bBand;
+				const float softPre = preBoost / (1.0f + 0.32f * std::abs(preBoost));
 
-				constexpr float kExtGtrDrive = 5.2f;
-				constexpr float kExtGtrBias = 0.11f;
+				constexpr float kExtGtrDrive = 3.4f;
+				constexpr float kExtGtrBias = 0.09f;
 				const float biasOff = std::tanh(kExtGtrDrive * kExtGtrBias);
-				const float st1 = std::tanh(kExtGtrDrive * (preBoost + kExtGtrBias)) - biasOff;
-				const float st2 = std::tanh(1.95f * st1);
+				const float st1 = std::tanh(kExtGtrDrive * (softPre + kExtGtrBias)) - biasOff;
+				const float st2 = std::tanh(1.30f * st1);
 
 				float dummyLow = 0.0f;
 				float dummyBand = 0.0f;
@@ -2726,11 +2764,11 @@ namespace audio {
 				float dummyHigh = 0.0f;
 				extGtrCabLpf_.Process(hpOut, cabOut, dummyBand, dummyHigh);
 
-				const float gtrGain = std::max(profile_.polyLeadLevel, 0.44f) * smoothedMix_.leadGain * spotlightGains_.lead;
-				const float amped = std::tanh(cabOut * 1.15f) * gtrGain;
+				const float gtrGain = std::max(profile_.polyLeadLevel, 0.40f) * smoothedMix_.leadGain * spotlightGains_.lead;
+				const float amped = std::tanh(cabOut * 1.04f) * gtrGain;
 				extGtrL = amped * 0.95f;
 				extGtrR = amped * 1.05f;
-				const float gtrSend = std::max(profile_.delaySendLead, 0.34f);
+				const float gtrSend = std::max(profile_.delaySendLead, 0.30f);
 				metalLeadSendL += extGtrL * gtrSend;
 				metalLeadSendR += extGtrR * gtrSend;
 			}

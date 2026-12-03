@@ -163,7 +163,8 @@ namespace game {
 							float beatDashFlash) const noexcept;
 		void RenderBeatMetronome(Framebuffer& fb,
 								 const audio::AudioTelemetry& telemetry,
-								 float beatDiamondFlash) const noexcept;
+								 float beatDiamondFlash,
+								 float playerWorldY = -4.6f) const noexcept;
 
 		void DrawWireframe(Framebuffer& fb,
 						   const WireMesh& mesh,
@@ -184,6 +185,7 @@ namespace game {
 		const ParticlePool& Particles() const noexcept { return particles_; }
 
 		const WireMesh& DiamondWire() const noexcept { return diamondWire_; }
+		const WireMesh& HyperStarWire() const noexcept { return hyperStarWire_; }
 		const WireMesh& OctahedronWire() const noexcept { return octahedronWire_; }
 		const WireMesh& SpikedOctahedronWire() const noexcept { return spikedOctahedronWire_; }
 		const WireMesh& PylonWire() const noexcept { return pylonWire_; }
@@ -192,6 +194,8 @@ namespace game {
 		const WireMesh& PlayerWire() const noexcept { return playerWire_; }
 		const WireMesh& ArmorPlateWire() const noexcept { return armorPlateWire_; }
 		const WireMesh& SentinelWire() const noexcept { return sentinelWire_; }
+		const WireMesh& DroneChevronWire() const noexcept { return droneChevronWire_; }
+		const WireMesh& FlankSkimmerWire() const noexcept { return flankSkimmerWire_; }
 
 		const Mesh& PlayerSolidMesh() const noexcept { return playerSolidMesh_; }
 		const Mesh& CoreCubeMesh() const noexcept { return coreCubeMesh_; }
@@ -258,6 +262,7 @@ namespace game {
 		uint32_t wingWaveColor_ = 0xFF48D4FFu;
 
 		WireMesh diamondWire_{};
+		WireMesh hyperStarWire_{};
 		WireMesh octahedronWire_{};
 		WireMesh spikedOctahedronWire_{};
 		WireMesh pylonWire_{};
@@ -266,6 +271,8 @@ namespace game {
 		WireMesh playerWire_{};
 		WireMesh armorPlateWire_{};
 		WireMesh sentinelWire_{};
+		WireMesh droneChevronWire_{};
+		WireMesh flankSkimmerWire_{};
 
 		Mesh playerSolidMesh_{};
 		Mesh coreCubeMesh_{};

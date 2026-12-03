@@ -2,6 +2,7 @@
 
 #include "audio_engine/audio_engine.h"
 #include "game/arena_rules.h"
+#include "game/enemy_system.h"
 #include "game/input_state.h"
 #include "game/vfx_renderer.h"
 #include "music_core/music_core.h"
@@ -50,6 +51,16 @@ namespace game {
 		int ActiveUnisonLaserCount() const noexcept;
 		int ActiveUnisonMissileCount() const noexcept;
 		int ActiveBarrierCount() const noexcept;
+		int ActiveBuildWallCount() const noexcept;
+		int ActiveEnemyCount() const noexcept { return enemies_.ActiveEnemyCount(); }
+		int ActiveEnemyBoltCount() const noexcept { return enemies_.ActiveBoltCount(); }
+		const EnemySystem& Enemies() const noexcept { return enemies_; }
+		void SpawnSwarmDroneAt(float x, float y, int hp = 1) noexcept;
+		void SpawnFlankSkimmerAt(float x, float y, int hp = 2) noexcept;
+		void SpawnBeatTurretAt(float x, float y, int hp = 4, float hoverY = 4.4f) noexcept;
+		float FirstActiveUnisonLaserTelegraph() const noexcept;
+		float FirstActiveUnisonMissileTelegraph() const noexcept;
+		float ComputeMaxUnisonSafeCorridorFraction() const noexcept;
 		void SpawnPhaseSweepBarrierImmediate(float startY,
 											 float warningSec = 0.0f,
 											 float gapCenterX = 2.6f,
@@ -74,6 +85,13 @@ namespace game {
 		void EnterEvolutionBridgeMode(VfxRenderer& vfx) noexcept;
 		void EnterFreeFlightForTest(VfxRenderer& vfx) noexcept;
 		void HandleLockInHotkey(VfxRenderer& vfx) noexcept;
+		bool HandleSpawnRailHotkey(VfxRenderer& vfx) noexcept;
+		int ActiveBreakdownCoreCount() const noexcept;
+		void SpawnOrbAt(float x, float y, OrbTier tier) noexcept;
+		int ActiveOrbCount(OrbTier tier) const noexcept;
+		int ActiveClearingRailEffectCount() const noexcept;
+		uint8_t BreakdownPhase() const noexcept { return lastBreakdownPhase_; }
+		bool IsHyperCalloutActive() const noexcept { return hyperCalloutTimer_ > 0.0f; }
 		void SpawnBuildGateWallImmediate(int wallNumber, float y, int safeSlot, int complexSlot, int chordSlot = -1) noexcept;
 		void SpawnPartialSubGateImmediate(int wallNumber,
 										  float y,
@@ -87,6 +105,7 @@ namespace game {
 		int BuildRhythmHits() const noexcept { return buildRhythmHits_; }
 		int EvolutionCount() const noexcept { return evolutionCount_; }
 		void SetEvolutionCountForTest(int count) noexcept { evolutionCount_ = (count > 0) ? count : 0; }
+		void SetInvulnerableForTest(float seconds) noexcept { invulnTimer_ = (seconds > 0.0f) ? seconds : 0.0f; }
 		bool LastRailChainWasPerfect() const noexcept { return lastRailChainWasPerfect_; }
 		bool AllActiveUnisonLasersAreVertical() const noexcept;
 		bool AllActiveUnisonMissilesAreVertical() const noexcept;
@@ -120,7 +139,7 @@ namespace game {
 			float spin = 0.0f;
 			int scaleOffset = 0;
 			int choiceGroupId = 0;
-			bool isBonusOrb = false;
+			OrbTier tier = OrbTier::Standard;
 			bool active = false;
 		};
 
@@ -250,6 +269,18 @@ namespace game {
 			bool active = false;
 		};
 
+		struct ClearingRailEffect {
+			BezierPoint2D p0{};
+			BezierPoint2D p1{};
+			BezierPoint2D p2{};
+			BezierPoint2D p3{};
+			float timer = 0.0f;
+			float duration = 0.45f;
+			float cascadeNextT = 0.0f;
+			bool perfectChain = false;
+			bool active = false;
+		};
+
 		struct BuildGateWall {
 			float y = 0.0f;
 			float halfThickness = 0.36f;
@@ -280,7 +311,8 @@ namespace game {
 			float y0 = 0.0f;
 			float x1 = 0.0f;
 			float y1 = 0.0f;
-			float telegraphTimer = 0.24f;
+			float telegraphTimer = 0.85f;
+			float telegraphDuration = 0.85f;
 			float activeTimer = 0.18f;
 			float fadeTimer = 0.14f;
 			bool hitPlayer = false;
@@ -294,6 +326,8 @@ namespace game {
 			float vx = 0.0f;
 			float vy = 0.0f;
 			float angle = 0.0f;
+			float telegraphTimer = 0.0f;
+			float telegraphDuration = 0.45f;
 			float life = 3.2f;
 			bool grazed = false;
 			bool active = false;
@@ -352,14 +386,21 @@ namespace game {
 		void DetonatePulseMine(PulseMine& mine, VfxRenderer& vfx) noexcept;
 		void ShatterTarget(HarmonicCore& target, VfxRenderer& vfx, float beatPhase = 0.25f) noexcept;
 		bool AwardOnBeatBonus(float beatPhase, int baseScore, float worldX, float worldY, VfxRenderer& vfx) noexcept;
-		void ClearFreeFlightEntities(VfxRenderer& vfx, bool spawnParticles) noexcept;
+		void ClearPhaseScopedEntities(bool clearBuildWalls,
+									  bool clearCombatEntities,
+									  bool clearUnisonHazards,
+									  VfxRenderer& vfx,
+									  bool spawnParticles) noexcept;
+		void ApplyEnemyEvents(const EnemyFrameEvents& ev, VfxRenderer& vfx, float beatPhase) noexcept;
 		void TriggerUnlockDrop(VfxRenderer& vfx) noexcept;
 		void SpawnBuildGateWallAuto(int wallNumber) noexcept;
 		void SpawnUnisonSyncedAttack(VfxRenderer& vfx) noexcept;
+		void DissolveInvalidBreakdownCores(VfxRenderer& vfx) noexcept;
+		void SpawnClearingRailEffect(const BezierModRail& rail, bool perfectChain, VfxRenderer& vfx) noexcept;
 		float NextRand01() noexcept;
 
 		void SpawnProjectile(float x, float y, float dirX, float dirY, int damage, float speed, bool beatSynced, bool overclocked) noexcept;
-		void SpawnOrb(float x, float y, float vx, int scaleOffset, int choiceGroupId = 0, bool isBonusOrb = false) noexcept;
+		void SpawnOrb(float x, float y, float vx, int scaleOffset, int choiceGroupId = 0, OrbTier tier = OrbTier::Standard) noexcept;
 		void SpawnGate(float centerX, float y, float gapHalfW, int targetChordDegree, int choiceGroupId = 0, int seqGroupId = 0, int seqStepIndex = 0, int seqTotalSteps = 1, uint32_t accentColor = 0xFF34B8FFu) noexcept;
 		void SpawnStaggeredChordGates(int choiceGroupId) noexcept;
 		void SpawnTunnel(float centerX, float bottomY, float length, float halfWidth, int chordDegree, int choiceGroupId = 0) noexcept;
@@ -452,7 +493,12 @@ namespace game {
 		uint64_t nextBuildWallStep_ = 0;
 		uint32_t freeFlightSteps_ = 0;
 		uint32_t nextRelockSpawnStep_ = 288u;
+		uint32_t nextRailSpawnStep_ = 176u;
 		bool relockRingPendingAfterBreakdown_ = false;
+		bool unisonBreakActive_ = false;
+		float hyperCalloutTimer_ = 0.0f;
+		float hyperCalloutX_ = 0.0f;
+		float hyperCalloutY_ = 0.0f;
 		uint32_t lastUnisonHitCounter_ = 0u;
 		bool hasUnisonHitBaseline_ = false;
 		uint32_t unisonAttackToggle_ = 0u;
@@ -464,6 +510,8 @@ namespace game {
 
 		uint64_t lastGlobalStep_ = 0;
 		bool hasStepBaseline_ = false;
+		float prevBeatPhase_ = 0.0f;
+		bool beatStepPulsePending_ = false;
 		double fallbackStepAccum_ = 0.0;
 		uint64_t fallbackStepCounter_ = 0;
 		uint32_t rngState_ = 0xCAFEBABEu;
@@ -491,6 +539,7 @@ namespace game {
 		std::array<PulseMine, 12> mines_{};
 		std::array<SweepingSentinel, 12> sentinels_{};
 		std::array<BezierModRail, 6> rails_{};
+		std::array<ClearingRailEffect, 6> clearingRails_{};
 		std::array<PowerUpPickup, 8> powerUps_{};
 		std::array<PhaseSweepBarrier, 4> barriers_{};
 		std::array<DashAfterimage, 12> afterimages_{};
@@ -498,6 +547,7 @@ namespace game {
 		ReLockEvolutionRing relockRing_{};
 		std::array<UnisonLaser, 8> unisonLasers_{};
 		std::array<UnisonMissile, 16> unisonMissiles_{};
+		EnemySystem enemies_{};
 	};
 
 } // namespace game

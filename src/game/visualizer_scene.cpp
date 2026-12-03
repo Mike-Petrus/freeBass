@@ -138,6 +138,12 @@ namespace game {
 			}
 			break;
 
+		case SDLK_J:
+			if (!isRepeat) {
+				arena_.HandleSpawnRailHotkey(vfx_);
+			}
+			break;
+
 		default:
 			break;
 		}
