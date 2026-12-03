@@ -494,8 +494,35 @@ namespace game {
 	};
 
 	inline constexpr float kBezierRailCompletionT = 0.94f;
-	inline constexpr float kBezierChainLaunchMinT = 0.80f;
+	inline constexpr float kBezierChainLaunchMinT = 0.72f;
 	inline constexpr float kBezierEntryRingRadius = 1.12f;
+	inline constexpr float kBezierChainCaptureRadius = 2.85f;
+	inline constexpr float kBezierChainCaptureConeDot = 0.25f;
+
+	inline bool CanMagneticChainCapture(BezierPoint2D shipPos,
+										BezierPoint2D travelDir,
+										BezierPoint2D nextEntryRing,
+										float maxRadius = kBezierChainCaptureRadius,
+										float minConeDot = kBezierChainCaptureConeDot) noexcept {
+		const float dx = nextEntryRing.x - shipPos.x;
+		const float dy = nextEntryRing.y - shipPos.y;
+		const float distSq = dx * dx + dy * dy;
+		const float innerSnapSq = 1.25f * 1.25f;
+		if (distSq <= innerSnapSq) {
+			return true;
+		}
+		if (distSq > maxRadius * maxRadius || distSq <= 1e-6f) {
+			return false;
+		}
+		const float dirLenSq = travelDir.x * travelDir.x + travelDir.y * travelDir.y;
+		if (dirLenSq <= 1e-6f) {
+			return true;
+		}
+		const float invDist = 1.0f / std::sqrt(distSq);
+		const float invDir = 1.0f / std::sqrt(dirLenSq);
+		const float dot = (dx * invDist) * (travelDir.x * invDir) + (dy * invDist) * (travelDir.y * invDir);
+		return dot >= minConeDot;
+	}
 
 	constexpr float ComputeRailChainProgress(int chainIndex, int chainTotal, float segmentT) noexcept {
 		const int total = (chainTotal > 0) ? chainTotal : 1;
@@ -511,7 +538,15 @@ namespace game {
 	};
 
 	inline constexpr float kLockInRailY = -4.6f;
-	inline constexpr int kLockInTotalWalls = 4;
+	inline constexpr int kLockInInitialWalls = 6;
+	inline constexpr int kEvolutionBridgeWalls = 3;
+	inline constexpr int kLockInTotalWalls = kLockInInitialWalls;
+
+	enum class BuildWallKind : uint8_t {
+		FullDownbeat = 0,
+		PartialComplexSub = 1,
+		PartialSimpleSub = 2
+	};
 
 	enum class BuildGateLaneKind : uint8_t {
 		Safe = 0,
@@ -531,6 +566,12 @@ namespace game {
 		None = 0,
 		PassedLane,
 		HitSolidWall
+	};
+
+	enum class PartialGateEvalResult : uint8_t {
+		None = 0,
+		PassedSubGate,
+		SideBypassedNoPenalty
 	};
 
 	constexpr BuildWallEvalResult EvaluateBuildWallCrossing(float playerX,
@@ -554,6 +595,43 @@ namespace game {
 			}
 		}
 		return BuildWallEvalResult::HitSolidWall;
+	}
+
+	constexpr PartialGateEvalResult EvaluatePartialSubGateCrossing(float playerX,
+																   float playerHitRadius,
+																   float spanMinX,
+																   float spanMaxX,
+																   const std::array<BuildWallLane, 3>& lanes,
+																   int laneCount,
+																   int& outLaneIndex) noexcept {
+		outLaneIndex = -1;
+		const int count = std::clamp(laneCount, 0, 3);
+		const float margin = std::max(0.0f, playerHitRadius) * 0.35f;
+		for (int i = 0; i < count; ++i) {
+			const BuildWallLane& l = lanes[static_cast<size_t>(i)];
+			if (!l.active) {
+				continue;
+			}
+			const float dx = (playerX >= l.centerX) ? (playerX - l.centerX) : (l.centerX - playerX);
+			if (dx <= l.halfWidth + margin) {
+				outLaneIndex = i;
+				return PartialGateEvalResult::PassedSubGate;
+			}
+		}
+		if (playerX >= spanMinX - margin && playerX <= spanMaxX + margin && count > 0) {
+			outLaneIndex = 0;
+			return PartialGateEvalResult::PassedSubGate;
+		}
+		return PartialGateEvalResult::SideBypassedNoPenalty;
+	}
+
+	constexpr int ComputeUnisonMissileCount(int evolutionCount) noexcept {
+		const int evo = (evolutionCount > 0) ? evolutionCount : 0;
+		return std::clamp(2 + evo, 2, 5);
+	}
+
+	constexpr int ComputeUnisonPillarCount(int evolutionCount) noexcept {
+		return (evolutionCount >= 2) ? 2 : 1;
 	}
 
 	constexpr BezierPoint2D EvalCubicBezier(BezierPoint2D p0,

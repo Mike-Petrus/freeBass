@@ -167,6 +167,7 @@ namespace audio {
 							 bool palmMute) noexcept;
 		void NoteOffMetalBass(uint8_t midiNote) noexcept;
 		void NoteOnLeadEx(uint8_t midiNote, uint8_t velocity, bool accent) noexcept;
+		void TriggerPinchHarmonic(uint8_t midiNote, uint8_t velocity, float durationSec = 0.18f) noexcept;
 		void NoteOnForegroundStab(uint8_t midiNote, uint8_t velocity) noexcept;
 		void NoteOff(uint8_t channel, uint8_t midiNote) noexcept;
 		void AllNotesOff() noexcept;
@@ -353,6 +354,21 @@ namespace audio {
 			SvfFilter cabLpf{};
 		};
 
+		struct PinchHarmonicVoice {
+			bool active = false;
+			float baseFreqHz = 293.66f;
+			float ageSec = 0.0f;
+			float durationSec = 0.18f;
+			float oscPhase = 0.0f;
+			float harmPhase = 0.0f;
+			float vibratoPhase = 0.0f;
+			float env = 0.0f;
+			float velocity = 1.0f;
+			SvfFilter screamBpFilter{};
+			SvfFilter cabHpf{};
+			SvfFilter cabLpf{};
+		};
+
 		struct MetalBassVoice {
 			enum class Stage : uint8_t { Idle = 0, Attack, Sustain, Release };
 			Stage stage = Stage::Idle;
@@ -418,6 +434,7 @@ namespace audio {
 		float RenderMetalBass(bool updateFilterCoeffs) noexcept;
 		void RenderBassOrRiff(float layerNorm, bool updateFilterCoeffs, float cutoffBoostHz, float& outL, float& outR) noexcept;
 		void RenderMetalLead(bool updateFilterCoeffs, float& outL, float& outR, float& outSendL, float& outSendR) noexcept;
+		void RenderPinchHarmonic(bool updateFilterCoeffs, float& outL, float& outR, float& outSendL, float& outSendR) noexcept;
 		void RenderPolyVoices(float& outChordDryL,
 							  float& outChordDryR,
 							  float& outLeadDryL,
@@ -466,6 +483,7 @@ namespace audio {
 		AcidBassVoice bass_{};
 		MetalBassVoice metalBass_{};
 		MetalLeadVoice metalLead_{};
+		PinchHarmonicVoice pinchHarmonic_{};
 		std::array<PolyVoice, kMaxPolyVoices> polyVoices_{};
 		DroneVoice drone_{};
 		BreakdownState breakdown_{};

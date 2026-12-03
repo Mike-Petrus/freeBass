@@ -599,42 +599,68 @@ namespace {
 		CHECK(reachedCompletion);
 		CHECK(arena->Score() > scoreAtLock);
 
-		// 2. Chained Bezier Rails: mid-rail Dash does NOT eject; Dash in exit launch zone (>= 0.80) chains to Segment 2
+		// 2. Chained Bezier Rails: mid-rail Dash does NOT eject; off-beat & on-beat Dash in exit launch zone (>= 0.72) chain to Segment 2
+		auto runDashChainWithPhase = [&](float beatPhase, bool& outPerf, int& outChainIdx) -> int64_t {
+			arena->Reset(*vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			arena->SpawnChainedBezierRailsImmediate(2);
+			audio::AudioTelemetry tel = engine->ReadTelemetry();
+			tel.beatPhase = beatPhase;
+			arena->Update(0.016f, idleInput, tel, *vfx);
+			CHECK(arena->IsRailLocked());
+			CHECK(arena->LockedRailChainIndex() == 0);
+
+			// Mid-rail dash must keep ship committed on Segment 0
+			game::InputState dashInput = idleInput;
+			dashInput.dashPressed = true;
+			arena->Update(0.016f, dashInput, tel, *vfx);
+			CHECK(arena->LockedRailChainIndex() == 0);
+
+			for (int i = 0; i < 80; ++i) {
+				arena->Update(0.02f, idleInput, tel, *vfx);
+				if (arena->LockedRailProgress() >= game::kBezierChainLaunchMinT) {
+					break;
+				}
+			}
+			CHECK(arena->LockedRailProgress() >= game::kBezierChainLaunchMinT);
+			arena->Update(0.016f, dashInput, tel, *vfx);
+			outPerf = arena->LastRailChainWasPerfect();
+			outChainIdx = arena->LockedRailChainIndex();
+			CHECK(arena->IsRailLocked());
+			CHECK(arena->LockedRailChainProgress() >= 0.50f);
+			for (int i = 0; i < 15; ++i) {
+				arena->Update(0.02f, idleInput, tel, *vfx);
+			}
+			CHECK(arena->LockedRailChainProgress() > 0.55f);
+			return arena->Score();
+		};
+
+		bool perfOff = true;
+		int idxOff = -1;
+		const int64_t offBeatScore = runDashChainWithPhase(0.25f, perfOff, idxOff);
+		CHECK(!perfOff);
+		CHECK(idxOff == 1);
+
+		bool perfOn = false;
+		int idxOn = -1;
+		const int64_t onBeatScore = runDashChainWithPhase(0.02f, perfOn, idxOn);
+		CHECK(perfOn);
+		CHECK(idxOn == 1);
+		CHECK(onBeatScore > offBeatScore);
+
+		// 3. Natural exit launch (no Dash pressed) still magnetically captures Segment 2 cleanly
 		arena->Reset(*vfx);
 		arena->EnterFreeFlightForTest(*vfx);
 		arena->SpawnChainedBezierRailsImmediate(2);
-		CHECK(arena->ActiveRailCount() == 2);
-		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
-		CHECK(arena->IsRailLocked());
-		CHECK(arena->LockedRailChainIndex() == 0);
-		CHECK(arena->LockedRailProgress() < game::kBezierChainLaunchMinT);
-
-		// Mid-rail dash must keep ship committed on Segment 0
-		game::InputState dashInput = idleInput;
-		dashInput.dashPressed = true;
-		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
-		CHECK(arena->IsRailLocked());
-		CHECK(arena->LockedRailChainIndex() == 0);
-
-		// Advance into launch zone (t >= 0.80)
-		for (int i = 0; i < 80; ++i) {
+		bool capturedNaturally = false;
+		for (int i = 0; i < 120; ++i) {
 			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
-			if (arena->LockedRailProgress() >= game::kBezierChainLaunchMinT) {
+			if (arena->IsRailLocked() && arena->LockedRailChainIndex() == 1) {
+				capturedNaturally = true;
 				break;
 			}
 		}
-		CHECK(arena->IsRailLocked());
-		CHECK(arena->LockedRailProgress() >= game::kBezierChainLaunchMinT);
-
-		// Dash in launch zone chains cleanly to Segment 1 and pushes cumulative progress > 0.50
-		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
-		CHECK(arena->IsRailLocked());
-		CHECK(arena->LockedRailChainIndex() == 1);
-		CHECK(arena->LockedRailChainProgress() >= 0.50f);
-		for (int i = 0; i < 15; ++i) {
-			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
-		}
-		CHECK(arena->LockedRailChainProgress() > 0.55f);
+		CHECK(capturedNaturally);
 	}
 
 	void TestHeavyJuggernautAndSweepingSentinel(int& failures) {
@@ -699,6 +725,8 @@ namespace {
 
 		arena->Reset(*vfx);
 		CHECK(arena->PlayMode() == game::ArenaPlayMode::LockInBuild);
+		CHECK(!arena->IsEvolutionBridge());
+		CHECK(arena->ActiveBuildTargetWalls() == game::kLockInInitialWalls);
 		CHECK(arena->BuildWallsResolved() == 0);
 
 		// Shooting is disabled during LockInBuild
@@ -722,7 +750,14 @@ namespace {
 		CHECK(arena->SwitchBonusStreak() == 0);
 		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
 
-		// Move right toward slot 2 (X = +3.70) and pass Complex lane -> increments SWITCH BONUS
+		// Partial-width Complex sub-gate on right side while player is on Left (Simple) -> ZERO shield penalty & no buildWallsResolved increment
+		arena->SpawnPartialSubGateImmediate(1, arena->PlayerY() + 0.04f, true, true, 1u);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
+		CHECK(arena->BuildWallsResolved() == 1);
+		CHECK(arena->BuildRhythmHits() == 0);
+
+		// Move right toward slot 2 (X = +3.70) and pass Complex partial sub-gate & full wall -> triggers rhythm hit & SWITCH BONUS
 		game::InputState moveRight = idleInput;
 		moveRight.moveX = 1.0f;
 		for (int i = 0; i < 35; ++i) {
@@ -732,6 +767,11 @@ namespace {
 			}
 		}
 		CHECK(arena->PlayerX() >= 3.0f);
+		arena->SpawnPartialSubGateImmediate(1, arena->PlayerY() + 0.04f, true, true, 2u);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->BuildRhythmHits() == 1);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
+
 		arena->SpawnBuildGateWallImmediate(2, arena->PlayerY() + 0.04f, 0, 2, 1);
 		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
 		CHECK(arena->BuildWallsResolved() == 2);
@@ -745,17 +785,28 @@ namespace {
 		CHECK(arena->Shields() == game::ArenaGame::kMaxShields - 1);
 		CHECK(arena->SwitchBonusStreak() == 0);
 
-		// Wall 4: pass ChordShift lane at slot 2 -> unlocks FreeFlight
-		arena->SpawnBuildGateWallImmediate(4, arena->PlayerY() + 0.04f, 0, 1, 2);
-		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
-		CHECK(arena->BuildWallsResolved() == 4);
+		// Walls 4..6 unlock FreeFlight cleanly
+		for (int wNum = 4; wNum <= 6; ++wNum) {
+			arena->SpawnBuildGateWallImmediate(wNum, arena->PlayerY() + 0.04f, 0, 1, 2);
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+			CHECK(arena->BuildWallsResolved() == wNum);
+		}
 		CHECK(arena->PlayMode() == game::ArenaPlayMode::FreeFlight);
 
-		// Re-Lock Evolution Ring pulls ship back into LockInBuild
+		// Re-Lock Evolution Ring triggers 3-wall Seamless Evolution Bridge
 		arena->SpawnReLockEvolutionRingAt(arena->PlayerX(), arena->PlayerY() + 0.04f);
 		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
 		CHECK(arena->PlayMode() == game::ArenaPlayMode::LockInBuild);
+		CHECK(arena->IsEvolutionBridge());
+		CHECK(arena->ActiveBuildTargetWalls() == game::kEvolutionBridgeWalls);
 		CHECK(arena->BuildWallsResolved() == 0);
+		CHECK(arena->EvolutionCount() >= 1);
+
+		for (int bw = 1; bw <= 3; ++bw) {
+			arena->SpawnBuildGateWallImmediate(bw, arena->PlayerY() + 0.04f, 0, 1, 2);
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::FreeFlight);
 	}
 
 	void TestUnisonBreakSyncAndOnBeatWindow(int& failures) {
@@ -778,9 +829,10 @@ namespace {
 		}
 		CHECK(arena->Score() > scoreBefore);
 
-		// 2. Incrementing unisonHitCounter while signatureBreakActive == 2 spawns alternating lasers & missiles
+		// 2. Incrementing unisonHitCounter while signatureBreakActive == 2 spawns vertical-only pillars & scaling vertical missiles
 		arena->Reset(*vfx);
 		arena->EnterFreeFlightForTest(*vfx);
+		arena->SetEvolutionCountForTest(0);
 		audio::AudioTelemetry tel{};
 		tel.bpm = 132.0;
 		tel.signatureBreakActive = 2u;
@@ -792,10 +844,23 @@ namespace {
 
 		tel.unisonHitCounter = 1u;
 		arena->Update(0.016f, idleInput, tel, *vfx);
-		tel.unisonHitCounter = 2u;
+		CHECK(arena->ActiveUnisonLaserCount() == 1);
+		CHECK(arena->ActiveUnisonMissileCount() == 2);
+		CHECK(arena->AllActiveUnisonLasersAreVertical());
+		CHECK(arena->AllActiveUnisonMissilesAreVertical());
+
+		// Scaling check at higher evolution wave
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->SetEvolutionCountForTest(2);
+		tel.unisonHitCounter = 0u;
 		arena->Update(0.016f, idleInput, tel, *vfx);
-		CHECK(arena->ActiveUnisonLaserCount() >= 1);
-		CHECK(arena->ActiveUnisonMissileCount() >= 1);
+		tel.unisonHitCounter = 1u;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		CHECK(arena->ActiveUnisonLaserCount() == 2);
+		CHECK(arena->ActiveUnisonMissileCount() == 4);
+		CHECK(arena->AllActiveUnisonLasersAreVertical());
+		CHECK(arena->AllActiveUnisonMissilesAreVertical());
 
 		// 3. On-Beat window (+50% bonus score) vs off-beat
 		CHECK(game::IsOnBeatWindow(0.02f));

@@ -48,7 +48,9 @@ namespace audio {
 		TriggerSpotlightFill,
 		TriggerSignatureBreak,
 		EnterLockInBuild,
+		EnterEvolutionBridge,
 		CommitBuildGate,
+		TriggerBuildRhythmHit,
 		TriggerUnisonBreak
 	};
 
@@ -144,9 +146,11 @@ namespace audio {
 		void TriggerHeavyDestroyFill(bool melodicFill) noexcept;
 		void TriggerSpotlightFill(FillSpotlightType type) noexcept;
 
-		// Phase 6A State-Driven Progressive Song Engine & Unison Breaks (lock-free)
+		// Phase 6A/6B.2 State-Driven Progressive Song Engine & Unison Breaks (lock-free)
 		void EnterLockInBuild(bool evolveNewRiff = true) noexcept;
+		void EnterEvolutionBridge() noexcept;
 		void CommitBuildGate(music::BuildLaneStyle style, bool laneSwitched) noexcept;
+		void TriggerBuildRhythmHit(music::BuildLaneStyle style, uint8_t subdivisionIndex = 0u) noexcept;
 		void TriggerUnisonBreak() noexcept;
 
 		void TriggerQuantizedNote(uint8_t channel,

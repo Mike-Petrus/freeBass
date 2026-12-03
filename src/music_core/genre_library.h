@@ -39,7 +39,7 @@ namespace music {
 	inline constexpr size_t kBreakdownTemplateCount = 3;
 	inline constexpr size_t kSignatureBreakCount = 4;
 	inline constexpr size_t kUnisonBreakIndex = 3;
-	inline constexpr size_t kBuildStageCount = 4;
+	inline constexpr size_t kBuildStageCount = 6;
 	inline constexpr uint8_t kMaxMelodicSteps = 64;
 
 	enum class WobbleRate : uint8_t {

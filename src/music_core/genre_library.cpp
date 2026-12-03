@@ -693,74 +693,101 @@ namespace music {
 			}
 			pack.signatureBreaks[3].lead.length = 32u;
 
-			// 4 Progressive Build Stages (Sandstorm-style warehouse ramp)
-			// Stage 0: Bare pounding kick + crisp clap + sparse muffled synth pulse
-			pack.buildStages[0].drums = MakeKit2(
-				ParseDrumTrack(kKick, "X... X... X... X...", 122u, 116u, 96u),
-				ParseDrumTrack(kClap, ".... X... .... X...", 104u, 96u, 72u)
+			// 6 Progressive Build Stages (Sandstorm-style gradual warehouse ramp)
+			// Stage 0: Sparse pounding kick + muffled sub pulse
+			pack.buildStages[0].drums = MakeKit1(
+				ParseDrumTrack(kKick, "X... X... X... X...", 118u, 112u, 92u)
 			);
 			{
 				const std::array<int8_t, 4> d0 = { 0, 0, 0, 1 };
-				pack.buildStages[0].bass = ParseMelodicPattern("x... .... x... ..x.", d0.data(), d0.size(), 92u);
+				pack.buildStages[0].bass = ParseMelodicPattern("x... .... x... ....", d0.data(), d0.size(), 84u);
 			}
 			pack.buildStages[0].enableBass = true;
-			pack.buildStages[0].drumsGain = 0.72f;
-			pack.buildStages[0].bassGain = 0.45f;
-			pack.buildStages[0].filterOpenness = 0.18f;
-			pack.buildStages[0].filterBias = -0.25f;
+			pack.buildStages[0].drumsGain = 0.62f;
+			pack.buildStages[0].bassGain = 0.36f;
+			pack.buildStages[0].filterOpenness = 0.14f;
+			pack.buildStages[0].filterBias = -0.30f;
 
-			// Stage 1: Rolling 16th hi-hats + offbeat open hats enter
-			pack.buildStages[1].drums = MakeKit4(
-				ParseDrumTrack(kKick,      "X... X... X... X...", 125u, 118u, 100u),
-				ParseDrumTrack(kClap,      ".... X... .... X...", 112u, 104u, 80u),
-				ParseDrumTrack(kClosedHat, "gXgX gXgX gXgX gXgX", 92u, 68u, 52u),
-				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 90u, 80u, 64u)
+			// Stage 1: Crisp offbeat claps + light closed hats enter
+			pack.buildStages[1].drums = MakeKit3(
+				ParseDrumTrack(kKick,      "X... X... X... X...", 120u, 114u, 94u),
+				ParseDrumTrack(kClap,      ".... X... .... X...", 104u, 96u, 72u),
+				ParseDrumTrack(kClosedHat, "..x. ..x. ..x. ..x.", 82u, 62u, 48u)
+			);
+			{
+				const std::array<int8_t, 4> d0 = { 0, 0, 0, 1 };
+				pack.buildStages[1].bass = ParseMelodicPattern("x... .... x... ..x.", d0.data(), d0.size(), 92u);
+			}
+			pack.buildStages[1].enableBass = true;
+			pack.buildStages[1].drumsGain = 0.74f;
+			pack.buildStages[1].bassGain = 0.50f;
+			pack.buildStages[1].filterOpenness = 0.24f;
+			pack.buildStages[1].filterBias = -0.20f;
+
+			// Stage 2: Rolling 16th hi-hats + offbeat open hats + rhythmic acid bass enter
+			pack.buildStages[2].drums = MakeKit4(
+				ParseDrumTrack(kKick,      "X... X... X... X...", 124u, 118u, 100u),
+				ParseDrumTrack(kClap,      ".... X... .... X...", 110u, 102u, 80u),
+				ParseDrumTrack(kClosedHat, "gXgX gXgX gXgX gXgX", 90u, 68u, 52u),
+				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 88u, 78u, 62u)
 			);
 			{
 				const std::array<int8_t, 6> d1 = { 0, 0, 1, 0, 0, 4 };
-				pack.buildStages[1].bass = ParseMelodicPattern("X.x. x... X.x. ..x.", d1.data(), d1.size(), 102u);
+				pack.buildStages[2].bass = ParseMelodicPattern("X.x. x... X.x. ..x.", d1.data(), d1.size(), 102u);
 			}
-			pack.buildStages[1].enableBass = true;
-			pack.buildStages[1].enableChords = true;
-			pack.buildStages[1].drumsGain = 0.85f;
-			pack.buildStages[1].bassGain = 0.65f;
-			pack.buildStages[1].chordGain = 0.42f;
-			pack.buildStages[1].filterOpenness = 0.38f;
-			pack.buildStages[1].filterBias = -0.10f;
-
-			// Stage 2: Filtered bassline riff opens up + hypnotic lead teases enter
-			pack.buildStages[2].drums = pack.drumPool[1];
-			pack.buildStages[2].usePoolDrums = true;
-			pack.buildStages[2].usePoolBass = true;
 			pack.buildStages[2].enableBass = true;
 			pack.buildStages[2].enableChords = true;
-			pack.buildStages[2].enableLead = true;
-			pack.buildStages[2].drumsGain = 0.94f;
-			pack.buildStages[2].bassGain = 0.86f;
-			pack.buildStages[2].chordGain = 0.68f;
-			pack.buildStages[2].leadGain = 0.48f;
-			pack.buildStages[2].filterOpenness = 0.60f;
-			pack.buildStages[2].filterBias = 0.05f;
+			pack.buildStages[2].drumsGain = 0.84f;
+			pack.buildStages[2].bassGain = 0.66f;
+			pack.buildStages[2].chordGain = 0.40f;
+			pack.buildStages[2].filterOpenness = 0.38f;
+			pack.buildStages[2].filterBias = -0.08f;
 
-			// Stage 3: Rising rhythmic intensity + tension chord/arp pre-drop
-			pack.buildStages[3].drums = MakeKit5(
+			// Stage 3: Full pool drums & bassline riff open up + dark harmonic chords
+			pack.buildStages[3].drums = pack.drumPool[1];
+			pack.buildStages[3].usePoolDrums = true;
+			pack.buildStages[3].usePoolBass = true;
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].drumsGain = 0.92f;
+			pack.buildStages[3].bassGain = 0.82f;
+			pack.buildStages[3].chordGain = 0.64f;
+			pack.buildStages[3].filterOpenness = 0.56f;
+			pack.buildStages[3].filterBias = 0.02f;
+
+			// Stage 4: Hypnotic lead teases enter over driving warehouse groove
+			pack.buildStages[4].drums = pack.drumPool[1];
+			pack.buildStages[4].usePoolDrums = true;
+			pack.buildStages[4].usePoolBass = true;
+			pack.buildStages[4].enableBass = true;
+			pack.buildStages[4].enableChords = true;
+			pack.buildStages[4].enableLead = true;
+			pack.buildStages[4].drumsGain = 0.96f;
+			pack.buildStages[4].bassGain = 0.90f;
+			pack.buildStages[4].chordGain = 0.78f;
+			pack.buildStages[4].leadGain = 0.52f;
+			pack.buildStages[4].filterOpenness = 0.72f;
+			pack.buildStages[4].filterBias = 0.10f;
+
+			// Stage 5: Rising rhythmic intensity + tension chord/arp pre-drop surge
+			pack.buildStages[5].drums = MakeKit5(
 				ParseDrumTrack(kKick,      "X... X... X... X.X.", 127u, 122u, 108u),
 				ParseDrumTrack(kSnare,     ".... X... ..x. xxxx", 122u, 104u, 88u),
 				ParseDrumTrack(kClap,      ".... X... .... X.XX", 118u, 108u, 92u),
 				ParseDrumTrack(kClosedHat, "xXxX xXxX xXxX XXXX", 104u, 78u, 62u),
 				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 100u, 92u, 72u)
 			);
-			pack.buildStages[3].usePoolBass = true;
-			pack.buildStages[3].enableBass = true;
-			pack.buildStages[3].enableChords = true;
-			pack.buildStages[3].enableLead = true;
-			pack.buildStages[3].enableArp = true;
-			pack.buildStages[3].drumsGain = 1.0f;
-			pack.buildStages[3].bassGain = 0.96f;
-			pack.buildStages[3].chordGain = 0.88f;
-			pack.buildStages[3].leadGain = 0.74f;
-			pack.buildStages[3].filterOpenness = 0.84f;
-			pack.buildStages[3].filterBias = 0.16f;
+			pack.buildStages[5].usePoolBass = true;
+			pack.buildStages[5].enableBass = true;
+			pack.buildStages[5].enableChords = true;
+			pack.buildStages[5].enableLead = true;
+			pack.buildStages[5].enableArp = true;
+			pack.buildStages[5].drumsGain = 1.0f;
+			pack.buildStages[5].bassGain = 0.96f;
+			pack.buildStages[5].chordGain = 0.88f;
+			pack.buildStages[5].leadGain = 0.74f;
+			pack.buildStages[5].filterOpenness = 0.88f;
+			pack.buildStages[5].filterBias = 0.18f;
 		}
 
 		FB_NOINLINE void InitMelodicHousePack(GenrePack& pack) noexcept {
@@ -1249,76 +1276,104 @@ namespace music {
 			}
 			pack.signatureBreaks[3].lead.length = 32u;
 
-			// 4 Progressive Build Stages (Sandstorm-style lush progressive ramp)
-			// Stage 0: Bare pounding kick + crisp clap + gentle warm pulse
-			pack.buildStages[0].drums = MakeKit2(
-				ParseDrumTrack(kKick, "X... X... X... X...", 118u, 112u, 90u),
-				ParseDrumTrack(kClap, ".... X... .... X...", 98u, 90u, 68u)
+			// 6 Progressive Build Stages (MelodicHouse: warm sub pulse -> clap/hats -> pads -> progressive groove -> lead -> pre-drop)
+			// Stage 0: Soft kick + gentle warm sub pulse
+			pack.buildStages[0].drums = MakeKit1(
+				ParseDrumTrack(kKick, "X... X... X... X...", 116u, 110u, 88u)
 			);
 			{
-				const std::array<int8_t, 4> d0 = { 0, 0, 4, 0 };
-				pack.buildStages[0].bass = ParseMelodicPattern("x... .... x... ..x.", d0.data(), d0.size(), 88u);
+				const std::array<int8_t, 2> d0 = { 0, 4 };
+				pack.buildStages[0].bass = ParseMelodicPattern("x--- .... x--- ....", d0.data(), d0.size(), 84u);
 			}
 			pack.buildStages[0].enableBass = true;
-			pack.buildStages[0].drumsGain = 0.70f;
-			pack.buildStages[0].bassGain = 0.44f;
-			pack.buildStages[0].filterOpenness = 0.20f;
-			pack.buildStages[0].filterBias = -0.22f;
+			pack.buildStages[0].drumsGain = 0.60f;
+			pack.buildStages[0].bassGain = 0.36f;
+			pack.buildStages[0].filterOpenness = 0.16f;
+			pack.buildStages[0].filterBias = -0.26f;
 
-			// Stage 1: Rolling 16th hats + offbeat open hats + warm chord pad swell
-			pack.buildStages[1].drums = MakeKit4(
+			// Stage 1: Crisp clap + light rim/hats
+			pack.buildStages[1].drums = MakeKit3(
+				ParseDrumTrack(kKick,      "X... X... X... X...", 120u, 114u, 92u),
+				ParseDrumTrack(kClap,      ".... X... .... X...", 100u, 92u, 70u),
+				ParseDrumTrack(kClosedHat, "..x. ..x. ..x. ..x.", 72u, 56u, 42u)
+			);
+			{
+				const std::array<int8_t, 4> d1 = { 0, 0, 4, 0 };
+				pack.buildStages[1].bass = ParseMelodicPattern("x... ..x. x... ..x.", d1.data(), d1.size(), 92u);
+			}
+			pack.buildStages[1].enableBass = true;
+			pack.buildStages[1].drumsGain = 0.72f;
+			pack.buildStages[1].bassGain = 0.50f;
+			pack.buildStages[1].filterOpenness = 0.28f;
+			pack.buildStages[1].filterBias = -0.16f;
+
+			// Stage 2: Rolling 16th hats + open hats + warm chord pad swell
+			pack.buildStages[2].drums = MakeKit4(
 				ParseDrumTrack(kKick,      "X... X... X... X...", 122u, 116u, 94u),
 				ParseDrumTrack(kClap,      ".... X... .... X...", 106u, 98u, 76u),
 				ParseDrumTrack(kClosedHat, "gXgX gXgX gXgX gXgX", 84u, 60u, 46u),
 				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 88u, 78u, 60u)
 			);
 			{
-				const std::array<int8_t, 5> d1 = { 0, 0, 4, 2, 0 };
-				pack.buildStages[1].bass = ParseMelodicPattern("X-.. ..x. X-.. ..x.", d1.data(), d1.size(), 98u);
+				const std::array<int8_t, 5> d2 = { 0, 0, 4, 2, 0 };
+				pack.buildStages[2].bass = ParseMelodicPattern("X-.. ..x. X-.. ..x.", d2.data(), d2.size(), 98u);
 			}
-			pack.buildStages[1].enableBass = true;
-			pack.buildStages[1].enableChords = true;
-			pack.buildStages[1].drumsGain = 0.84f;
-			pack.buildStages[1].bassGain = 0.64f;
-			pack.buildStages[1].chordGain = 0.54f;
-			pack.buildStages[1].filterOpenness = 0.40f;
-			pack.buildStages[1].filterBias = -0.08f;
-
-			// Stage 2: Filtered progressive bassline + melodic hook enters
-			pack.buildStages[2].drums = pack.drumPool[1];
-			pack.buildStages[2].usePoolDrums = true;
-			pack.buildStages[2].usePoolBass = true;
 			pack.buildStages[2].enableBass = true;
 			pack.buildStages[2].enableChords = true;
-			pack.buildStages[2].enableLead = true;
-			pack.buildStages[2].drumsGain = 0.94f;
-			pack.buildStages[2].bassGain = 0.86f;
-			pack.buildStages[2].chordGain = 0.78f;
-			pack.buildStages[2].leadGain = 0.54f;
-			pack.buildStages[2].orchestraGain = 0.56f;
-			pack.buildStages[2].filterOpenness = 0.62f;
-			pack.buildStages[2].filterBias = 0.06f;
+			pack.buildStages[2].drumsGain = 0.84f;
+			pack.buildStages[2].bassGain = 0.66f;
+			pack.buildStages[2].chordGain = 0.50f;
+			pack.buildStages[2].filterOpenness = 0.42f;
+			pack.buildStages[2].filterBias = -0.06f;
 
-			// Stage 3: Rising intensity + euphoric chord/arp pre-drop
-			pack.buildStages[3].drums = MakeKit5(
+			// Stage 3: Pool drums + melodic bassline + lush strings
+			pack.buildStages[3].drums = pack.drumPool[1];
+			pack.buildStages[3].usePoolDrums = true;
+			pack.buildStages[3].usePoolBass = true;
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].drumsGain = 0.90f;
+			pack.buildStages[3].bassGain = 0.80f;
+			pack.buildStages[3].chordGain = 0.70f;
+			pack.buildStages[3].orchestraGain = 0.48f;
+			pack.buildStages[3].filterOpenness = 0.56f;
+			pack.buildStages[3].filterBias = 0.02f;
+
+			// Stage 4: Soaring melodic lead enters
+			pack.buildStages[4].drums = pack.drumPool[1];
+			pack.buildStages[4].usePoolDrums = true;
+			pack.buildStages[4].usePoolBass = true;
+			pack.buildStages[4].enableBass = true;
+			pack.buildStages[4].enableChords = true;
+			pack.buildStages[4].enableLead = true;
+			pack.buildStages[4].drumsGain = 0.95f;
+			pack.buildStages[4].bassGain = 0.90f;
+			pack.buildStages[4].chordGain = 0.82f;
+			pack.buildStages[4].leadGain = 0.56f;
+			pack.buildStages[4].orchestraGain = 0.66f;
+			pack.buildStages[4].filterOpenness = 0.70f;
+			pack.buildStages[4].filterBias = 0.08f;
+
+			// Stage 5: Pre-drop euphoric build + arp surge
+			pack.buildStages[5].drums = MakeKit5(
 				ParseDrumTrack(kKick,      "X... X... X... X.X.", 126u, 120u, 102u),
 				ParseDrumTrack(kClap,      ".... X... ..x. X.XX", 118u, 104u, 86u),
 				ParseDrumTrack(kSnare,     ".... .... .... xxxx", 118u, 100u, 88u),
 				ParseDrumTrack(kClosedHat, "xXxX xXxX xXxX XXXX", 96u, 70u, 54u),
 				ParseDrumTrack(kOpenHat,   "..X. ..X. ..X. ..X.", 98u, 88u, 68u)
 			);
-			pack.buildStages[3].usePoolBass = true;
-			pack.buildStages[3].enableBass = true;
-			pack.buildStages[3].enableChords = true;
-			pack.buildStages[3].enableLead = true;
-			pack.buildStages[3].enableArp = true;
-			pack.buildStages[3].drumsGain = 1.0f;
-			pack.buildStages[3].bassGain = 0.96f;
-			pack.buildStages[3].chordGain = 0.92f;
-			pack.buildStages[3].leadGain = 0.78f;
-			pack.buildStages[3].orchestraGain = 0.78f;
-			pack.buildStages[3].filterOpenness = 0.85f;
-			pack.buildStages[3].filterBias = 0.16f;
+			pack.buildStages[5].usePoolBass = true;
+			pack.buildStages[5].enableBass = true;
+			pack.buildStages[5].enableChords = true;
+			pack.buildStages[5].enableLead = true;
+			pack.buildStages[5].enableArp = true;
+			pack.buildStages[5].drumsGain = 1.0f;
+			pack.buildStages[5].bassGain = 0.96f;
+			pack.buildStages[5].chordGain = 0.92f;
+			pack.buildStages[5].leadGain = 0.78f;
+			pack.buildStages[5].orchestraGain = 0.78f;
+			pack.buildStages[5].filterOpenness = 0.86f;
+			pack.buildStages[5].filterBias = 0.16f;
 		}
 
 		FB_NOINLINE void InitDubstepPack(GenrePack& pack) noexcept {
@@ -1824,92 +1879,130 @@ namespace music {
 			}
 			pack.signatureBreaks[3].lead.length = 32u;
 
-			// 4 Progressive Build Stages (Dubstep: eerie atmospheric pad + sparse half-time snare + clean sub -> violent drop)
+			// 6 Progressive Build Stages (Dubstep: eerie pad/clean sub -> half-time pulse -> hats/tease -> wobble tease -> snare accel -> stop-pocket drop)
 			// Stage 0: Eerie dark pad + sparse half-time snare echo & deep clean sub pulse
 			pack.buildStages[0].drums = MakeKit2(
-				ParseDrumTrack(kSnare,     ".... .... X... ....", 96u, 88u, 64u),
-				ParseDrumTrack(kClosedHat, "g... .... .... ..g.", 62u, 52u, 44u)
+				ParseDrumTrack(kSnare,     ".... .... X... ....", 92u, 84u, 62u),
+				ParseDrumTrack(kClosedHat, "g... .... .... ..g.", 58u, 48u, 40u)
 			);
 			{
 				const std::array<int8_t, 2> d0 = { 0, 1 };
-				pack.buildStages[0].bass = ParseMelodicPattern("x--- .... .... ....", d0.data(), d0.size(), 88u, false, WobbleRate::None);
+				pack.buildStages[0].bass = ParseMelodicPattern("x--- .... .... ....", d0.data(), d0.size(), 86u, false, WobbleRate::None);
 			}
 			pack.buildStages[0].enableBass = true;
 			pack.buildStages[0].enableChords = true;
 			pack.buildStages[0].cleanSubOnly = true;
-			pack.buildStages[0].drumsGain = 0.56f;
-			pack.buildStages[0].bassGain = 0.48f;
-			pack.buildStages[0].chordGain = 0.52f;
-			pack.buildStages[0].filterOpenness = 0.16f;
-			pack.buildStages[0].filterBias = -0.22f;
+			pack.buildStages[0].drumsGain = 0.50f;
+			pack.buildStages[0].bassGain = 0.42f;
+			pack.buildStages[0].chordGain = 0.48f;
+			pack.buildStages[0].filterOpenness = 0.14f;
+			pack.buildStages[0].filterBias = -0.26f;
 
-			// Stage 1: Syncopated ghost hats + rising dark tension sub bass pulses
-			pack.buildStages[1].drums = MakeKit4(
+			// Stage 1: Half-time kick + ghost hats + deep clean sub
+			pack.buildStages[1].drums = MakeKit3(
+				ParseDrumTrack(kKick,      "X... .... ..x. ....", 114u, 98u, 82u),
+				ParseDrumTrack(kSnare,     ".... .... X... ....", 106u, 96u, 68u),
+				ParseDrumTrack(kClosedHat, "x.g. x.g. x.g. x.g.", 76u, 58u, 44u)
+			);
+			{
+				const std::array<int8_t, 3> d1 = { 0, 1, 0 };
+				pack.buildStages[1].bass = ParseMelodicPattern("X--- .... x-.. ....", d1.data(), d1.size(), 96u, false, WobbleRate::None);
+			}
+			pack.buildStages[1].enableBass = true;
+			pack.buildStages[1].enableChords = true;
+			pack.buildStages[1].cleanSubOnly = true;
+			pack.buildStages[1].drumsGain = 0.66f;
+			pack.buildStages[1].bassGain = 0.56f;
+			pack.buildStages[1].chordGain = 0.58f;
+			pack.buildStages[1].filterOpenness = 0.26f;
+			pack.buildStages[1].filterBias = -0.16f;
+
+			// Stage 2: Syncopated rimshot/hats + eerie lead tease
+			pack.buildStages[2].drums = MakeKit4(
 				ParseDrumTrack(kKick,      "X... .... ..x. ....", 118u, 102u, 86u),
 				ParseDrumTrack(kSnare,     ".... .... X... ..g.", 114u, 104u, 68u),
 				ParseDrumTrack(kClosedHat, "x.g. x.g. x.g. x.gg", 84u, 64u, 48u),
 				ParseDrumTrack(kRimshot,   "...g .... .... .g..", 78u, 68u, 56u)
 			);
 			{
-				const std::array<int8_t, 4> d1 = { 0, 1, 0, 4 };
-				pack.buildStages[1].bass = ParseMelodicPattern("X--- .... x-.. ..x.", d1.data(), d1.size(), 102u, false, WobbleRate::None);
-			}
-			pack.buildStages[1].enableBass = true;
-			pack.buildStages[1].enableChords = true;
-			pack.buildStages[1].enableLead = true;
-			pack.buildStages[1].cleanSubOnly = true;
-			pack.buildStages[1].drumsGain = 0.76f;
-			pack.buildStages[1].bassGain = 0.68f;
-			pack.buildStages[1].chordGain = 0.64f;
-			pack.buildStages[1].leadGain = 0.24f;
-			pack.buildStages[1].filterOpenness = 0.34f;
-			pack.buildStages[1].filterBias = -0.10f;
-
-			// Stage 2: Rhythmic pre-drop wobble teases & snare acceleration
-			pack.buildStages[2].drums = MakeKit4(
-				ParseDrumTrack(kKick,      "X... ..x. .... ..x.", 124u, 110u, 92u),
-				ParseDrumTrack(kSnare,     ".... .... X... x.x.", 122u, 106u, 80u),
-				ParseDrumTrack(kClosedHat, "x.X. x.X. x.X. x.XX", 92u, 70u, 54u),
-				ParseDrumTrack(kOpenHat,   ".... ..X. .... ....", 96u, 86u, 68u)
-			);
-			{
-				const std::array<int8_t, 4> d2 = { 0, 1, 4, 1 };
-				pack.buildStages[2].bass = ParseMelodicPattern("X-.. .... X-.. .x..", d2.data(), d2.size(), 116u, false, WobbleRate::EighthTriplet);
+				const std::array<int8_t, 4> d2 = { 0, 1, 0, 4 };
+				pack.buildStages[2].bass = ParseMelodicPattern("X--- .... x-.. ..x.", d2.data(), d2.size(), 104u, false, WobbleRate::None);
 			}
 			pack.buildStages[2].enableBass = true;
 			pack.buildStages[2].enableChords = true;
 			pack.buildStages[2].enableLead = true;
-			pack.buildStages[2].cleanSubOnly = false;
-			pack.buildStages[2].drumsGain = 0.92f;
-			pack.buildStages[2].bassGain = 0.88f;
-			pack.buildStages[2].chordGain = 0.72f;
-			pack.buildStages[2].leadGain = 0.48f;
-			pack.buildStages[2].filterOpenness = 0.62f;
-			pack.buildStages[2].filterBias = 0.04f;
+			pack.buildStages[2].cleanSubOnly = true;
+			pack.buildStages[2].drumsGain = 0.78f;
+			pack.buildStages[2].bassGain = 0.70f;
+			pack.buildStages[2].chordGain = 0.64f;
+			pack.buildStages[2].leadGain = 0.26f;
+			pack.buildStages[2].filterOpenness = 0.38f;
+			pack.buildStages[2].filterBias = -0.08f;
 
-			// Stage 3: Crisp riser into brief dead-silence pocket before brutal FM growl drop
+			// Stage 3: Triplet wobble teases enter
 			pack.buildStages[3].drums = MakeKit4(
+				ParseDrumTrack(kKick,      "X... ..x. .... ..x.", 122u, 108u, 90u),
+				ParseDrumTrack(kSnare,     ".... .... X... x...", 120u, 104u, 78u),
+				ParseDrumTrack(kClosedHat, "x.X. x.X. x.X. x.XX", 90u, 68u, 52u),
+				ParseDrumTrack(kOpenHat,   ".... ..X. .... ....", 94u, 84u, 66u)
+			);
+			{
+				const std::array<int8_t, 4> d3 = { 0, 1, 4, 1 };
+				pack.buildStages[3].bass = ParseMelodicPattern("X-.. .... X-.. .x..", d3.data(), d3.size(), 114u, false, WobbleRate::EighthTriplet);
+			}
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].enableLead = true;
+			pack.buildStages[3].cleanSubOnly = false;
+			pack.buildStages[3].drumsGain = 0.88f;
+			pack.buildStages[3].bassGain = 0.82f;
+			pack.buildStages[3].chordGain = 0.70f;
+			pack.buildStages[3].leadGain = 0.42f;
+			pack.buildStages[3].filterOpenness = 0.54f;
+			pack.buildStages[3].filterBias = 0.02f;
+
+			// Stage 4: Accelerating snare + 16th wobble teases
+			pack.buildStages[4].drums = MakeKit4(
+				ParseDrumTrack(kKick,      "X... ..x. .... ..x.", 125u, 112u, 94u),
+				ParseDrumTrack(kSnare,     ".... .... X... x.x.", 124u, 108u, 82u),
+				ParseDrumTrack(kClosedHat, "x.X. x.X. x.X. XXXX", 96u, 74u, 58u),
+				ParseDrumTrack(kOpenHat,   ".... ..X. .... ..X.", 98u, 88u, 68u)
+			);
+			pack.buildStages[4].usePoolBass = true;
+			pack.buildStages[4].enableBass = true;
+			pack.buildStages[4].enableChords = true;
+			pack.buildStages[4].enableLead = true;
+			pack.buildStages[4].cleanSubOnly = false;
+			pack.buildStages[4].drumsGain = 0.95f;
+			pack.buildStages[4].bassGain = 0.90f;
+			pack.buildStages[4].chordGain = 0.76f;
+			pack.buildStages[4].leadGain = 0.54f;
+			pack.buildStages[4].filterOpenness = 0.68f;
+			pack.buildStages[4].filterBias = 0.08f;
+
+			// Stage 5: Crisp riser into brief dead-silence pocket before brutal FM growl drop
+			pack.buildStages[5].drums = MakeKit4(
 				ParseDrumTrack(kKick,      "X... ..X. .... ....", 127u, 118u, 96u),
 				ParseDrumTrack(kSnare,     ".... .... X.xx XX..", 126u, 110u, 94u),
 				ParseDrumTrack(kClosedHat, "xXxX xXxX xxxx ....", 98u, 76u, 60u),
 				ParseDrumTrack(kCrash,     "X... .... .... ....", 118u, 102u, 78u)
 			);
 			{
-				const std::array<int8_t, 4> d3 = { 0, 1, 4, 1 };
-				pack.buildStages[3].bass = ParseMelodicPattern("X-.. X-.. X.X. ....", d3.data(), d3.size(), 124u, false, WobbleRate::Sixteenth);
+				const std::array<int8_t, 4> d5 = { 0, 1, 4, 1 };
+				pack.buildStages[5].bass = ParseMelodicPattern("X-.. X-.. X.X. ....", d5.data(), d5.size(), 124u, false, WobbleRate::Sixteenth);
 			}
-			pack.buildStages[3].enableBass = true;
-			pack.buildStages[3].enableChords = true;
-			pack.buildStages[3].enableLead = true;
-			pack.buildStages[3].enableArp = true;
-			pack.buildStages[3].cleanSubOnly = false;
-			pack.buildStages[3].stopTimeEndPocket = true;
-			pack.buildStages[3].drumsGain = 1.0f;
-			pack.buildStages[3].bassGain = 0.96f;
-			pack.buildStages[3].chordGain = 0.80f;
-			pack.buildStages[3].leadGain = 0.64f;
-			pack.buildStages[3].filterOpenness = 0.84f;
-			pack.buildStages[3].filterBias = 0.14f;
+			pack.buildStages[5].enableBass = true;
+			pack.buildStages[5].enableChords = true;
+			pack.buildStages[5].enableLead = true;
+			pack.buildStages[5].enableArp = true;
+			pack.buildStages[5].cleanSubOnly = false;
+			pack.buildStages[5].stopTimeEndPocket = true;
+			pack.buildStages[5].drumsGain = 1.0f;
+			pack.buildStages[5].bassGain = 0.96f;
+			pack.buildStages[5].chordGain = 0.80f;
+			pack.buildStages[5].leadGain = 0.64f;
+			pack.buildStages[5].filterOpenness = 0.84f;
+			pack.buildStages[5].filterBias = 0.14f;
 		}
 
 		FB_NOINLINE void InitGrooveMetalPack(GenrePack& pack) noexcept {
@@ -2123,31 +2216,30 @@ namespace music {
 				s.filterOpenness = 0.66f;
 			}
 
-			// BreakdownDrop
+			// BreakdownDrop: Crushing half-time syncopated palm-muted chug breakdown + deliberate dead-space + pinch-harmonic punctuation
 			{
 				SectionArrangement& s = pack.sections[static_cast<size_t>(SongSection::BreakdownDrop)];
-				s.drums = MakeKit4(
-					MakeDrumTrack16(kKick,  { 126, 110, 120, 108, 124, 110, 120, 108, 126, 110, 120, 108, 124, 112, 122, 114 }),
-					MakeDrumTrack16(kSnare, { 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 0, 0, 127, 0, 96, 118 }),
-					MakeDrumTrack16(kCrash, { 120, 0, 0, 0, 112, 0, 0, 0, 118, 0, 0, 0, 112, 0, 0, 0 }),
-					MakeDrumTrack16(kRide,  { 0, 0, 94, 0, 0, 0, 94, 0, 0, 0, 94, 0, 0, 0, 98, 0 })
+				s.drums = MakeKit5(
+					ParseDrumTrack(kKick,    "Xmm. Xmm. ..X. ..X. | Xm.. Xm.X ..X. ....", 127u, 122u, 114u),
+					ParseDrumTrack(kSnare,   ".... .... X... .... | .... .... X... .xXX", 127u, 118u, 102u),
+					ParseDrumTrack(kChina,   "X..X ..X. X... .... | X..X ..X. X... ....", 124u, 116u, 100u),
+					ParseDrumTrack(kCrash,   "X... .... .... .... | X... .... X... ....", 122u, 114u, 98u),
+					ParseDrumTrack(kLowTom,  ".... .... .... .... | .... .... .... X.x.", 120u, 112u, 96u)
 				);
-				s.bass = MakeMelodic16({
-					MakeStep(0, 0, 124, 1, true,  true), MakeStep(0, 0, 108, 1, false, true), MakeStep(0, 0, 116, 1, false, true), MakeStep(1, 0, 124, 1, true,  false),
-					MakeStep(0, 0, 120, 1, true,  true), MakeStep(0, 0, 108, 1, false, true), MakeStep(3, 0, 124, 1, true,  false), MakeStep(0, 0, 112, 1, false, true),
-					MakeStep(0, 0, 124, 1, true,  true), MakeStep(0, 0, 110, 1, false, true), MakeStep(4, 0, 124, 1, true,  false), MakeStep(1, 0, 122, 1, false, false),
-					MakeStep(0, 0, 122, 1, true,  true), MakeStep(0, 0, 110, 1, false, true), MakeStep(6, 0, 126, 2, true,  false), Rest()
-				});
-				s.lead = MakeMelodic16({
-					MakeStep(0, 1, 106, 1, true), MakeStep(1, 1, 98, 1), MakeStep(4, 1, 108, 1, true), MakeStep(1, 1, 96, 1),
-					MakeStep(5, 1, 106, 1, true), MakeStep(4, 1, 98, 1), MakeStep(1, 1, 102, 1), MakeStep(0, 1, 96, 1),
-					MakeStep(0, 1, 106, 1, true), MakeStep(4, 0, 98, 1), MakeStep(5, 0, 104, 1, true), MakeStep(4, 0, 96, 1),
-					MakeStep(1, 1, 108, 1, true), MakeStep(4, 1, 106, 1), MakeStep(6, 1, 110, 1, true), MakeStep(0, 2, 112, 1, true)
-				});
-				s.progression = MakeProg({ 0, 1, 5, 6, 0, 0, 0, 0 }, 4, 2);
-				s.halfTimeFeel = false;
+				{
+					const std::array<int8_t, 15> bdChug = { 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 3, 1, 0 };
+					s.bass = ParseMelodicPattern("Xmm. Xmm. X.o. ..o. | Xm.. Xm.X ..o. ....", bdChug.data(), bdChug.size(), 124u, true);
+				}
+				s.lead = MakeMelodic32Bars(
+					{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+					  Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(1, 1, 126, 2, true), Rest() },
+					{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+					  Rest(), Rest(), MakeStep(4, 1, 124, 2, true), Rest(), Rest(), Rest(), MakeStep(1, 1, 127, 2, true), Rest() }
+				);
+				s.progression = MakeProg({ 0, 1, 0, 6, 0, 0, 0, 0 }, 4, 2);
+				s.halfTimeFeel = true;
 				s.drumFillMode = 2;
-				s.filterOpenness = 0.98f;
+				s.filterOpenness = 0.96f;
 			}
 
 			// 4 Arp Motifs
@@ -2257,10 +2349,10 @@ namespace music {
 				MakeStep(0, 2, 124, 1, true), MakeStep(6, 1, 122, 1), MakeStep(1, 2, 126, 1, true), MakeStep(0, 2, 127, 2, true)
 			});
 
-			// 3 Breakdowns
+			// 3 Breakdowns (crushing half-time chugs + china/snare slams + pocket fills + sparse pinch-harmonic accents)
 			pack.breakdowns[0].tension = pack.sections[static_cast<size_t>(SongSection::BreakdownTension)];
 			pack.breakdowns[0].drop = pack.sections[static_cast<size_t>(SongSection::BreakdownDrop)];
-			pack.breakdowns[0].doubleBassDrop = true;
+			pack.breakdowns[0].doubleBassDrop = false;
 
 			pack.breakdowns[1].tension = pack.breakdowns[0].tension;
 			pack.breakdowns[1].tension.drums = MakeKit3(
@@ -2271,8 +2363,23 @@ namespace music {
 			pack.breakdowns[1].tension.lead = pack.leadPool[3];
 			pack.breakdowns[1].tension.filterOpenness = 0.56f;
 			pack.breakdowns[1].drop = pack.breakdowns[0].drop;
-			pack.breakdowns[1].drop.drums = pack.drumPool[3];
-			pack.breakdowns[1].drop.bass = pack.bassPool[3];
+			pack.breakdowns[1].drop.drums = MakeKit5(
+				ParseDrumTrack(kKick,    "X..X ..X. X... ..X. | Xmm. ..X. X..X ....", 127u, 122u, 114u),
+				ParseDrumTrack(kSnare,   ".... .... X... .... | .... .... X... .XX.", 127u, 120u, 104u),
+				ParseDrumTrack(kChina,   "X..X ..X. X... .... | X... ..X. X..X ....", 124u, 116u, 100u),
+				ParseDrumTrack(kCrash,   "X... .... .... .... | X... .... .... ....", 122u, 114u, 98u),
+				ParseDrumTrack(kMidTom,  ".... .... .... .... | .... .... .... X..x", 118u, 110u, 96u)
+			);
+			{
+				const std::array<int8_t, 13> bdChug1 = { 0, 0, 1, 0, 0, 3, 0, 0, 1, 0, 4, 3, 1 };
+				pack.breakdowns[1].drop.bass = ParseMelodicPattern("X..X ..X. X... ..o. | Xmm. ..X. X..o ....", bdChug1.data(), bdChug1.size(), 125u, true);
+			}
+			pack.breakdowns[1].drop.lead = MakeMelodic32Bars(
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(3, 1, 126, 2, true), Rest() },
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(1, 1, 127, 2, true), Rest() }
+			);
 			pack.breakdowns[1].drop.progression = pack.progPool[1];
 			pack.breakdowns[1].orchestralFocus = true;
 
@@ -2284,9 +2391,25 @@ namespace music {
 			);
 			pack.breakdowns[2].tension.bass = pack.bassPool[1];
 			pack.breakdowns[2].drop = pack.breakdowns[0].drop;
-			pack.breakdowns[2].drop.lead = pack.leadPool[3];
+			pack.breakdowns[2].drop.drums = MakeKit5(
+				ParseDrumTrack(kKick,    "Xmm. ..X. ..X. Xm.. | Xmm. X..X .... .XX.", 127u, 122u, 114u),
+				ParseDrumTrack(kSnare,   ".... .... X... .... | .... .... X... x...", 127u, 120u, 106u),
+				ParseDrumTrack(kChina,   "X... ..X. .... X... | X... X..X .... ....", 124u, 118u, 102u),
+				ParseDrumTrack(kCrash,   "X... .... X... .... | X... .... X... ....", 122u, 114u, 98u),
+				ParseDrumTrack(kHighTom, ".... .... .... .... | .... .... .... ..Xx", 118u, 112u, 98u)
+			);
+			{
+				const std::array<int8_t, 14> bdChug2 = { 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 4, 3, 1 };
+				pack.breakdowns[2].drop.bass = ParseMelodicPattern("Xmm. ..o. ..X. Xm.. | Xmm. X..o .... ....", bdChug2.data(), bdChug2.size(), 125u, true);
+			}
+			pack.breakdowns[2].drop.lead = MakeMelodic32Bars(
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(4, 1, 124, 2, true), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(1, 1, 126, 2, true), Rest() },
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), MakeStep(6, 0, 124, 1, true), Rest(), MakeStep(1, 1, 127, 2, true), Rest() }
+			);
 			pack.breakdowns[2].drop.progression = pack.progPool[3];
-			pack.breakdowns[2].doubleBassDrop = true;
+			pack.breakdowns[2].doubleBassDrop = false;
 
 			// 3 Signature Breaks (2 bars = 32 steps)
 			// Break 0: Double-Bass into Staccato Cymbal/Guitar Chugs (dead silence between Bar 2 stop-time stabs!)
@@ -2412,76 +2535,97 @@ namespace music {
 			}
 			pack.signatureBreaks[3].lead.length = 32u;
 
-			// 4 Progressive Build Stages (GrooveMetal)
-			// Stage 0: Pounding drums + spaced 3-4 note palm-muted triplets separated by tense silence
+			// 6 Progressive Build Stages (GrooveMetal: sparse chugs -> doubled chugs -> metal bass -> pool groove -> lead -> double-bass surge)
+			// Stage 0: Pounding drums + spaced palm-muted triplets separated by tense silence
 			pack.buildStages[0].drums = MakeKit3(
-				ParseDrumTrack(kKick,  "X.x. .... X.x. ....", 120u, 106u, 90u),
-				ParseDrumTrack(kSnare, ".... X... .... X...", 112u, 102u, 78u),
-				ParseDrumTrack(kCrash, "X... .... .... ....", 104u, 92u, 72u)
+				ParseDrumTrack(kKick,  "X.x. .... X.x. ....", 118u, 104u, 88u),
+				ParseDrumTrack(kSnare, ".... X... .... X...", 110u, 100u, 76u),
+				ParseDrumTrack(kCrash, "X... .... .... ....", 100u, 88u, 70u)
 			);
 			{
 				const std::array<int8_t, 6> m0 = { 0, 0, 0, 1, 0, 0 };
-				pack.buildStages[0].bass = ParseMelodicPattern("mmm. .... omm. ....", m0.data(), m0.size(), 108u, true);
+				pack.buildStages[0].bass = ParseMelodicPattern("mmm. .... omm. ....", m0.data(), m0.size(), 104u, true);
 			}
 			pack.buildStages[0].enableBass = true;
 			pack.buildStages[0].enableMetalBass = false;
-			pack.buildStages[0].drumsGain = 0.72f;
-			pack.buildStages[0].bassGain = 0.54f;
-			pack.buildStages[0].filterOpenness = 0.44f;
-			pack.buildStages[0].filterBias = -0.14f;
+			pack.buildStages[0].drumsGain = 0.64f;
+			pack.buildStages[0].bassGain = 0.46f;
+			pack.buildStages[0].filterOpenness = 0.36f;
+			pack.buildStages[0].filterBias = -0.20f;
 
-			// Stage 1: Riff doubles frequency + gritty Metal Bass Guitar locks in tightly underneath
+			// Stage 1: Tighter ride + doubled palm-muted chugs
 			pack.buildStages[1].drums = MakeKit4(
-				ParseDrumTrack(kKick,  "X.xx ..x. X.xx ..x.", 124u, 112u, 96u),
-				ParseDrumTrack(kSnare, ".... X... .... X..g", 120u, 110u, 72u),
-				ParseDrumTrack(kRide,  "x.x. x.x. x.x. x.x.", 86u, 74u, 62u),
-				ParseDrumTrack(kCrash, "X... .... .... ....", 110u, 98u, 76u)
+				ParseDrumTrack(kKick,  "X.xx ..x. X.xx ..x.", 122u, 110u, 94u),
+				ParseDrumTrack(kSnare, ".... X... .... X..g", 118u, 108u, 70u),
+				ParseDrumTrack(kRide,  "x.x. x.x. x.x. x.x.", 84u, 72u, 60u),
+				ParseDrumTrack(kCrash, "X... .... .... ....", 106u, 94u, 74u)
 			);
 			{
 				const std::array<int8_t, 8> m1 = { 0, 0, 0, 1, 0, 0, 3, 1 };
-				pack.buildStages[1].bass = ParseMelodicPattern("Xmm. mmX. Xmm. o.o.", m1.data(), m1.size(), 116u, true);
+				pack.buildStages[1].bass = ParseMelodicPattern("Xmm. mmX. Xmm. o.o.", m1.data(), m1.size(), 112u, true);
 			}
 			pack.buildStages[1].enableBass = true;
-			pack.buildStages[1].enableMetalBass = true;
-			pack.buildStages[1].drumsGain = 0.85f;
-			pack.buildStages[1].bassGain = 0.78f;
-			pack.buildStages[1].filterOpenness = 0.60f;
-			pack.buildStages[1].filterBias = -0.04f;
+			pack.buildStages[1].enableMetalBass = false;
+			pack.buildStages[1].drumsGain = 0.76f;
+			pack.buildStages[1].bassGain = 0.62f;
+			pack.buildStages[1].filterOpenness = 0.48f;
+			pack.buildStages[1].filterBias = -0.12f;
 
-			// Stage 2: Driving syncopated chugs + crash/ride accents pick up momentum
-			pack.buildStages[2].drums = pack.drumPool[0];
-			pack.buildStages[2].usePoolDrums = true;
-			pack.buildStages[2].usePoolBass = true;
-			pack.buildStages[2].enableBass = true;
+			// Stage 2: Gritty Metal Bass Guitar locks in tightly underneath chugs
+			pack.buildStages[2] = pack.buildStages[1];
 			pack.buildStages[2].enableMetalBass = true;
-			pack.buildStages[2].enableChords = true;
-			pack.buildStages[2].enableLead = true;
-			pack.buildStages[2].drumsGain = 0.94f;
-			pack.buildStages[2].bassGain = 0.92f;
-			pack.buildStages[2].chordGain = 0.56f;
-			pack.buildStages[2].leadGain = 0.42f;
-			pack.buildStages[2].filterOpenness = 0.76f;
-			pack.buildStages[2].filterBias = 0.06f;
+			pack.buildStages[2].drumsGain = 0.85f;
+			pack.buildStages[2].bassGain = 0.78f;
+			pack.buildStages[2].filterOpenness = 0.60f;
+			pack.buildStages[2].filterBias = -0.04f;
 
-			// Stage 3: Relentless pre-drop double-bass / chug surge -> explodes into full riff + soaring lead
-			pack.buildStages[3].drums = MakeKit4(
+			// Stage 3: Full pool drums/riffs + power chord sustain layer
+			pack.buildStages[3].drums = pack.drumPool[0];
+			pack.buildStages[3].usePoolDrums = true;
+			pack.buildStages[3].usePoolBass = true;
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableMetalBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].drumsGain = 0.92f;
+			pack.buildStages[3].bassGain = 0.88f;
+			pack.buildStages[3].chordGain = 0.48f;
+			pack.buildStages[3].filterOpenness = 0.72f;
+			pack.buildStages[3].filterBias = 0.04f;
+
+			// Stage 4: Lead guitar phrasing enters over driving syncopated chugs
+			pack.buildStages[4].drums = pack.drumPool[0];
+			pack.buildStages[4].usePoolDrums = true;
+			pack.buildStages[4].usePoolBass = true;
+			pack.buildStages[4].enableBass = true;
+			pack.buildStages[4].enableMetalBass = true;
+			pack.buildStages[4].enableChords = true;
+			pack.buildStages[4].enableLead = true;
+			pack.buildStages[4].drumsGain = 0.96f;
+			pack.buildStages[4].bassGain = 0.94f;
+			pack.buildStages[4].chordGain = 0.62f;
+			pack.buildStages[4].leadGain = 0.46f;
+			pack.buildStages[4].filterOpenness = 0.80f;
+			pack.buildStages[4].filterBias = 0.08f;
+
+			// Stage 5: Relentless pre-drop double-bass / china surge -> explodes into full riff + soaring lead
+			pack.buildStages[5].drums = MakeKit4(
 				ParseDrumTrack(kKick,  "XxXx XxXx XxXx XxXx", 127u, 118u, 112u),
 				ParseDrumTrack(kSnare, ".... X... ..X. XXXX", 127u, 120u, 108u),
 				ParseDrumTrack(kChina, "X... .... X... ....", 122u, 114u, 92u),
 				ParseDrumTrack(kCrash, "X... X... X... ....", 118u, 110u, 88u)
 			);
-			pack.buildStages[3].usePoolBass = true;
-			pack.buildStages[3].enableBass = true;
-			pack.buildStages[3].enableMetalBass = true;
-			pack.buildStages[3].enableChords = true;
-			pack.buildStages[3].enableLead = true;
-			pack.buildStages[3].doubleBassKick = true;
-			pack.buildStages[3].drumsGain = 1.0f;
-			pack.buildStages[3].bassGain = 1.0f;
-			pack.buildStages[3].chordGain = 0.76f;
-			pack.buildStages[3].leadGain = 0.72f;
-			pack.buildStages[3].filterOpenness = 0.90f;
-			pack.buildStages[3].filterBias = 0.14f;
+			pack.buildStages[5].usePoolBass = true;
+			pack.buildStages[5].enableBass = true;
+			pack.buildStages[5].enableMetalBass = true;
+			pack.buildStages[5].enableChords = true;
+			pack.buildStages[5].enableLead = true;
+			pack.buildStages[5].doubleBassKick = true;
+			pack.buildStages[5].drumsGain = 1.0f;
+			pack.buildStages[5].bassGain = 1.0f;
+			pack.buildStages[5].chordGain = 0.76f;
+			pack.buildStages[5].leadGain = 0.72f;
+			pack.buildStages[5].filterOpenness = 0.90f;
+			pack.buildStages[5].filterBias = 0.14f;
 		}
 
 		FB_NOINLINE void InitSymphonicMetalPack(GenrePack& pack) noexcept {
@@ -2795,20 +2939,30 @@ namespace music {
 			pack.breakdowns[0].tension.drumFillMode = 2;
 			pack.breakdowns[0].tension.filterOpenness = 0.64f;
 
-			pack.breakdowns[0].drop.drums = MakeKit4(
-				MakeDrumTrack16(kKick,  { 127, 112, 122, 112, 126, 112, 122, 112, 127, 112, 122, 112, 126, 114, 124, 116 }),
-				MakeDrumTrack16(kSnare, { 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 0, 0, 127, 0, 106, 120 }),
-				MakeDrumTrack16(kCrash, { 122, 0, 0, 0, 114, 0, 0, 0, 120, 0, 0, 0, 114, 0, 0, 0 }),
-				MakeDrumTrack16(kRide,  { 0, 0, 96, 0, 0, 0, 96, 0, 0, 0, 96, 0, 0, 0, 100, 0 })
+			// Crushing half-time SymphonicMetal BreakdownDrop: heavy syncopated chugs + china/snare slams + pocket fills + sparse pinch harmonics
+			pack.breakdowns[0].drop.drums = MakeKit5(
+				ParseDrumTrack(kKick,   "Xmm. Xmm. ..X. ..X. | Xm.. Xm.X ..X. ....", 127u, 122u, 114u),
+				ParseDrumTrack(kSnare,  ".... .... X... .... | .... .... X... .xXX", 127u, 120u, 104u),
+				ParseDrumTrack(kChina,  "X..X ..X. X... .... | X..X ..X. X... ....", 124u, 118u, 102u),
+				ParseDrumTrack(kCrash,  "X... .... .... .... | X... .... X... ....", 122u, 116u, 100u),
+				ParseDrumTrack(kLowTom, ".... .... .... .... | .... .... .... X.x.", 120u, 112u, 98u)
 			);
-			pack.breakdowns[0].drop.bass = pack.bassPool[1];
-			pack.breakdowns[0].drop.lead = pack.leadPool[3];
+			{
+				const std::array<int8_t, 15> symBd0 = { 0, 0, 0, 5, 0, 4, 0, 6, 0, 0, 0, 5, 4, 6, 0 };
+				pack.breakdowns[0].drop.bass = ParseMelodicPattern("Xmm. Xmm. X.o. ..o. | Xm.. Xm.X ..o. ....", symBd0.data(), symBd0.size(), 125u, true);
+			}
+			pack.breakdowns[0].drop.lead = MakeMelodic32Bars(
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(6, 1, 126, 2, true), Rest() },
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+				  Rest(), Rest(), MakeStep(5, 1, 124, 2, true), Rest(), Rest(), Rest(), MakeStep(6, 1, 127, 2, true), Rest() }
+			);
 			pack.breakdowns[0].drop.progression = pack.progPool[0];
-			pack.breakdowns[0].drop.halfTimeFeel = false;
+			pack.breakdowns[0].drop.halfTimeFeel = true;
 			pack.breakdowns[0].drop.drumFillMode = 2;
 			pack.breakdowns[0].drop.filterOpenness = 0.98f;
 			pack.breakdowns[0].orchestralFocus = true;
-			pack.breakdowns[0].doubleBassDrop = true;
+			pack.breakdowns[0].doubleBassDrop = false;
 
 			pack.breakdowns[1].tension = pack.breakdowns[0].tension;
 			pack.breakdowns[1].tension.drums = MakeKit4(
@@ -2820,9 +2974,23 @@ namespace music {
 			pack.breakdowns[1].tension.bass = pack.bassPool[2];
 			pack.breakdowns[1].tension.lead = pack.leadPool[2];
 			pack.breakdowns[1].drop = pack.breakdowns[0].drop;
-			pack.breakdowns[1].drop.drums = pack.drumPool[2];
-			pack.breakdowns[1].drop.bass = pack.bassPool[0];
-			pack.breakdowns[1].drop.lead = pack.leadPool[0];
+			pack.breakdowns[1].drop.drums = MakeKit5(
+				ParseDrumTrack(kKick,   "X..X ..X. X... ..X. | Xmm. ..X. X..X ....", 127u, 122u, 114u),
+				ParseDrumTrack(kSnare,  ".... .... X... .... | .... .... X... .XX.", 127u, 120u, 104u),
+				ParseDrumTrack(kChina,  "X..X ..X. X... .... | X... ..X. X..X ....", 124u, 118u, 102u),
+				ParseDrumTrack(kCrash,  "X... .... .... .... | X... .... .... ....", 122u, 114u, 98u),
+				ParseDrumTrack(kMidTom, ".... .... .... .... | .... .... .... X..x", 118u, 112u, 96u)
+			);
+			{
+				const std::array<int8_t, 13> symBd1 = { 0, 0, 5, 0, 4, 6, 0, 0, 5, 0, 4, 6, 0 };
+				pack.breakdowns[1].drop.bass = ParseMelodicPattern("X..X ..X. X... ..o. | Xmm. ..X. X..o ....", symBd1.data(), symBd1.size(), 125u, true);
+			}
+			pack.breakdowns[1].drop.lead = MakeMelodic32Bars(
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(4, 1, 126, 2, true), Rest() },
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(6, 1, 127, 2, true), Rest() }
+			);
 			pack.breakdowns[1].drop.progression = pack.progPool[1];
 
 			pack.breakdowns[2].tension = pack.breakdowns[0].tension;
@@ -2835,11 +3003,26 @@ namespace music {
 			pack.breakdowns[2].tension.lead = pack.leadPool[1];
 			pack.breakdowns[2].tension.halfTimeFeel = false;
 			pack.breakdowns[2].drop = pack.breakdowns[0].drop;
-			pack.breakdowns[2].drop.bass = pack.bassPool[3];
-			pack.breakdowns[2].drop.lead = pack.leadPool[1];
+			pack.breakdowns[2].drop.drums = MakeKit5(
+				ParseDrumTrack(kKick,    "Xmm. ..X. ..X. Xm.. | Xmm. X..X .... .XX.", 127u, 122u, 114u),
+				ParseDrumTrack(kSnare,   ".... .... X... .... | .... .... X... x...", 127u, 120u, 106u),
+				ParseDrumTrack(kChina,   "X... ..X. .... X... | X... X..X .... ....", 124u, 118u, 102u),
+				ParseDrumTrack(kCrash,   "X... .... X... .... | X... .... X... ....", 122u, 114u, 98u),
+				ParseDrumTrack(kHighTom, ".... .... .... .... | .... .... .... ..Xx", 118u, 112u, 98u)
+			);
+			{
+				const std::array<int8_t, 14> symBd2 = { 0, 0, 0, 5, 0, 0, 0, 0, 0, 6, 0, 5, 4, 6 };
+				pack.breakdowns[2].drop.bass = ParseMelodicPattern("Xmm. ..o. ..X. Xm.. | Xmm. X..o .... ....", symBd2.data(), symBd2.size(), 125u, true);
+			}
+			pack.breakdowns[2].drop.lead = MakeMelodic32Bars(
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(5, 1, 124, 2, true), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), MakeStep(6, 1, 126, 2, true), Rest() },
+				{ Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Rest(),
+				  Rest(), Rest(), Rest(), Rest(), MakeStep(4, 1, 124, 1, true), Rest(), MakeStep(6, 1, 127, 2, true), Rest() }
+			);
 			pack.breakdowns[2].drop.progression = pack.progPool[2];
 			pack.breakdowns[2].orchestralFocus = true;
-			pack.breakdowns[2].doubleBassDrop = true;
+			pack.breakdowns[2].doubleBassDrop = false;
 
 			for (size_t i = 0; i < 3; ++i) {
 				SectionArrangement& s = pack.sections[i];
@@ -2983,7 +3166,7 @@ namespace music {
 			}
 			pack.signatureBreaks[3].lead.length = 32u;
 
-			// 4 Progressive Build Stages (SymphonicMetal)
+			// 6 Progressive Build Stages (SymphonicMetal: tremolo ostinato -> choir -> drums+marcato -> metal chugs -> brass+lead -> double-bass surge)
 			// Stage 0: Lone aggressive tremolo string ostinato + distant timpani hits
 			pack.buildStages[0].drums = MakeKit1(
 				ParseDrumTrack(kCrash, "X... .... .... ....", 78u, 70u, 60u)
@@ -2999,21 +3182,20 @@ namespace music {
 			pack.buildStages[0].drumsGain = 0.36f;
 			pack.buildStages[0].bassGain = 0.0f;
 			pack.buildStages[0].chordGain = 0.0f;
-			pack.buildStages[0].leadGain = 0.38f;
+			pack.buildStages[0].leadGain = 0.34f;
 			pack.buildStages[0].orchestraGain = 0.46f;
-			pack.buildStages[0].filterOpenness = 0.36f;
-			pack.buildStages[0].filterBias = -0.16f;
+			pack.buildStages[0].filterOpenness = 0.32f;
+			pack.buildStages[0].filterBias = -0.18f;
 
-			// Stage 1: Choir swells & tight metal drums lock in
-			pack.buildStages[1].drums = MakeKit4(
-				ParseDrumTrack(kKick,  "X.x. ..x. X.x. ..x.", 122u, 110u, 96u),
-				ParseDrumTrack(kSnare, ".... X... .... X..g", 118u, 108u, 72u),
-				ParseDrumTrack(kRide,  "x.x. x.x. x.x. x.x.", 86u, 76u, 64u),
-				ParseDrumTrack(kCrash, "X... .... .... ....", 110u, 96u, 76u)
+			// Stage 1: Choir swells & building war drums
+			pack.buildStages[1].drums = MakeKit3(
+				ParseDrumTrack(kKick,  "X... .... X... ....", 116u, 104u, 88u),
+				ParseDrumTrack(kSnare, ".... X... .... X...", 112u, 102u, 70u),
+				ParseDrumTrack(kCrash, "X... .... .... ....", 104u, 90u, 72u)
 			);
 			{
-				const std::array<int8_t, 6> s1 = { 0, 0, 5, 4, 0, 6 };
-				pack.buildStages[1].bass = ParseMelodicPattern("Xmm. .... Xmm. o...", s1.data(), s1.size(), 98u, true);
+				const std::array<int8_t, 4> s1 = { 0, 5, 4, 6 };
+				pack.buildStages[1].bass = ParseMelodicPattern("x... .... x... ....", s1.data(), s1.size(), 82u, true);
 			}
 			pack.buildStages[1].enableBass = false;
 			pack.buildStages[1].enableMetalBass = false;
@@ -3021,59 +3203,102 @@ namespace music {
 			pack.buildStages[1].enableTremoloStrings = true;
 			pack.buildStages[1].enableTimpani = true;
 			pack.buildStages[1].enableChoir = true;
-			pack.buildStages[1].drumsGain = 0.78f;
-			pack.buildStages[1].bassGain = 0.25f;
-			pack.buildStages[1].chordGain = 0.56f;
-			pack.buildStages[1].leadGain = 0.48f;
-			pack.buildStages[1].orchestraGain = 0.76f;
-			pack.buildStages[1].filterOpenness = 0.54f;
-			pack.buildStages[1].filterBias = -0.04f;
+			pack.buildStages[1].drumsGain = 0.62f;
+			pack.buildStages[1].bassGain = 0.18f;
+			pack.buildStages[1].chordGain = 0.42f;
+			pack.buildStages[1].leadGain = 0.42f;
+			pack.buildStages[1].orchestraGain = 0.66f;
+			pack.buildStages[1].filterOpenness = 0.46f;
+			pack.buildStages[1].filterBias = -0.10f;
 
-			// Stage 2: Brass stabs + rhythm guitars & bass join
-			pack.buildStages[2].drums = pack.drumPool[0];
-			pack.buildStages[2].usePoolDrums = true;
-			pack.buildStages[2].usePoolBass = true;
-			pack.buildStages[2].enableBass = true;
-			pack.buildStages[2].enableMetalBass = true;
+			// Stage 2: Tight metal drums + marcato strings + choir swell
+			pack.buildStages[2].drums = MakeKit4(
+				ParseDrumTrack(kKick,  "X.x. ..x. X.x. ..x.", 122u, 110u, 96u),
+				ParseDrumTrack(kSnare, ".... X... .... X..g", 118u, 108u, 72u),
+				ParseDrumTrack(kRide,  "x.x. x.x. x.x. x.x.", 86u, 76u, 64u),
+				ParseDrumTrack(kCrash, "X... .... .... ....", 110u, 96u, 76u)
+			);
+			{
+				const std::array<int8_t, 6> s2 = { 0, 0, 5, 4, 0, 6 };
+				pack.buildStages[2].bass = ParseMelodicPattern("Xmm. .... Xmm. o...", s2.data(), s2.size(), 98u, true);
+			}
+			pack.buildStages[2].enableBass = false;
+			pack.buildStages[2].enableMetalBass = false;
 			pack.buildStages[2].enableChords = true;
-			pack.buildStages[2].enableLead = true;
 			pack.buildStages[2].enableTremoloStrings = true;
 			pack.buildStages[2].enableTimpani = true;
 			pack.buildStages[2].enableChoir = true;
-			pack.buildStages[2].enableBrass = true;
-			pack.buildStages[2].drumsGain = 0.92f;
-			pack.buildStages[2].bassGain = 0.84f;
-			pack.buildStages[2].chordGain = 0.76f;
-			pack.buildStages[2].leadGain = 0.58f;
-			pack.buildStages[2].orchestraGain = 0.92f;
-			pack.buildStages[2].filterOpenness = 0.72f;
-			pack.buildStages[2].filterBias = 0.06f;
+			pack.buildStages[2].drumsGain = 0.80f;
+			pack.buildStages[2].bassGain = 0.38f;
+			pack.buildStages[2].chordGain = 0.58f;
+			pack.buildStages[2].leadGain = 0.50f;
+			pack.buildStages[2].orchestraGain = 0.78f;
+			pack.buildStages[2].filterOpenness = 0.58f;
+			pack.buildStages[2].filterBias = -0.02f;
 
-			// Stage 3: Accelerating double-bass & rising harmonic-minor string run -> unleashes full neoclassical assault
-			pack.buildStages[3].drums = MakeKit4(
+			// Stage 3: Rhythm guitars & metal bass slam in
+			pack.buildStages[3].drums = pack.drumPool[0];
+			pack.buildStages[3].usePoolDrums = true;
+			pack.buildStages[3].usePoolBass = true;
+			pack.buildStages[3].enableBass = true;
+			pack.buildStages[3].enableMetalBass = true;
+			pack.buildStages[3].enableChords = true;
+			pack.buildStages[3].enableTremoloStrings = true;
+			pack.buildStages[3].enableTimpani = true;
+			pack.buildStages[3].enableChoir = true;
+			pack.buildStages[3].drumsGain = 0.90f;
+			pack.buildStages[3].bassGain = 0.78f;
+			pack.buildStages[3].chordGain = 0.72f;
+			pack.buildStages[3].leadGain = 0.56f;
+			pack.buildStages[3].orchestraGain = 0.86f;
+			pack.buildStages[3].filterOpenness = 0.68f;
+			pack.buildStages[3].filterBias = 0.04f;
+
+			// Stage 4: Brass fanfare stabs + dramatic lead theme
+			pack.buildStages[4].drums = pack.drumPool[0];
+			pack.buildStages[4].usePoolDrums = true;
+			pack.buildStages[4].usePoolBass = true;
+			pack.buildStages[4].enableBass = true;
+			pack.buildStages[4].enableMetalBass = true;
+			pack.buildStages[4].enableChords = true;
+			pack.buildStages[4].enableLead = true;
+			pack.buildStages[4].enableTremoloStrings = true;
+			pack.buildStages[4].enableTimpani = true;
+			pack.buildStages[4].enableChoir = true;
+			pack.buildStages[4].enableBrass = true;
+			pack.buildStages[4].drumsGain = 0.95f;
+			pack.buildStages[4].bassGain = 0.90f;
+			pack.buildStages[4].chordGain = 0.82f;
+			pack.buildStages[4].leadGain = 0.68f;
+			pack.buildStages[4].orchestraGain = 0.94f;
+			pack.buildStages[4].filterOpenness = 0.78f;
+			pack.buildStages[4].filterBias = 0.10f;
+
+			// Stage 5: Accelerating double-bass & rising harmonic-minor string run -> unleashes full neoclassical assault
+			pack.buildStages[5].drums = MakeKit4(
 				ParseDrumTrack(kKick,  "XxXx XxXx XxXx XxXx", 127u, 118u, 112u),
 				ParseDrumTrack(kSnare, ".... X... ..X. XXXX", 127u, 120u, 110u),
 				ParseDrumTrack(kChina, "X... .... X... ....", 122u, 114u, 92u),
 				ParseDrumTrack(kCrash, "X... X... X... ....", 120u, 112u, 90u)
 			);
-			pack.buildStages[3].usePoolBass = true;
-			pack.buildStages[3].enableBass = true;
-			pack.buildStages[3].enableMetalBass = true;
-			pack.buildStages[3].enableChords = true;
-			pack.buildStages[3].enableLead = true;
-			pack.buildStages[3].enableArp = true;
-			pack.buildStages[3].enableTremoloStrings = true;
-			pack.buildStages[3].enableTimpani = true;
-			pack.buildStages[3].enableChoir = true;
-			pack.buildStages[3].enableBrass = true;
-			pack.buildStages[3].doubleBassKick = true;
-			pack.buildStages[3].drumsGain = 1.0f;
-			pack.buildStages[3].bassGain = 0.96f;
-			pack.buildStages[3].chordGain = 0.92f;
-			pack.buildStages[3].leadGain = 0.84f;
-			pack.buildStages[3].orchestraGain = 1.0f;
-			pack.buildStages[3].filterOpenness = 0.90f;
-			pack.buildStages[3].filterBias = 0.16f;
+			pack.buildStages[5].usePoolBass = true;
+			pack.buildStages[5].enableBass = true;
+			pack.buildStages[5].enableMetalBass = true;
+			pack.buildStages[5].enableChords = true;
+			pack.buildStages[5].enableLead = true;
+			pack.buildStages[5].enableArp = true;
+			pack.buildStages[5].enableTremoloStrings = true;
+			pack.buildStages[5].enableTimpani = true;
+			pack.buildStages[5].enableChoir = true;
+			pack.buildStages[5].enableBrass = true;
+			pack.buildStages[5].doubleBassKick = true;
+			pack.buildStages[5].drumsGain = 1.0f;
+			pack.buildStages[5].bassGain = 0.96f;
+			pack.buildStages[5].chordGain = 0.92f;
+			pack.buildStages[5].leadGain = 0.84f;
+			pack.buildStages[5].orchestraGain = 1.0f;
+			pack.buildStages[5].filterOpenness = 0.90f;
+			pack.buildStages[5].filterBias = 0.16f;
 		}
 
 #if defined(_MSC_VER)

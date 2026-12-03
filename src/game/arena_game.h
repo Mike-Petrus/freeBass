@@ -71,11 +71,25 @@ namespace game {
 		int LockedRailChainIndex() const noexcept;
 		float LockedRailChainProgress() const noexcept;
 		void EnterLockInBuildMode(VfxRenderer& vfx, bool evolveNewRiff) noexcept;
+		void EnterEvolutionBridgeMode(VfxRenderer& vfx) noexcept;
 		void EnterFreeFlightForTest(VfxRenderer& vfx) noexcept;
 		void HandleLockInHotkey(VfxRenderer& vfx) noexcept;
 		void SpawnBuildGateWallImmediate(int wallNumber, float y, int safeSlot, int complexSlot, int chordSlot = -1) noexcept;
+		void SpawnPartialSubGateImmediate(int wallNumber,
+										  float y,
+										  bool isComplex,
+										  bool rightSide,
+										  uint8_t subdivisionIndex) noexcept;
 		void SpawnReLockEvolutionRingAt(float x, float y) noexcept;
 		void GrantProgressionForTest(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept;
+		bool IsEvolutionBridge() const noexcept { return isEvolutionBridge_; }
+		int ActiveBuildTargetWalls() const noexcept { return activeBuildTargetWalls_; }
+		int BuildRhythmHits() const noexcept { return buildRhythmHits_; }
+		int EvolutionCount() const noexcept { return evolutionCount_; }
+		void SetEvolutionCountForTest(int count) noexcept { evolutionCount_ = (count > 0) ? count : 0; }
+		bool LastRailChainWasPerfect() const noexcept { return lastRailChainWasPerfect_; }
+		bool AllActiveUnisonLasersAreVertical() const noexcept;
+		bool AllActiveUnisonMissilesAreVertical() const noexcept;
 
 		float PlayerX() const noexcept { return playerX_; }
 		float PlayerY() const noexcept { return playerY_; }
@@ -239,7 +253,12 @@ namespace game {
 		struct BuildGateWall {
 			float y = 0.0f;
 			float halfThickness = 0.36f;
-			int wallNumber = 1; // 1..4
+			int wallNumber = 1; // 1..6
+			BuildWallKind wallKind = BuildWallKind::FullDownbeat;
+			float spanMinX = -kArenaHalfW;
+			float spanMaxX = kArenaHalfW;
+			uint8_t subdivisionIndex = 0u;
+			bool complexSideIsRight = true;
 			std::array<BuildWallLane, 3> lanes{};
 			int laneCount = 0;
 			bool resolved = false;
@@ -421,8 +440,13 @@ namespace game {
 		float shakeMagnitude_ = 0.0f;
 
 		ArenaPlayMode playMode_ = ArenaPlayMode::LockInBuild;
+		bool isEvolutionBridge_ = false;
+		int activeBuildTargetWalls_ = kLockInInitialWalls;
+		int evolutionCount_ = 0;
 		int buildWallsSpawned_ = 0;
 		int buildWallsResolved_ = 0;
+		int buildRhythmHits_ = 0;
+		int lastSubGateSide_ = -1;
 		int lastBuildLaneSlot_ = -1;
 		int switchBonusStreak_ = 0;
 		uint64_t nextBuildWallStep_ = 0;
@@ -432,7 +456,11 @@ namespace game {
 		uint32_t lastUnisonHitCounter_ = 0u;
 		bool hasUnisonHitBaseline_ = false;
 		uint32_t unisonAttackToggle_ = 0u;
+		float unisonTopMuzzleFlash_ = 0.0f;
 		int nextRailChainId_ = 1;
+		bool lastRailChainWasPerfect_ = false;
+		int railChainTargetSlot_ = -1;
+		float railChainCaptureTimer_ = 0.0f;
 
 		uint64_t lastGlobalStep_ = 0;
 		bool hasStepBaseline_ = false;
@@ -466,7 +494,7 @@ namespace game {
 		std::array<PowerUpPickup, 8> powerUps_{};
 		std::array<PhaseSweepBarrier, 4> barriers_{};
 		std::array<DashAfterimage, 12> afterimages_{};
-		std::array<BuildGateWall, 6> buildWalls_{};
+		std::array<BuildGateWall, 24> buildWalls_{};
 		ReLockEvolutionRing relockRing_{};
 		std::array<UnisonLaser, 8> unisonLasers_{};
 		std::array<UnisonMissile, 16> unisonMissiles_{};

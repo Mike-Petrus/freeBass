@@ -132,12 +132,22 @@ namespace music {
 	void SongDirector::RefreshLockInBuildMix() noexcept {
 		const BuildStageProfile& stage = ActiveBuildStageProfile();
 		ArrangementMix mix{};
-		mix.drumsGain = stage.drumsGain;
-		mix.bassGain = stage.bassGain;
-		mix.chordGain = stage.chordGain;
-		mix.leadGain = stage.leadGain;
-		mix.orchestraGain = stage.orchestraGain;
-		mix.filterBias = stage.filterBias;
+		if (state_.evolutionBridgeActive) {
+			const float stepFrac = std::clamp(static_cast<float>(state_.buildStepsCommitted) / 2.0f, 0.0f, 1.0f);
+			mix.drumsGain = std::max(0.90f, stage.drumsGain);
+			mix.bassGain = std::max(0.86f, stage.bassGain);
+			mix.chordGain = std::max(0.58f, stage.chordGain);
+			mix.orchestraGain = std::max(0.55f, stage.orchestraGain);
+			mix.leadGain = 0.22f + 0.52f * stepFrac;
+			mix.filterBias = -0.08f + 0.24f * stepFrac;
+		} else {
+			mix.drumsGain = stage.drumsGain;
+			mix.bassGain = stage.bassGain;
+			mix.chordGain = stage.chordGain;
+			mix.leadGain = stage.leadGain;
+			mix.orchestraGain = stage.orchestraGain;
+			mix.filterBias = stage.filterBias;
+		}
 		if (state_.lastBuildStyle == BuildLaneStyle::Complex) {
 			mix.filterBias = std::clamp(mix.filterBias + 0.08f, -0.35f, 0.35f);
 		} else if (state_.lastBuildStyle == BuildLaneStyle::ChordShift) {
@@ -149,6 +159,9 @@ namespace music {
 	void SongDirector::EnterLockInBuild(bool evolveNewRiff) noexcept {
 		state_.songMode = SongMode::LockInBuild;
 		state_.buildStage = 0u;
+		state_.evolutionBridgeActive = false;
+		state_.buildTargetSteps = kInitialBuildSteps;
+		state_.buildStepsCommitted = 0u;
 		state_.lastBuildStyle = BuildLaneStyle::Straight;
 		state_.buildUnlockPending = false;
 		state_.buildDropJustUnlocked = false;
@@ -165,6 +178,29 @@ namespace music {
 			state_.leadIdx = PickDistinctIndex(state_.leadIdx, kLeadPoolCount);
 			state_.progIdx = PickDistinctIndex(state_.progIdx, kProgPoolCount);
 		}
+		RefreshLockInBuildMix();
+	}
+
+	void SongDirector::EnterEvolutionBridge() noexcept {
+		state_.songMode = SongMode::LockInBuild;
+		state_.evolutionBridgeActive = true;
+		state_.buildStage = 3u;
+		state_.buildTargetSteps = kEvolutionBridgeSteps;
+		state_.buildStepsCommitted = 0u;
+		state_.lastBuildStyle = BuildLaneStyle::Straight;
+		state_.buildUnlockPending = false;
+		state_.buildDropJustUnlocked = false;
+		state_.buildCallResponseActive = false;
+		state_.buildCallResponseKind = 0u;
+		state_.breakdownResolutionBar = false;
+		state_.arrangementPhase = ArrangementPhase::PreHook;
+		state_.phaseBarIndex = 0u;
+		state_.autoOctaveShift = 0;
+
+		state_.drumIdx = PickDistinctIndex(state_.drumIdx, kDrumPoolCount);
+		state_.bassIdx = PickDistinctIndex(state_.bassIdx, kBassPoolCount);
+		state_.leadIdx = PickDistinctIndex(state_.leadIdx, kLeadPoolCount);
+		state_.progIdx = PickDistinctIndex(state_.progIdx, kProgPoolCount);
 		RefreshLockInBuildMix();
 	}
 
@@ -213,13 +249,23 @@ namespace music {
 			state_.buildCallResponseActive = false;
 		}
 
-		if (state_.buildStage < 3u) {
-			++state_.buildStage;
-			RefreshLockInBuildMix();
+		++state_.buildStepsCommitted;
+		if (state_.evolutionBridgeActive) {
+			if (state_.buildStepsCommitted < state_.buildTargetSteps) {
+				state_.buildStage = static_cast<uint8_t>(std::min<size_t>(kBuildStageCount - 1u, 3u + static_cast<size_t>(state_.buildStepsCommitted)));
+			} else {
+				state_.buildStage = static_cast<uint8_t>(kBuildStageCount - 1u);
+				state_.buildUnlockPending = true;
+			}
 		} else {
-			state_.buildUnlockPending = true;
-			RefreshLockInBuildMix();
+			if (state_.buildStepsCommitted < state_.buildTargetSteps) {
+				state_.buildStage = static_cast<uint8_t>(std::min<size_t>(kBuildStageCount - 1u, static_cast<size_t>(state_.buildStepsCommitted)));
+			} else {
+				state_.buildStage = static_cast<uint8_t>(kBuildStageCount - 1u);
+				state_.buildUnlockPending = true;
+			}
 		}
+		RefreshLockInBuildMix();
 	}
 
 	uint8_t SongDirector::TriggerUnisonBreak() noexcept {
@@ -239,6 +285,7 @@ namespace music {
 
 	void SongDirector::EnterBreakdown() noexcept {
 		state_.songMode = SongMode::Breakdown;
+		state_.evolutionBridgeActive = false;
 		state_.buildUnlockPending = false;
 		state_.buildDropJustUnlocked = false;
 		state_.buildCallResponseActive = false;
@@ -248,12 +295,14 @@ namespace music {
 		++state_.barCounter;
 		if (inBreakdown) {
 			state_.songMode = SongMode::Breakdown;
+			state_.evolutionBridgeActive = false;
 			return;
 		}
 
 		if (state_.songMode == SongMode::LockInBuild) {
 			if (state_.buildUnlockPending) {
 				state_.buildUnlockPending = false;
+				state_.evolutionBridgeActive = false;
 				state_.buildCallResponseActive = false;
 				state_.songMode = SongMode::FreeFlightGroove;
 				state_.buildDropJustUnlocked = true;
@@ -460,6 +509,7 @@ namespace music {
 
 	void SongDirector::ForceHookSurge() noexcept {
 		state_.songMode = SongMode::FreeFlightGroove;
+		state_.evolutionBridgeActive = false;
 		state_.buildUnlockPending = false;
 		state_.arrangementPhase = ArrangementPhase::Hook;
 		state_.phaseBarIndex = 0u;
@@ -500,6 +550,7 @@ namespace music {
 
 	void SongDirector::ReturnToVerseAfterBreakdown(uint8_t energyHint) noexcept {
 		state_.songMode = SongMode::FreeFlightGroove;
+		state_.evolutionBridgeActive = false;
 		state_.buildUnlockPending = false;
 		state_.buildDropJustUnlocked = false;
 		state_.buildCallResponseActive = false;

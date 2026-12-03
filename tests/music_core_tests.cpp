@@ -625,7 +625,7 @@ namespace {
 		CHECK(kBreakdownTemplateCount == 3u);
 		CHECK(kSignatureBreakCount == 4u);
 		CHECK(kUnisonBreakIndex == 3u);
-		CHECK(kBuildStageCount == 4u);
+		CHECK(kBuildStageCount == 6u);
 
 		const std::array<GenreId, kGenreCount> genres = {
 			GenreId::DarkTechno,
@@ -824,7 +824,13 @@ namespace {
 		const GenrePack& metal = GetGenrePack(GenreId::GrooveMetal);
 		CHECK(metal.Section(SongSection::BreakdownTension).halfTimeFeel);
 		CHECK(CountDrumNoteHits(metal.Section(SongSection::BreakdownTension).drums, kKick) >= 4u);
-		CHECK(CountDrumNoteHits(metal.Section(SongSection::BreakdownDrop).drums, kKick) == 16u);
+		CHECK(metal.Section(SongSection::BreakdownDrop).halfTimeFeel);
+		CHECK(metal.Section(SongSection::BreakdownDrop).drums.trackCount > 0u);
+		CHECK(metal.Section(SongSection::BreakdownDrop).drums.tracks[0].pattern.length == 32u);
+		CHECK(CountDrumNoteHits(metal.Section(SongSection::BreakdownDrop).drums, kKick) >= 4u);
+		CHECK(!metal.breakdowns[0].doubleBassDrop);
+		CHECK(metal.Section(SongSection::BreakdownDrop).lead.ActiveNoteCount() >= 1u);
+		CHECK(metal.Section(SongSection::BreakdownDrop).lead.ActiveNoteCount() <= 4u);
 		bool hasPalmMute = false;
 		const MelodicPattern& metalMainRiff = metal.Section(SongSection::MainGroove).bass;
 		for (uint8_t i = 0; i < metalMainRiff.EffectiveLength(); ++i) {
@@ -856,8 +862,18 @@ namespace {
 		CHECK(symph.defaultKey.root == PitchClass::D);
 		CHECK(symph.defaultKey.scale == ScaleType::HarmonicMinor);
 		CHECK(symph.breakdowns[0].orchestralFocus);
-		CHECK(symph.breakdowns[0].doubleBassDrop);
-		CHECK(CountDrumNoteHits(symph.breakdowns[0].drop.drums, kKick) == 16u);
+		CHECK(!symph.breakdowns[0].doubleBassDrop);
+		CHECK(symph.breakdowns[0].drop.halfTimeFeel);
+		CHECK(symph.breakdowns[0].drop.drums.trackCount > 0u);
+		CHECK(symph.breakdowns[0].drop.drums.tracks[0].pattern.length == 32u);
+		CHECK(CountDrumNoteHits(symph.breakdowns[0].drop.drums, kKick) >= 4u);
+		CHECK(symph.breakdowns[0].drop.lead.ActiveNoteCount() >= 1u);
+		CHECK(symph.breakdowns[0].drop.lead.ActiveNoteCount() <= 4u);
+		CHECK(kBuildStageCount == 6u);
+		for (GenreId gid : { GenreId::DarkTechno, GenreId::MelodicHouse, GenreId::Dubstep, GenreId::GrooveMetal, GenreId::SymphonicMetal }) {
+			const GenrePack& gp = GetGenrePack(gid);
+			CHECK(gp.buildStages[5].drumsGain >= 0.90f);
+		}
 
 		// SymphonicMetal must have ZERO shared lead melodies with GrooveMetal
 		for (size_t i = 0; i < kLeadPoolCount; ++i) {
@@ -999,10 +1015,12 @@ namespace {
 		CHECK(consumedSb == kUnisonBreakIndex);
 		CHECK(dirA.ActiveSignatureBreak().unisonStaccato);
 
-		// 7. State-driven Progressive LockInBuild (Stage 0 -> 1 -> 2 -> 3 -> FreeFlightGroove Drop)
+		// 7. State-driven 6-stage Progressive LockInBuild (0..5 -> FreeFlightGroove) & 3-step Seamless Evolution Bridge
 		dirA.Reset(GenreId::DarkTechno, 0xCAFEBABEu);
 		dirA.EnterLockInBuild(true);
 		CHECK(dirA.CurrentSongMode() == SongMode::LockInBuild);
+		CHECK(!dirA.IsEvolutionBridgeActive());
+		CHECK(dirA.BuildTargetSteps() == SongDirector::kInitialBuildSteps);
 		CHECK(dirA.BuildStage() == 0u);
 		CHECK(!dirA.IsBuildUnlockPending());
 		CHECK(dirA.ActiveBuildStageProfile().leadGain == 0.0f);
@@ -1022,11 +1040,40 @@ namespace {
 		CHECK(!dirA.IsBuildUnlockPending());
 
 		dirA.CommitBuildGate(BuildLaneStyle::Straight, false);
+		CHECK(dirA.BuildStage() == 4u);
+		CHECK(!dirA.IsBuildUnlockPending());
+
+		dirA.CommitBuildGate(BuildLaneStyle::Complex, true);
+		CHECK(dirA.BuildStage() == 5u);
+		CHECK(!dirA.IsBuildUnlockPending());
+
+		dirA.CommitBuildGate(BuildLaneStyle::Straight, false);
 		CHECK(dirA.IsBuildUnlockPending());
-		dirA.OnBarStart(4u, false, 3u);
+		dirA.OnBarStart(6u, false, 3u);
 		CHECK(dirA.CurrentSongMode() == SongMode::FreeFlightGroove);
+		CHECK(!dirA.IsEvolutionBridgeActive());
 		CHECK(dirA.ConsumeBuildDropImpact());
 		CHECK(!dirA.ConsumeBuildDropImpact());
+
+		// Seamless Evolution Bridge: 3 steps, drums >= 0.90 and bass >= 0.85 throughout (never empties to Stage 0)
+		dirA.EnterEvolutionBridge();
+		CHECK(dirA.CurrentSongMode() == SongMode::LockInBuild);
+		CHECK(dirA.IsEvolutionBridgeActive());
+		CHECK(dirA.BuildTargetSteps() == SongDirector::kEvolutionBridgeSteps);
+		CHECK(dirA.CurrentMix().drumsGain >= 0.90f);
+		CHECK(dirA.CurrentMix().bassGain >= 0.85f);
+		dirA.CommitBuildGate(BuildLaneStyle::Complex, true);
+		CHECK(dirA.CurrentMix().drumsGain >= 0.90f);
+		CHECK(dirA.CurrentMix().bassGain >= 0.85f);
+		CHECK(!dirA.IsBuildUnlockPending());
+		dirA.CommitBuildGate(BuildLaneStyle::Straight, false);
+		CHECK(!dirA.IsBuildUnlockPending());
+		dirA.CommitBuildGate(BuildLaneStyle::Complex, true);
+		CHECK(dirA.IsBuildUnlockPending());
+		dirA.OnBarStart(10u, false, 3u);
+		CHECK(dirA.CurrentSongMode() == SongMode::FreeFlightGroove);
+		CHECK(!dirA.IsEvolutionBridgeActive());
+		CHECK(dirA.ConsumeBuildDropImpact());
 
 		// 8. Dedicated Drum/Bass/Lead fill selection & Breakdown exit to Verse
 		uint8_t prevDrumF = dirA.SelectNextDrumFill();

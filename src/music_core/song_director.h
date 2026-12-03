@@ -60,6 +60,9 @@ namespace music {
 		uint32_t barCounter = 0;
 		SongMode songMode = SongMode::FreeFlightGroove;
 		uint8_t buildStage = 0;
+		bool evolutionBridgeActive = false;
+		uint8_t buildTargetSteps = static_cast<uint8_t>(kBuildStageCount);
+		uint8_t buildStepsCommitted = 0u;
 		BuildLaneStyle lastBuildStyle = BuildLaneStyle::Straight;
 		bool buildUnlockPending = false;
 		bool buildDropJustUnlocked = false;
@@ -85,6 +88,8 @@ namespace music {
 	class SongDirector {
 	public:
 		static constexpr uint32_t kDefaultSeed = 0x506D1234u;
+		static constexpr uint8_t kInitialBuildSteps = static_cast<uint8_t>(kBuildStageCount);
+		static constexpr uint8_t kEvolutionBridgeSteps = 3u;
 
 		explicit SongDirector(uint32_t seed = kDefaultSeed) noexcept;
 
@@ -95,6 +100,7 @@ namespace music {
 
 		// Gameplay-driven progressive build & state machine controls
 		void EnterLockInBuild(bool evolveNewRiff = true) noexcept;
+		void EnterEvolutionBridge() noexcept;
 		void CommitBuildGate(BuildLaneStyle style, bool laneSwitched) noexcept;
 		uint8_t TriggerUnisonBreak() noexcept;
 		bool ConsumeBuildDropImpact() noexcept;
@@ -147,6 +153,9 @@ namespace music {
 		Key ActiveKey() const noexcept { return state_.activeKey; }
 		SongMode CurrentSongMode() const noexcept { return state_.songMode; }
 		uint8_t BuildStage() const noexcept { return state_.buildStage; }
+		bool IsEvolutionBridgeActive() const noexcept { return state_.evolutionBridgeActive; }
+		uint8_t BuildTargetSteps() const noexcept { return state_.buildTargetSteps; }
+		uint8_t BuildStepsCommitted() const noexcept { return state_.buildStepsCommitted; }
 		bool IsBuildUnlockPending() const noexcept { return state_.buildUnlockPending; }
 		BuildLaneStyle LastBuildStyle() const noexcept { return state_.lastBuildStyle; }
 		bool BuildCallResponseActive() const noexcept { return state_.buildCallResponseActive; }

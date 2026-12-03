@@ -1124,6 +1124,14 @@ namespace {
 			pumpRms(120);
 			CHECK(engine->ReadTelemetry().buildStage == 3u);
 
+			engine->CommitBuildGate(music::BuildLaneStyle::Straight, false);
+			pumpRms(120);
+			CHECK(engine->ReadTelemetry().buildStage == 4u);
+
+			engine->CommitBuildGate(music::BuildLaneStyle::Complex, true);
+			pumpRms(120);
+			CHECK(engine->ReadTelemetry().buildStage == 5u);
+
 			// Queue unlock on next bar downbeat and wait up to 2 bars
 			engine->CommitBuildGate(music::BuildLaneStyle::Straight, false);
 			bool unlocked = false;
@@ -1358,6 +1366,58 @@ namespace {
 				}
 			}
 			CHECK(std::sqrt(kickSumSq / static_cast<double>(8u * 18u * kChunkFrames)) > 0.05f);
+		}
+
+		// 5. Phase 6B.2 Seamless Evolution Bridge, TriggerBuildRhythmHit & Metal Pinch Harmonics render cleanly
+		{
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(music::GenreId::DarkTechno);
+			engine->SetIntensityLayer(3u);
+			engine->SetPlaying(true);
+			engine->EnterEvolutionBridge();
+			engine->TriggerBuildRhythmHit(music::BuildLaneStyle::Complex, 1u);
+			engine->TriggerBuildRhythmHit(music::BuildLaneStyle::Straight, 0u);
+			double sumSq = 0.0;
+			for (int c = 0; c < 60; ++c) {
+				engine->RenderChunk(buf.data(), kChunkFrames);
+				for (float s : buf) {
+					CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+					sumSq += static_cast<double>(s * s);
+				}
+			}
+			const audio::AudioTelemetry tel = engine->ReadTelemetry();
+			CHECK(tel.songMode == static_cast<uint8_t>(music::SongMode::LockInBuild));
+			CHECK(tel.evolutionBridgeActive == 1u);
+			CHECK(tel.buildTargetSteps == 3u);
+			CHECK(std::sqrt(sumSq / static_cast<double>(60u * kChunkFrames * 2u)) > 0.01f);
+
+			audio::DspSynth pinchSynth(44100);
+			pinchSynth.ApplyGenreProfile(music::GenreId::GrooveMetal);
+			pinchSynth.SetIntensityLayer(4, true);
+			pinchSynth.TriggerPinchHarmonic(62u, 122u, 0.18f);
+			double pinchSumSq = 0.0;
+			for (int c = 0; c < 30; ++c) {
+				pinchSynth.Render(buf.data(), kChunkFrames);
+				for (float s : buf) {
+					CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+					pinchSumSq += static_cast<double>(s * s);
+				}
+			}
+			CHECK(std::sqrt(pinchSumSq / static_cast<double>(30u * kChunkFrames * 2u)) > 0.01f);
+
+			for (music::GenreId mg : { music::GenreId::GrooveMetal, music::GenreId::SymphonicMetal }) {
+				auto mEngine = std::make_unique<audio::AudioEngine>();
+				mEngine->InitOffline(mg);
+				mEngine->SetIntensityLayer(4u);
+				mEngine->SetPlaying(true);
+				mEngine->TriggerBreakdown();
+				for (int c = 0; c < 500; ++c) {
+					mEngine->RenderChunk(buf.data(), kChunkFrames);
+					for (float s : buf) {
+						CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+					}
+				}
+			}
 		}
 	}
 

@@ -431,6 +431,7 @@ namespace audio {
 		bass_ = AcidBassVoice{};
 		metalBass_ = MetalBassVoice{};
 		metalLead_ = MetalLeadVoice{};
+		pinchHarmonic_ = PinchHarmonicVoice{};
 		polyVoices_.fill(PolyVoice{});
 		drone_ = DroneVoice{};
 		breakdown_ = BreakdownState{};
@@ -521,6 +522,9 @@ namespace audio {
 		metalLead_.midPreFilter.SetParams(1200.0f, 0.45f, sampleRate_);
 		metalLead_.cabHpf.SetParams(140.0f, 0.34f, sampleRate_);
 		metalLead_.cabLpf.SetParams(3400.0f, 0.32f, sampleRate_);
+		pinchHarmonic_.screamBpFilter.SetParams(1800.0f, 0.72f, sampleRate_);
+		pinchHarmonic_.cabHpf.SetParams(300.0f, 0.34f, sampleRate_);
+		pinchHarmonic_.cabLpf.SetParams(4600.0f, 0.30f, sampleRate_);
 		orchHpfL_.SetParams(95.0f, 0.18f, sampleRate_);
 		orchHpfR_.SetParams(95.0f, 0.18f, sampleRate_);
 		orchPresenceL_.SetParams(2400.0f, 0.38f, sampleRate_);
@@ -616,6 +620,10 @@ namespace audio {
 			metalLead_.stage = MetalLeadVoice::Stage::Release;
 			metalLead_.ampEnv *= 0.08f;
 		}
+		if (pinchHarmonic_.active) {
+			pinchHarmonic_.env *= 0.08f;
+			pinchHarmonic_.ageSec = pinchHarmonic_.durationSec;
+		}
 		for (PolyVoice& v : polyVoices_) {
 			if (v.stage != PolyVoice::Stage::Idle && !v.isForeground) {
 				v.stage = PolyVoice::Stage::Release;
@@ -629,6 +637,8 @@ namespace audio {
 			metalLead_.stage = MetalLeadVoice::Stage::Idle;
 			metalLead_.ampEnv = 0.0f;
 		}
+		pinchHarmonic_.active = false;
+		pinchHarmonic_.env = 0.0f;
 		for (PolyVoice& v : polyVoices_) {
 			if (v.stage != PolyVoice::Stage::Idle && !v.isForeground) {
 				v.stage = PolyVoice::Stage::Idle;
@@ -1058,12 +1068,38 @@ namespace audio {
 		if (metalLead_.stage != MetalLeadVoice::Stage::Idle) {
 			metalLead_.stage = MetalLeadVoice::Stage::Release;
 		}
+		pinchHarmonic_.active = false;
+		pinchHarmonic_.env = 0.0f;
 		for (PolyVoice& v : polyVoices_) {
 			if (v.stage != PolyVoice::Stage::Idle) {
 				v.stage = PolyVoice::Stage::Release;
 			}
 		}
 		drone_.active = false;
+	}
+
+	void DspSynth::TriggerPinchHarmonic(uint8_t midiNote, uint8_t velocity, float durationSec) noexcept {
+		if (velocity == 0u) {
+			return;
+		}
+		const uint8_t clampedNote = music::ClampMidiNote(midiNote);
+		const float baseFreq = std::max(90.0f, static_cast<float>(music::MidiToFreqHz(clampedNote)));
+		pinchHarmonic_.active = true;
+		pinchHarmonic_.baseFreqHz = baseFreq;
+		pinchHarmonic_.ageSec = 0.0f;
+		pinchHarmonic_.durationSec = std::clamp(durationSec, 0.08f, 0.35f);
+		pinchHarmonic_.oscPhase = 0.0f;
+		pinchHarmonic_.harmPhase = 0.15f;
+		pinchHarmonic_.vibratoPhase = 0.0f;
+		pinchHarmonic_.env = 1.0f;
+		pinchHarmonic_.velocity = std::clamp(static_cast<float>(velocity) / 127.0f, 0.25f, 1.0f);
+		pinchHarmonic_.screamBpFilter.Reset();
+		pinchHarmonic_.cabHpf.Reset();
+		pinchHarmonic_.cabLpf.Reset();
+		const float screamHz = std::clamp(baseFreq * 4.0f, 950.0f, 4200.0f);
+		pinchHarmonic_.screamBpFilter.SetParams(screamHz, 0.72f, sampleRate_);
+		pinchHarmonic_.cabHpf.SetParams(300.0f, 0.34f, sampleRate_);
+		pinchHarmonic_.cabLpf.SetParams(4600.0f, 0.30f, sampleRate_);
 	}
 
 	void DspSynth::SetDroneChord(bool active, music::Key key, int chordDegree, float swellTarget) noexcept {
@@ -1988,6 +2024,90 @@ namespace audio {
 		outSendR = outR * sendAmt;
 	}
 
+	void DspSynth::RenderPinchHarmonic(bool updateFilterCoeffs,
+										 float& outL,
+										 float& outR,
+										 float& outSendL,
+										 float& outSendR) noexcept {
+		outL = 0.0f;
+		outR = 0.0f;
+		outSendL = 0.0f;
+		outSendR = 0.0f;
+		if (!pinchHarmonic_.active) {
+			return;
+		}
+
+		pinchHarmonic_.ageSec += invSampleRate_;
+		pinchHarmonic_.vibratoPhase = WrapPhase(pinchHarmonic_.vibratoPhase + 8.5f * invSampleRate_);
+
+		if (pinchHarmonic_.ageSec <= pinchHarmonic_.durationSec) {
+			const float attackTarget = std::clamp(pinchHarmonic_.ageSec / 0.004f, 0.15f, 1.0f);
+			pinchHarmonic_.env = attackTarget * (1.0f - 0.18f * (pinchHarmonic_.ageSec / pinchHarmonic_.durationSec));
+		} else {
+			pinchHarmonic_.env *= ExpDecayCoeff(0.032f, sampleRate_);
+			if (pinchHarmonic_.env < 1e-4f) {
+				pinchHarmonic_.env = 0.0f;
+				pinchHarmonic_.active = false;
+				return;
+			}
+		}
+
+		// Fast upward pitch bend (+3.8 semitones) + tight aggressive vibrato
+		const float bendSemis = 3.8f * (1.0f - std::exp(-pinchHarmonic_.ageSec / 0.032f));
+		const float vibRamp = std::clamp(pinchHarmonic_.ageSec / 0.035f, 0.0f, 1.0f);
+		const float vibSemis = 0.32f * vibRamp * std::sin(kTwoPi * pinchHarmonic_.vibratoPhase);
+		const float pitchFactor = std::pow(2.0f, (bendSemis + vibSemis) / 12.0f);
+
+		const float freqHz = std::clamp(pinchHarmonic_.baseFreqHz * pitchFactor, 60.0f, sampleRate_ * 0.18f);
+		const float dt = freqHz * invSampleRate_;
+		const float harmDt = std::clamp(freqHz * 4.0f, 120.0f, sampleRate_ * 0.44f) * invSampleRate_;
+		pinchHarmonic_.oscPhase = WrapPhase(pinchHarmonic_.oscPhase + dt);
+		pinchHarmonic_.harmPhase = WrapPhase(pinchHarmonic_.harmPhase + harmDt);
+
+		// Pinch-harmonic overtone stack: suppressed fundamental, screaming 3x + 4x partials + pick squeak
+		const float fund = std::sin(kTwoPi * pinchHarmonic_.oscPhase);
+		const float thirdHarm = std::sin(kTwoPi * WrapPhase(pinchHarmonic_.oscPhase * 3.0f));
+		const float fourthScream = BleppedPulse(pinchHarmonic_.harmPhase, harmDt, 0.32f);
+		const float secondSaw = BleppedSaw(WrapPhase(pinchHarmonic_.oscPhase * 2.0f), std::min(0.45f, dt * 2.0f));
+		const float pickTransient = NextNoise() * 0.28f * std::exp(-pinchHarmonic_.ageSec / 0.008f);
+		const float rawPickup = 0.16f * fund + 0.48f * thirdHarm + 0.58f * fourthScream + 0.24f * secondSaw + pickTransient;
+
+		if (updateFilterCoeffs) {
+			const float screamHz = std::clamp(freqHz * 4.0f, 950.0f, 4400.0f);
+			pinchHarmonic_.screamBpFilter.SetParams(screamHz, 0.72f, sampleRate_);
+			pinchHarmonic_.cabHpf.SetParams(300.0f, 0.34f, sampleRate_);
+			pinchHarmonic_.cabLpf.SetParams(4600.0f, 0.30f, sampleRate_);
+		}
+
+		float bpLow = 0.0f;
+		float bpBand = 0.0f;
+		float bpHigh = 0.0f;
+		pinchHarmonic_.screamBpFilter.Process(rawPickup, bpLow, bpBand, bpHigh);
+		const float driven = (rawPickup * 0.52f + bpBand * 1.15f) * pinchHarmonic_.env;
+
+		constexpr float kPinchDrive = 5.6f;
+		constexpr float kPinchBias = 0.10f;
+		const float biasOff = std::tanh(kPinchDrive * kPinchBias);
+		const float stage1 = std::tanh(kPinchDrive * (driven + kPinchBias)) - biasOff;
+		const float stage2 = std::tanh(2.1f * stage1);
+
+		float hpLow = 0.0f;
+		float hpBand = 0.0f;
+		float hpOut = 0.0f;
+		pinchHarmonic_.cabHpf.Process(stage2, hpLow, hpBand, hpOut);
+		float cabOut = 0.0f;
+		float lpBand = 0.0f;
+		float lpHigh = 0.0f;
+		pinchHarmonic_.cabLpf.Process(hpOut, cabOut, lpBand, lpHigh);
+
+		const float gain = pinchHarmonic_.velocity * std::max(profile_.polyLeadLevel, 0.36f) * 1.15f;
+		const float mono = std::tanh(cabOut * 1.08f) * gain;
+		outL = mono * 0.92f;
+		outR = mono * 1.08f;
+		outSendL = outL * 0.42f;
+		outSendR = outR * 0.42f;
+	}
+
 	void DspSynth::RenderBassOrRiff(float layerNorm,
 									bool updateFilterCoeffs,
 									float cutoffBoostHz,
@@ -2566,6 +2686,17 @@ namespace audio {
 			metalLeadR *= smoothedMix_.leadGain * spotlightGains_.lead;
 			metalLeadSendL *= smoothedMix_.leadGain * spotlightGains_.lead;
 			metalLeadSendR *= smoothedMix_.leadGain * spotlightGains_.lead;
+
+			float pinchL = 0.0f;
+			float pinchR = 0.0f;
+			float pinchSendL = 0.0f;
+			float pinchSendR = 0.0f;
+			RenderPinchHarmonic(updateCoeffs, pinchL, pinchR, pinchSendL, pinchSendR);
+			const float pinchScale = std::max(smoothedMix_.leadGain, 0.78f) * spotlightGains_.lead;
+			metalLeadL += pinchL * pinchScale;
+			metalLeadR += pinchR * pinchScale;
+			metalLeadSendL += pinchSendL * pinchScale;
+			metalLeadSendR += pinchSendR * pinchScale;
 
 			// Sampled TSF Electric Guitar -> DSP High-Gain Tube Amp + Tight Cabinet EQ (140 Hz / 1.4 kHz / 3.8 kHz)
 			float extGtrL = 0.0f;
