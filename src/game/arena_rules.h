@@ -493,8 +493,68 @@ namespace game {
 		float y = 0.0f;
 	};
 
-	inline constexpr float kBezierRailCompletionT = 0.92f;
-	inline constexpr float kBezierEntryRingRadius = 1.08f;
+	inline constexpr float kBezierRailCompletionT = 0.94f;
+	inline constexpr float kBezierChainLaunchMinT = 0.80f;
+	inline constexpr float kBezierEntryRingRadius = 1.12f;
+
+	constexpr float ComputeRailChainProgress(int chainIndex, int chainTotal, float segmentT) noexcept {
+		const int total = (chainTotal > 0) ? chainTotal : 1;
+		const int idx = std::clamp(chainIndex, 0, total - 1);
+		const float seg = std::clamp(segmentT, 0.0f, 1.0f);
+		return std::clamp((static_cast<float>(idx) + seg) / static_cast<float>(total), 0.0f, 1.0f);
+	}
+
+	// Lock-In Rhythm-Build vs. Free-Flight Shooter mode & Build Gate Wall helpers
+	enum class ArenaPlayMode : uint8_t {
+		LockInBuild = 0,
+		FreeFlight = 1
+	};
+
+	inline constexpr float kLockInRailY = -4.6f;
+	inline constexpr int kLockInTotalWalls = 4;
+
+	enum class BuildGateLaneKind : uint8_t {
+		Safe = 0,
+		Complex = 1,
+		ChordShift = 2
+	};
+
+	struct BuildWallLane {
+		float centerX = 0.0f;
+		float halfWidth = 1.25f;
+		BuildGateLaneKind kind = BuildGateLaneKind::Safe;
+		int laneSlot = 0;
+		bool active = false;
+	};
+
+	enum class BuildWallEvalResult : uint8_t {
+		None = 0,
+		PassedLane,
+		HitSolidWall
+	};
+
+	constexpr BuildWallEvalResult EvaluateBuildWallCrossing(float playerX,
+														  float playerHitRadius,
+														  const std::array<BuildWallLane, 3>& lanes,
+														  int laneCount,
+														  int& outLaneIndex) noexcept {
+		outLaneIndex = -1;
+		const int count = std::clamp(laneCount, 0, 3);
+		const float margin = std::max(0.0f, playerHitRadius) * 0.20f;
+		for (int i = 0; i < count; ++i) {
+			const BuildWallLane& l = lanes[static_cast<size_t>(i)];
+			if (!l.active) {
+				continue;
+			}
+			const float safeHalf = std::max(0.15f, l.halfWidth - margin);
+			const float dx = (playerX >= l.centerX) ? (playerX - l.centerX) : (l.centerX - playerX);
+			if (dx <= safeHalf) {
+				outLaneIndex = i;
+				return BuildWallEvalResult::PassedLane;
+			}
+		}
+		return BuildWallEvalResult::HitSolidWall;
+	}
 
 	constexpr BezierPoint2D EvalCubicBezier(BezierPoint2D p0,
 											BezierPoint2D p1,

@@ -51,6 +51,7 @@ namespace audio {
 		uint8_t activeSpotlightMode = 0;  // 0=None, 1=ChordCut, 2=DrumFill, 3=BassFill, 4=GuitarLeadFill
 		uint8_t songMode = 1;             // 0=LockInBuild, 1=FreeFlightGroove, 2=Breakdown
 		uint8_t buildStage = 0;           // 0..3
+		uint32_t unisonHitCounter = 0u;   // Increments on each unison staccato hit
 		double bpm = 132.0;
 		std::array<float, 256> waveform{};
 		std::array<float, 32> spectrum{};

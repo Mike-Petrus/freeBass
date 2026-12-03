@@ -161,6 +161,9 @@ namespace game {
 							const audio::AudioTelemetry& telemetry,
 							float damageFlash,
 							float beatDashFlash) const noexcept;
+		void RenderBeatMetronome(Framebuffer& fb,
+								 const audio::AudioTelemetry& telemetry,
+								 float beatDiamondFlash) const noexcept;
 
 		void DrawWireframe(Framebuffer& fb,
 						   const WireMesh& mesh,

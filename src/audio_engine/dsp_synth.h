@@ -57,9 +57,9 @@ namespace audio {
 		float kickEndHz = 46.0f;
 		float kickPitchDecaySec = 0.042f;
 		float kickAmpDecaySec = 0.30f;
-		float kickClickGain = 0.38f;
+		float kickClickGain = 0.46f;
 		float kickDrive = 1.65f;
-		float kickLevel = 0.92f;
+		float kickLevel = 1.04f;
 
 		// Snare / Clap / Hats / Cymbals
 		float snareClapLevel = 0.56f;
@@ -177,6 +177,7 @@ namespace audio {
 		SpotlightMode ActiveSpotlightMode() const noexcept { return spotlightMode_; }
 		const SpotlightBusGains& CurrentSpotlightGains() const noexcept { return spotlightGains_; }
 		void SetRailModulation(bool active, float progress01) noexcept;
+		void SetRailModulationHold(bool active, float progress01) noexcept;
 		void ReleaseRailWithImpact() noexcept;
 		void TriggerBarrierChoiceFx(bool dashedThrough) noexcept;
 

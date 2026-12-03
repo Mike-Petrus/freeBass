@@ -160,9 +160,9 @@ namespace audio {
 			p.kickEndHz = 48.0f;
 			p.kickPitchDecaySec = 0.045f;
 			p.kickAmpDecaySec = 0.26f;
-			p.kickClickGain = 0.28f;
+			p.kickClickGain = 0.44f;
 			p.kickDrive = 1.45f;
-			p.kickLevel = 0.88f;
+			p.kickLevel = 1.00f;
 
 			p.snareClapLevel = 0.54f;
 			p.snareBodyHz = 152.0f;
@@ -212,9 +212,9 @@ namespace audio {
 			p.kickEndHz = 42.0f;
 			p.kickPitchDecaySec = 0.036f;
 			p.kickAmpDecaySec = 0.25f;
-			p.kickClickGain = 0.48f;
+			p.kickClickGain = 0.50f;
 			p.kickDrive = 1.80f;
-			p.kickLevel = 0.94f;
+			p.kickLevel = 1.06f;
 
 			p.snareClapLevel = 0.78f;
 			p.snareBodyHz = 200.0f;
@@ -268,9 +268,9 @@ namespace audio {
 			p.kickEndHz = 54.0f;
 			p.kickPitchDecaySec = 0.024f;
 			p.kickAmpDecaySec = 0.122f;
-			p.kickClickGain = 0.80f;
+			p.kickClickGain = 0.84f;
 			p.kickDrive = 1.85f;
-			p.kickLevel = 0.92f;
+			p.kickLevel = 1.08f;
 
 			p.snareClapLevel = 0.80f;
 			p.snareBodyHz = 200.0f;
@@ -320,9 +320,9 @@ namespace audio {
 			p.kickEndHz = 52.0f;
 			p.kickPitchDecaySec = 0.024f;
 			p.kickAmpDecaySec = 0.125f;
-			p.kickClickGain = 0.78f;
+			p.kickClickGain = 0.82f;
 			p.kickDrive = 1.82f;
-			p.kickLevel = 0.90f;
+			p.kickLevel = 1.06f;
 
 			p.snareClapLevel = 0.80f;
 			p.snareBodyHz = 200.0f;
@@ -399,7 +399,7 @@ namespace audio {
 		mixSmoothCoeff_ = 1.0f - ExpDecayCoeff(0.075f, sampleRate_);
 		kickPulseDecayCoeff_ = ExpDecayCoeff(0.11f, sampleRate_);
 		drumTransientDuckDecayCoeff_ = ExpDecayCoeff(0.018f, sampleRate_);
-		kickTransientCarveDecayCoeff_ = ExpDecayCoeff(0.011f, sampleRate_);
+		kickTransientCarveDecayCoeff_ = ExpDecayCoeff(0.030f, sampleRate_);
 		snareTransientDuckDecayCoeff_ = ExpDecayCoeff(0.016f, sampleRate_);
 		railDropImpactDecayCoeff_ = ExpDecayCoeff(0.090f, sampleRate_);
 		spotlightAttackCoeff_ = 1.0f - ExpDecayCoeff(0.018f, sampleRate_);
@@ -683,17 +683,15 @@ namespace audio {
 			kick_.ampEnv = 1.0f;
 			kick_.velocity = velNorm;
 			kick_.beaterClickFilter.Reset();
-			kick_.beaterClickFilter.SetParams((doubleBass || isMetalMode) ? 4000.0f : 3200.0f,
-											  (doubleBass || isMetalMode) ? 0.55f : 0.42f,
+			kick_.beaterClickFilter.SetParams((doubleBass || isMetalMode) ? 3950.0f : 3200.0f,
+											  (doubleBass || isMetalMode) ? 0.56f : 0.48f,
 											  sampleRate_);
 			sidechainEnv_ = std::max(sidechainEnv_, velNorm);
 			kickPulse_ = std::max(kickPulse_, velNorm);
 			if (doubleBass) {
 				drumTransientDuckEnv_ = std::max(drumTransientDuckEnv_, velNorm * 0.72f);
 			}
-			if (doubleBass || isMetalMode) {
-				kickTransientCarveEnv_ = std::max(kickTransientCarveEnv_, velNorm);
-			}
+			kickTransientCarveEnv_ = std::max(kickTransientCarveEnv_, velNorm);
 			break;
 		}
 
@@ -1190,6 +1188,11 @@ namespace audio {
 			ReleaseRailWithImpact();
 			return;
 		}
+		SetRailModulationHold(active, clampedProg);
+	}
+
+	void DspSynth::SetRailModulationHold(bool active, float progress01) noexcept {
+		const float clampedProg = std::isfinite(progress01) ? std::clamp(progress01, 0.0f, 1.0f) : 0.0f;
 		if (!railActive_ && active) {
 			railHpf1L_.Reset();
 			railHpf1R_.Reset();
@@ -1216,9 +1219,9 @@ namespace audio {
 		railHpf2R_.Reset();
 		railDropImpactEnv_ = 1.0f;
 		railDropSubPhase_ = 0.0f;
-		railReleaseEnv_ = 0.65f;
+		railReleaseEnv_ = 0.68f;
 		railReleasePhase_ = 0.0f;
-		TriggerDrum(music::kCrash, 122u);
+		TriggerDrum(music::kCrash, 125u);
 	}
 
 	void DspSynth::TriggerBarrierChoiceFx(bool dashedThrough) noexcept {
@@ -1247,28 +1250,24 @@ namespace audio {
 		kick_.phase = WrapPhase(kick_.phase + freqHz * invSampleRate_);
 		const float body = std::sin(kTwoPi * kick_.phase);
 
-		// Monitor-audible upper-bass chest thump (180 -> 150 Hz) + sharp bandpassed beater click (3.5-4.5 kHz)
-		float upperThump = 0.0f;
-		float click = 0.0f;
-		if (doubleBass || profile_.bassMode == BassSynthMode::MetalGuitarRiff) {
-			const float thumpHz = 150.0f + 30.0f * std::exp(-t / 0.015f);
-			kick_.upperThumpPhase = WrapPhase(kick_.upperThumpPhase + thumpHz * invSampleRate_);
-			upperThump = std::sin(kTwoPi * kick_.upperThumpPhase) * std::exp(-t / 0.024f) * 0.48f;
+		// Monitor-audible upper-bass chest punch (165-220 Hz) + crisp bandpassed beater click (2.8-4.5 kHz)
+		const bool metalOrDouble = (doubleBass || profile_.bassMode == BassSynthMode::MetalGuitarRiff);
+		const float thumpHz = 165.0f + 55.0f * std::exp(-t / 0.016f);
+		kick_.upperThumpPhase = WrapPhase(kick_.upperThumpPhase + thumpHz * invSampleRate_);
+		const float upperThump = std::sin(kTwoPi * kick_.upperThumpPhase) * std::exp(-t / 0.026f) *
+								 (metalOrDouble ? 0.58f : 0.44f);
 
-			const float clickEnv = std::exp(-t / 0.0024f);
-			const float rawClick = 0.60f * NextNoise() + 0.40f * std::sin(kTwoPi * WrapPhase(kick_.phase * 8.0f));
-			float cLow = 0.0f, cBand = 0.0f, cHigh = 0.0f;
-			kick_.beaterClickFilter.Process(rawClick, cLow, cBand, cHigh);
-			const float clickGain = std::max(profile_.kickClickGain, 0.78f);
-			click = (cBand * 1.65f + 0.35f * cHigh) * clickEnv * clickGain;
-		} else {
-			const float clickEnv = std::exp(-t / 0.0018f);
-			click = (std::sin(kTwoPi * WrapPhase(kick_.phase * 3.5f)) + 0.5f * NextNoise()) *
-					clickEnv * profile_.kickClickGain;
-		}
+		const float clickEnv = std::exp(-t / 0.0026f);
+		const float rawClick = 0.60f * NextNoise() + 0.40f * std::sin(kTwoPi * WrapPhase(kick_.phase * 8.0f));
+		float cLow = 0.0f, cBand = 0.0f, cHigh = 0.0f;
+		kick_.beaterClickFilter.Process(rawClick, cLow, cBand, cHigh);
+		const float clickGain = metalOrDouble
+			? std::max(profile_.kickClickGain, 0.84f)
+			: std::max(profile_.kickClickGain, 0.46f);
+		const float click = (cBand * 1.75f + 0.38f * cHigh) * clickEnv * clickGain;
 
 		const float ampDecaySec = rapidRun
-			? 0.072f
+			? 0.068f
 			: (doubleBass ? std::min(profile_.kickAmpDecaySec, 0.105f) : profile_.kickAmpDecaySec);
 		kick_.ampEnv *= ExpDecayCoeff(ampDecaySec * 0.35f, sampleRate_);
 		kick_.timeSec += invSampleRate_;
@@ -2728,8 +2727,8 @@ namespace audio {
 				drumTransientDuckEnv_ = 0.0f;
 			}
 
-			// Fast 25ms kick carve & 35ms snare duck so rapid double-bass kicks and backbeats slice through guitars
-			const float kickCarveGain = 1.0f - std::clamp(0.38f * kickTransientCarveEnv_, 0.0f, 0.42f);
+			// Crisp 30ms full-band kick transient duck (~0.55x on guitars/bass/pads) + 35ms snare duck
+			const float kickCarveGain = 1.0f - std::clamp(0.45f * kickTransientCarveEnv_, 0.0f, 0.45f);
 			kickTransientCarveEnv_ *= kickTransientCarveDecayCoeff_;
 			if (kickTransientCarveEnv_ < 1e-5f) {
 				kickTransientCarveEnv_ = 0.0f;
@@ -2746,50 +2745,55 @@ namespace audio {
 				fgDuckEnv_ = 0.0f;
 			}
 
-			const float rhythmDuck = isMetalRiffMode ? (duckGain * transientCutGain * kickCarveGain * snareDuckGain) : duckGain;
+			const float rhythmDuck = isMetalRiffMode
+				? (duckGain * transientCutGain * kickCarveGain * snareDuckGain)
+				: (duckGain * kickCarveGain);
 			const float metalBassDuck = duckGain * kickCarveGain;
 			const float duckedBassL = (bassL * rhythmDuck + metalBassSig * metalBassDuck) * fgDuckGain;
 			const float duckedBassR = (bassR * rhythmDuck + metalBassSig * metalBassDuck) * fgDuckGain;
-			const float duckedPolyL = ((polyLowL + (metalLeadL + extGtrL) * transientCutGain + delayOutL) * duckGain +
-									   droneDryL * droneDuckGain + orchDryL * orchDuckGain * transientCutGain) * fgDuckGain;
-			const float duckedPolyR = ((polyLowR + (metalLeadR + extGtrR) * transientCutGain + delayOutR) * duckGain +
-									   droneDryR * droneDuckGain + orchDryR * orchDuckGain * transientCutGain) * fgDuckGain;
+			const float duckedPolyL = ((polyLowL + (metalLeadL + extGtrL) * transientCutGain + delayOutL) * duckGain * kickCarveGain +
+									   droneDryL * droneDuckGain * kickCarveGain +
+									   orchDryL * orchDuckGain * transientCutGain * kickCarveGain) * fgDuckGain;
+			const float duckedPolyR = ((polyLowR + (metalLeadR + extGtrR) * transientCutGain + delayOutR) * duckGain * kickCarveGain +
+									   droneDryR * droneDuckGain * kickCarveGain +
+									   orchDryR * orchDuckGain * transientCutGain * kickCarveGain) * fgDuckGain;
 			const float sidechainedFgL = fgDuckableL * duckGain;
 			const float sidechainedFgR = fgDuckableR * duckGain;
 
-			// 6. Sum Drums (scaled by arrangement + spotlight drumsGain + foreground duck) + Ducked Mix + Foreground Stabs
+			// 6. Sum Drums (pre-saturation kick presence boost + arrangement/spotlight drumsGain + foreground duck) + Ducked Mix
 			const float drumScale = smoothedMix_.drumsGain * spotlightGains_.drums * fgDuckGain;
-			const float drumMono = (kick + snareClap + tom + hats) * drumScale + (whoosh + riser) * fgDuckGain + weaveWhoosh;
+			const float drumMono = (kick * 1.16f + snareClap + tom + hats) * drumScale + (whoosh + riser) * fgDuckGain + weaveWhoosh;
 			float rawL = drumMono + cymL * drumScale + duckedBassL + duckedPolyL + fgPolyL + sidechainedFgL;
 			float rawR = drumMono + cymR * drumScale + duckedBassR + duckedPolyR + fgPolyR + sidechainedFgR;
 
-			// 7. Bold Master DJ High-Pass + Resonant Band Sweep + Tempo-Synced Beat-Stutter Echo + Release Slam
+			// 7. Aggressive Cascaded 2-Pole Master DJ High-Pass (55 -> 3400 Hz) + Resonant Peak + Tempo-Synced Echo + Slam
 			railEnv_ += railAttackSmoothCoeff * ((railActive_ ? 1.0f : 0.0f) - railEnv_);
 			railProgressSmoothed_ += railAttackSmoothCoeff * (railProgressTarget_ - railProgressSmoothed_);
 			if (railEnv_ > 1e-4f && delayBuffer_ != nullptr) {
 				const float p = std::clamp(railProgressSmoothed_, 0.0f, 1.0f);
 				if (updateCoeffs) {
-					const float hpfHz = 55.0f * std::pow(2200.0f / 55.0f, p);
-					const float qRes = std::clamp(0.28f + 0.48f * p, 0.25f, 0.78f);
+					const float hpfHz = 55.0f * std::pow(3400.0f / 55.0f, p);
+					const float qRes = std::clamp(0.42f + 0.44f * p, 0.38f, 0.86f);
+					const float qRes2 = std::clamp(0.26f + 0.24f * p, 0.22f, 0.52f);
 					railHpf1L_.SetParams(hpfHz, qRes, sampleRate_);
 					railHpf1R_.SetParams(hpfHz, qRes, sampleRate_);
-					railHpf2L_.SetParams(hpfHz, 0.22f, sampleRate_);
-					railHpf2R_.SetParams(hpfHz, 0.22f, sampleRate_);
+					railHpf2L_.SetParams(hpfHz, qRes2, sampleRate_);
+					railHpf2R_.SetParams(hpfHz, qRes2, sampleRate_);
 				}
 
 				float l1 = 0.0f, b1 = 0.0f, h1 = 0.0f;
 				float l2 = 0.0f, b2 = 0.0f, h2 = 0.0f;
 				railHpf1L_.Process(rawL, l1, b1, h1);
 				railHpf2L_.Process(h1, l2, b2, h2);
-				const float sweptL = h2 + std::tanh(b1 * (0.34f * p));
+				const float sweptL = h2 + std::tanh(b1 * (0.42f * p));
 
 				float r1l = 0.0f, r1b = 0.0f, r1h = 0.0f;
 				float r2l = 0.0f, r2b = 0.0f, r2h = 0.0f;
 				railHpf1R_.Process(rawR, r1l, r1b, r1h);
 				railHpf2R_.Process(r1h, r2l, r2b, r2h);
-				const float sweptR = r2h + std::tanh(r1b * (0.34f * p));
+				const float sweptR = r2h + std::tanh(r1b * (0.42f * p));
 
-				// Subtle tempo-synced beat-stutter / echo tail (1/8th -> 1/16th as p rises)
+				// Subtle tempo-synced beat-stutter / echo wash (1/8th -> 1/16th as p rises)
 				const float echoBeats = (p > 0.65f) ? 0.25f : 0.50f;
 				const size_t echoDelaySamples = std::clamp(
 					static_cast<size_t>(std::lround(beatSec * echoBeats * sampleRate_)),
@@ -2798,12 +2802,12 @@ namespace audio {
 				const size_t echoReadIdx = (railEchoWriteIdx_ + kRailEchoBufSize - echoDelaySamples) % kRailEchoBufSize;
 				const float echoL = delayBuffer_->railEchoL[echoReadIdx];
 				const float echoR = delayBuffer_->railEchoR[echoReadIdx];
-				const float echoFb = 0.26f + 0.18f * p;
+				const float echoFb = 0.28f + 0.18f * p;
 				delayBuffer_->railEchoL[railEchoWriteIdx_] = FlushDenormal(sweptL + echoR * echoFb);
 				delayBuffer_->railEchoR[railEchoWriteIdx_] = FlushDenormal(sweptR + echoL * echoFb);
 				railEchoWriteIdx_ = (railEchoWriteIdx_ + 1u) % kRailEchoBufSize;
 
-				const float echoWet = 0.16f + 0.20f * p;
+				const float echoWet = 0.18f + 0.22f * p;
 				const float djL = sweptL + echoL * echoWet;
 				const float djR = sweptR + echoR * echoWet;
 				rawL = rawL * (1.0f - railEnv_) + djL * railEnv_;
@@ -2811,9 +2815,12 @@ namespace audio {
 			}
 
 			if (railDropImpactEnv_ > 1e-4f) {
-				railDropSubPhase_ = WrapPhase(railDropSubPhase_ + 52.0f * invSampleRate_);
-				const float subBoom = std::sin(kTwoPi * railDropSubPhase_) * railDropImpactEnv_ * 0.34f;
-				const float impactBoost = 1.0f + 0.26f * railDropImpactEnv_; // ~ +2 dB slam
+				const float dropChestHz = 50.0f + 115.0f * (railDropImpactEnv_ * railDropImpactEnv_);
+				railDropSubPhase_ = WrapPhase(railDropSubPhase_ + dropChestHz * invSampleRate_);
+				const float subBoom = (std::sin(kTwoPi * railDropSubPhase_) * 0.65f +
+									   std::sin(kTwoPi * WrapPhase(railDropSubPhase_ * 0.5f)) * 0.35f) *
+									  railDropImpactEnv_ * 0.44f;
+				const float impactBoost = 1.0f + 0.34f * railDropImpactEnv_; // ~ +2.5 dB bass-drop slam
 				rawL = rawL * impactBoost + subBoom;
 				rawR = rawR * impactBoost + subBoom;
 				railDropImpactEnv_ *= railDropImpactDecayCoeff_;

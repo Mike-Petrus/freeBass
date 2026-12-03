@@ -161,6 +161,7 @@ namespace audio {
 
 		// Returns the latest lock-free telemetry snapshot from the audio thread.
 		AudioTelemetry ReadTelemetry() const noexcept;
+		float CurrentDrumSpotlightGain() const noexcept { return dspSynth_.CurrentSpotlightGains().drums; }
 
 		// Internal audio-thread render entrypoint called by the SDL3 stream callback.
 		void RenderChunk(float* outStereo, uint32_t chunkFrames) noexcept;
@@ -299,6 +300,7 @@ namespace audio {
 		bool buildUnlockedFullGroove_ = false;
 		bool railWasActive_ = false;
 		float lastRailProgress_ = 0.0f;
+		uint32_t unisonHitCounter_ = 0u;
 		TsfGuitarExpr guitarExpr_{};
 
 		std::array<ActiveNote, kMaxActiveNotes> activeNotes_{};

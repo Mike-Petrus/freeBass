@@ -1041,10 +1041,12 @@ namespace {
 
 			engine->TriggerSpotlightFill(audio::FillSpotlightType::GuitarLead);
 			CHECK(waitForSpotlight(audio::SpotlightMode::GuitarLeadFill));
+			pumpAndVerify(180); // Let the 1-bar GuitarLeadFill finish cleanly
 
 			engine->TriggerStaggeredGateStep(3, 0u, 4u);
-			pumpAndVerify(8);
-			CHECK(engine->ReadTelemetry().activeSpotlightMode == static_cast<uint8_t>(audio::SpotlightMode::ChordCut));
+			pumpAndVerify(12);
+			CHECK(engine->ReadTelemetry().activeSpotlightMode != static_cast<uint8_t>(audio::SpotlightMode::ChordCut));
+			CHECK(engine->CurrentDrumSpotlightGain() >= 0.85f);
 
 			// Breakdown protection + smooth exit back to Verse (ArrangementPhase::Verse == 0)
 			engine->TriggerBreakdown();
@@ -1224,6 +1226,141 @@ namespace {
 		}
 	}
 
+	void TestPhase6BAudioMixUnisonAndDjFilter(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::AudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		// 1. Sample-locked unisonHitCounter increments during active UnisonBreak and stops after break ends
+		for (music::GenreId g : { music::GenreId::DarkTechno, music::GenreId::GrooveMetal, music::GenreId::SymphonicMetal }) {
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(g);
+			engine->SetIntensityLayer(3u);
+			engine->SetPlaying(true);
+			engine->RenderChunk(buf.data(), kChunkFrames);
+			const uint32_t startHits = engine->ReadTelemetry().unisonHitCounter;
+
+			engine->TriggerUnisonBreak();
+			bool sawActive = false;
+			bool sawReturn = false;
+			uint32_t hitsDuringBreak = 0u;
+			uint32_t hitsAtReturn = 0u;
+
+			for (int c = 0; c < 1300; ++c) {
+				engine->RenderChunk(buf.data(), kChunkFrames);
+				for (float s : buf) {
+					CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+				}
+				const audio::AudioTelemetry tel = engine->ReadTelemetry();
+				if (tel.signatureBreakActive == 2u) {
+					sawActive = true;
+					hitsDuringBreak = tel.unisonHitCounter;
+				} else if (sawActive && tel.signatureBreakActive == 0u) {
+					sawReturn = true;
+					hitsAtReturn = tel.unisonHitCounter;
+					break;
+				}
+			}
+			CHECK(sawActive);
+			CHECK(sawReturn);
+			CHECK(hitsDuringBreak >= startHits + 6u);
+
+			// Confirm counter stops incrementing once back in normal groove
+			for (int c = 0; c < 80; ++c) {
+				engine->RenderChunk(buf.data(), kChunkFrames);
+			}
+			CHECK(engine->ReadTelemetry().unisonHitCounter == hitsAtReturn);
+		}
+
+		// 2. Integrated chord gates never hard-mute drums below 0.3x
+		for (music::GenreId g : { music::GenreId::DarkTechno, music::GenreId::MelodicHouse, music::GenreId::Dubstep, music::GenreId::GrooveMetal, music::GenreId::SymphonicMetal }) {
+			auto engine = std::make_unique<audio::AudioEngine>();
+			engine->InitOffline(g);
+			engine->SetIntensityLayer(3u);
+			engine->SetPlaying(true);
+			engine->TriggerStaggeredGateStep(4, 1u, 4u);
+			for (int c = 0; c < 10; ++c) {
+				engine->RenderChunk(buf.data(), kChunkFrames);
+			}
+			CHECK(engine->ReadTelemetry().activeSpotlightMode != static_cast<uint8_t>(audio::SpotlightMode::ChordCut));
+			CHECK(engine->CurrentDrumSpotlightGain() > 0.30f);
+			CHECK(engine->CurrentDrumSpotlightGain() >= 0.85f);
+		}
+
+		// 3. Cascaded 2-pole DJ High-Pass (55 -> 3400 Hz) strongly attenuates < 250 Hz low-end at 0.9f
+		{
+			auto measureBelow250Hz = [&](audio::DspSynth& synth, int chunks) {
+				float lpf = 0.0f;
+				// 1-pole LPF at ~250 Hz @ 44.1 kHz
+				constexpr float kAlpha250 = 0.035f;
+				double sumSq = 0.0;
+				for (int c = 0; c < chunks; ++c) {
+					synth.Render(buf.data(), kChunkFrames);
+					for (uint32_t i = 0; i < kChunkFrames; ++i) {
+						const float l = buf[i * 2u];
+						const float r = buf[i * 2u + 1u];
+						CHECK(std::isfinite(l) && std::isfinite(r));
+						const float mono = 0.5f * (l + r);
+						lpf += kAlpha250 * (mono - lpf);
+						sumSq += static_cast<double>(lpf * lpf);
+					}
+				}
+				return static_cast<float>(std::sqrt(sumSq / static_cast<double>(chunks * static_cast<int>(kChunkFrames))));
+			};
+
+			audio::DspSynth drySynth(44100);
+			drySynth.ApplyGenreProfile(music::GenreId::DarkTechno);
+			drySynth.SetIntensityLayer(4, true);
+			drySynth.NoteOnBassEx(38u, 120u, true, false, music::WobbleRate::None);
+			drySynth.TriggerDrum(music::kKick, 124u);
+			const float dryLow = measureBelow250Hz(drySynth, 32);
+
+			audio::DspSynth djSynth(44100);
+			djSynth.ApplyGenreProfile(music::GenreId::DarkTechno);
+			djSynth.SetIntensityLayer(4, true);
+			djSynth.SetRailModulation(true, 0.90f);
+			djSynth.NoteOnBassEx(38u, 120u, true, false, music::WobbleRate::None);
+			djSynth.TriggerDrum(music::kKick, 124u);
+			const float djLow = measureBelow250Hz(djSynth, 32);
+
+			CHECK(dryLow > 0.04f);
+			CHECK(djLow < dryLow * 0.35f);
+
+			djSynth.SetRailModulation(false, 0.95f);
+			for (int c = 0; c < 20; ++c) {
+				djSynth.Render(buf.data(), kChunkFrames);
+				for (float s : buf) {
+					CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+				}
+			}
+		}
+
+		// 4. Rapid 16th-note double-bass monitor kick presence & carve stays finite and strong
+		{
+			audio::DspSynth metalSynth(44100);
+			metalSynth.ApplyGenreProfile(music::GenreId::GrooveMetal);
+			metalSynth.SetIntensityLayer(4, true);
+			metalSynth.SetDoubleBassKickMode(true);
+			double kickSumSq = 0.0;
+			for (int hit = 0; hit < 8; ++hit) {
+				metalSynth.TriggerDrum(music::kKick, 127u);
+				metalSynth.NoteOnBassEx(38u, 118u, false, true, music::WobbleRate::None);
+				for (int c = 0; c < 18; ++c) {
+					metalSynth.Render(buf.data(), kChunkFrames);
+					for (uint32_t i = 0; i < kChunkFrames; ++i) {
+						const float l = buf[i * 2u];
+						const float r = buf[i * 2u + 1u];
+						CHECK(std::isfinite(l) && std::isfinite(r));
+						CHECK(l >= -1.0f && l <= 1.0f);
+						CHECK(r >= -1.0f && r <= 1.0f);
+						const float mono = 0.5f * (l + r);
+						kickSumSq += static_cast<double>(mono * mono);
+					}
+				}
+			}
+			CHECK(std::sqrt(kickSumSq / static_cast<double>(8u * 18u * kChunkFrames)) > 0.05f);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1246,6 +1383,7 @@ int main() {
 	TestSpotlightMixMetalBassAndBreakdownExit(failures);
 	TestProgressiveBuildStagesAndUnisonBreaks(failures);
 	TestMasterDjRailFilterSweepAndDubstepSubIsolation(failures);
+	TestPhase6BAudioMixUnisonAndDjFilter(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

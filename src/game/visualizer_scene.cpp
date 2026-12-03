@@ -23,6 +23,7 @@ namespace game {
 		  vfx_(screenWidth, screenHeight),
 		  arena_(audioEngine) {
 		input_.Init();
+		arena_.Reset(vfx_);
 	}
 
 	void VisualizerScene::Shutdown() {
@@ -132,22 +133,8 @@ namespace game {
 
 		case SDLK_L:
 			if (!isRepeat) {
-				const audio::AudioTelemetry tel = audio_.ReadTelemetry();
-				if (tel.songMode != static_cast<uint8_t>(music::SongMode::LockInBuild)) {
-					auditionBuildStep_ = 0u;
-					audio_.EnterLockInBuild(true);
-					arena_.NotifyBuildAudition(vfx_, true, 0u);
-				} else {
-					++auditionBuildStep_;
-					const music::BuildLaneStyle style = ((auditionBuildStep_ & 1u) != 0u)
-						? music::BuildLaneStyle::Complex
-						: music::BuildLaneStyle::Straight;
-					audio_.CommitBuildGate(style, true);
-					const uint8_t nextStage = (tel.buildStage >= 3u)
-						? 4u
-						: static_cast<uint8_t>(tel.buildStage + 1u);
-					arena_.NotifyBuildAudition(vfx_, false, nextStage);
-				}
+				++auditionBuildStep_;
+				arena_.HandleLockInHotkey(vfx_);
 			}
 			break;
 

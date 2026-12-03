@@ -302,6 +302,7 @@ namespace audio {
 		buildUnlockedFullGroove_ = false;
 		railWasActive_ = false;
 		lastRailProgress_ = 0.0f;
+		unisonHitCounter_ = 0u;
 		guitarExpr_ = TsfGuitarExpr{};
 
 		dspSynth_.ApplyGenreProfile(activeGenre_);
@@ -946,29 +947,26 @@ namespace audio {
 				break;
 
 			case AudioCommandType::TriggerStaggeredGateStep: {
-				if (!IsBreakdownActive()) {
-					dspSynth_.SetSpotlightMode(SpotlightMode::ChordCut, 0.45f);
-				}
+				// Integrated harmonic bloom: update live chord degree & blend smoothly into the active band mix
+				// without cutting/muting drums, bass, or rhythm guitars.
 				const music::Chord baseChord = music::BuildDiatonicChord(activeKey_, cmd.intValue, 4, true);
 				const music::Chord voiced = music::SpreadVoicing(baseChord);
 				const uint8_t stepIdx = cmd.stepCount;
 				const uint8_t totalSteps = (cmd.durationSixteenths > 0u) ? cmd.durationSixteenths : 1u;
-				const uint8_t stabVel = static_cast<uint8_t>(std::min<int>(126, 98 + static_cast<int>(stepIdx) * 8));
+				const uint8_t bloomVel = static_cast<uint8_t>(std::min<int>(98, 76 + static_cast<int>(stepIdx) * 6));
 				const bool isFinalStep = (static_cast<uint32_t>(stepIdx) + 1u >= static_cast<uint32_t>(totalSteps));
-				const uint32_t fgDur = DurationFromSixteenths(isFinalStep ? 5.5 : 3.5);
+				const uint32_t padDur = DurationFromSixteenths(isFinalStep ? 6.0 : 4.0);
+
+				for (uint8_t i = 0; i < voiced.count; ++i) {
+					TriggerNote(kPadChannel, voiced.notes[i], bloomVel, padDur);
+				}
 
 				switch (activeGenre_) {
 				case music::GenreId::GrooveMetal: {
-					// Cohesive guitar dyad chord stab + 3-note harmonized metal mini-lick answer
 					const music::MidiNote stabRoot = music::DegreeToMidi(activeKey_, cmd.intValue, 3);
 					const music::MidiNote stabFifth = music::DegreeToMidi(activeKey_, cmd.intValue + 4, 3);
-					const music::MidiNote stabOct = music::DegreeToMidi(activeKey_, cmd.intValue, 4);
-					dspSynth_.NoteOnForegroundStab(stabRoot, stabVel);
-					dspSynth_.NoteOnForegroundStab(stabFifth, static_cast<uint8_t>(std::max<int>(70, stabVel - 8)));
-					if (isFinalStep) {
-						dspSynth_.NoteOnForegroundStab(stabOct, stabVel);
-					}
-					TriggerNote(music::kDrumChannel, music::kCrash, static_cast<uint8_t>(isFinalStep ? 120u : 96u), DurationFromSixteenths(4.0));
+					dspSynth_.NoteOnForegroundStab(stabRoot, bloomVel);
+					dspSynth_.NoteOnForegroundStab(stabFifth, static_cast<uint8_t>(std::max<int>(64, bloomVel - 8)));
 
 					const std::array<int, 3> lickOffsets = ((stepIdx & 1u) == 0u)
 						? std::array<int, 3>{ 2, 4, 7 }
@@ -979,8 +977,8 @@ namespace audio {
 						ev.type = PendingEventType::GuitarLeadNote;
 						ev.delaySamples = static_cast<uint64_t>(std::llround(sixteenthSamples * static_cast<double>(m + 1u)));
 						ev.midiNote = music::DegreeToMidi(activeKey_, cmd.intValue + lickOffsets[m], 4);
-						ev.velocity = static_cast<uint8_t>(std::min<int>(122, 92 + static_cast<int>(m) * 8));
-						ev.durationSixteenths = (m == 2u) ? 3u : 1u;
+						ev.velocity = static_cast<uint8_t>(std::min<int>(106, 82 + static_cast<int>(m) * 6));
+						ev.durationSixteenths = (m == 2u) ? 2u : 1u;
 						ev.accent = (m == 2u) || isFinalStep;
 						ev.useDistortion = true;
 						ev.active = true;
@@ -990,17 +988,11 @@ namespace audio {
 				}
 
 				case music::GenreId::SymphonicMetal: {
-					// Orchestral chord hit + fast harmonic-minor violin flourish
 					for (uint8_t i = 0; i < voiced.count; ++i) {
-						TriggerOrchestralNote(kOrchStringsChannel, voiced.notes[i], stabVel, DurationFromSixteenths(8.0));
-						TriggerOrchestralNote(kOrchBrassChannel, voiced.notes[i], static_cast<uint8_t>(std::min(127, stabVel + 8)), fgDur);
-						TriggerOrchestralNote(kOrchChoirChannel, voiced.notes[i], stabVel, DurationFromSixteenths(8.0));
-						TriggerOrchestralNote(kOrchMarcatoStringsChannel, voiced.notes[i], stabVel, DurationFromSixteenths(2.0));
-						dspSynth_.NoteOnForegroundStab(voiced.notes[i], static_cast<uint8_t>(stabVel * 3 / 4));
+						TriggerOrchestralNote(kOrchStringsChannel, voiced.notes[i], bloomVel, DurationFromSixteenths(8.0));
+						TriggerOrchestralNote(kOrchChoirChannel, voiced.notes[i], static_cast<uint8_t>(std::max<int>(68, bloomVel - 4)), DurationFromSixteenths(8.0));
+						dspSynth_.NoteOnForegroundStab(voiced.notes[i], static_cast<uint8_t>(bloomVel * 3 / 4));
 					}
-					const music::MidiNote timpNote = music::DegreeToMidi(activeKey_, cmd.intValue, 2);
-					TriggerOrchestralNote(kOrchTimpaniChannel, timpNote, 122u, DurationFromSixteenths(4.0));
-
 					const std::array<int, 3> runOffsets = { 2, 4, 6 };
 					const double sixteenthSamples = clock_.SamplesPerSixteenth();
 					for (size_t m = 0; m < runOffsets.size(); ++m) {
@@ -1009,8 +1001,8 @@ namespace audio {
 						ev.channel = kOrchTremoloStringsChannel;
 						ev.delaySamples = static_cast<uint64_t>(std::llround(sixteenthSamples * static_cast<double>(m + 1u)));
 						ev.midiNote = music::DegreeToMidi(activeKey_, cmd.intValue + runOffsets[m], (m == 2u) ? 5 : 4);
-						ev.velocity = static_cast<uint8_t>(std::min<int>(124, 96 + static_cast<int>(m) * 8));
-						ev.durationSixteenths = (m == 2u) ? 3u : 1u;
+						ev.velocity = static_cast<uint8_t>(std::min<int>(108, 84 + static_cast<int>(m) * 6));
+						ev.durationSixteenths = (m == 2u) ? 2u : 1u;
 						ev.active = true;
 						SchedulePendingEvent(ev);
 					}
@@ -1018,13 +1010,9 @@ namespace audio {
 				}
 
 				case music::GenreId::MelodicHouse: {
-					// Sidechained chord bloom + shimmering piano/pluck counter-line
 					for (uint8_t i = 0; i < voiced.count; ++i) {
-						dspSynth_.NoteOnForegroundStab(voiced.notes[i], stabVel);
-						TriggerOrchestralNote(kOrchStringsChannel, voiced.notes[i], static_cast<uint8_t>(stabVel * 3 / 4), DurationFromSixteenths(6.0));
-					}
-					if (isFinalStep) {
-						dspSynth_.NoteOnForegroundStab(music::DegreeToMidi(activeKey_, cmd.intValue, 5), 120u);
+						dspSynth_.NoteOnForegroundStab(voiced.notes[i], bloomVel);
+						TriggerOrchestralNote(kOrchStringsChannel, voiced.notes[i], static_cast<uint8_t>(bloomVel * 3 / 4), DurationFromSixteenths(6.0));
 					}
 					const std::array<int, 3> pluckOffsets = ((stepIdx & 1u) == 0u)
 						? std::array<int, 3>{ 4, 6, 7 }
@@ -1036,8 +1024,8 @@ namespace audio {
 						ev.channel = kLeadChannel;
 						ev.delaySamples = static_cast<uint64_t>(std::llround(sixteenthSamples * static_cast<double>(m + 1u)));
 						ev.midiNote = music::DegreeToMidi(activeKey_, cmd.intValue + pluckOffsets[m], 5);
-						ev.velocity = static_cast<uint8_t>(92 + static_cast<int>(m) * 6);
-						ev.durationSixteenths = (m == 2u) ? 3u : 2u;
+						ev.velocity = static_cast<uint8_t>(84 + static_cast<int>(m) * 5);
+						ev.durationSixteenths = 2u;
 						ev.active = true;
 						SchedulePendingEvent(ev);
 					}
@@ -1045,14 +1033,10 @@ namespace audio {
 				}
 
 				case music::GenreId::Dubstep: {
-					// Spread chord stab + clean sub impact + crisp modulated formant answer motif
 					const music::Chord lowChord = music::SpreadVoicing(music::BuildDiatonicChord(activeKey_, cmd.intValue, 3, true));
 					for (uint8_t i = 0; i < lowChord.count; ++i) {
-						dspSynth_.NoteOnForegroundStab(lowChord.notes[i], stabVel);
+						dspSynth_.NoteOnForegroundStab(lowChord.notes[i], bloomVel);
 					}
-					const music::MidiNote subImpact = music::DegreeToMidi(activeKey_, cmd.intValue, 2);
-					TriggerBassNote(subImpact, 124u, DurationFromSixteenths(3.0), true, false,
-									isFinalStep ? music::WobbleRate::Sixteenth : music::WobbleRate::Eighth);
 					const std::array<int, 2> growlAnswer = { 0, 3 };
 					const double sixteenthSamples = clock_.SamplesPerSixteenth();
 					for (size_t m = 0; m < growlAnswer.size(); ++m) {
@@ -1061,7 +1045,7 @@ namespace audio {
 						ev.channel = kLeadChannel;
 						ev.delaySamples = static_cast<uint64_t>(std::llround(sixteenthSamples * static_cast<double>(m * 2u + 2u)));
 						ev.midiNote = music::DegreeToMidi(activeKey_, cmd.intValue + growlAnswer[m], 4);
-						ev.velocity = static_cast<uint8_t>(102 + static_cast<int>(m) * 10);
+						ev.velocity = static_cast<uint8_t>(88 + static_cast<int>(m) * 6);
 						ev.durationSixteenths = 2u;
 						ev.active = true;
 						SchedulePendingEvent(ev);
@@ -1071,13 +1055,9 @@ namespace audio {
 
 				case music::GenreId::DarkTechno:
 				default: {
-					// Dark resonant chord stab + syncopated acid/pluck answer motif
 					const music::Chord darkChord = music::SpreadVoicing(music::BuildDiatonicChord(activeKey_, cmd.intValue, 3, false));
 					for (uint8_t i = 0; i < darkChord.count; ++i) {
-						dspSynth_.NoteOnForegroundStab(darkChord.notes[i], stabVel);
-					}
-					if (isFinalStep) {
-						dspSynth_.NoteOnForegroundStab(music::DegreeToMidi(activeKey_, cmd.intValue, 4), 122u);
+						dspSynth_.NoteOnForegroundStab(darkChord.notes[i], bloomVel);
 					}
 					const std::array<int, 3> acidOffsets = { 0, 2, 4 };
 					const double sixteenthSamples = clock_.SamplesPerSixteenth();
@@ -1087,7 +1067,7 @@ namespace audio {
 						ev.channel = kLeadChannel;
 						ev.delaySamples = static_cast<uint64_t>(std::llround(sixteenthSamples * static_cast<double>(m + 1u)));
 						ev.midiNote = music::DegreeToMidi(activeKey_, cmd.intValue + acidOffsets[m], 4);
-						ev.velocity = static_cast<uint8_t>(88 + static_cast<int>(m) * 8);
+						ev.velocity = static_cast<uint8_t>(80 + static_cast<int>(m) * 6);
 						ev.durationSixteenths = 1u;
 						ev.active = true;
 						SchedulePendingEvent(ev);
@@ -1100,7 +1080,7 @@ namespace audio {
 					activeChordDegree_ = cmd.intValue;
 					RebuildArpChord();
 					if (isFinalStep) {
-						TriggerNote(music::kDrumChannel, music::kCrash, 114u, DurationFromSixteenths(4.0));
+						TriggerNote(music::kDrumChannel, music::kCrash, 108u, DurationFromSixteenths(4.0));
 						if ((staggeredPayoffCounter_ & 1u) == 0u) {
 							// Payoff A: Key Shift + Arrangement Hook Surge (progression swap aligns cleanly to next bar downbeat)
 							const int baseRoot = static_cast<int>(songDirector_.ActivePack().defaultKey.root) % 12;
@@ -1135,13 +1115,20 @@ namespace audio {
 					railWasActive_ = true;
 					lastRailProgress_ = prog;
 				} else {
-					dspSynth_.SetRailModulation(false, 0.0f);
-					if (railWasActive_ && lastRailProgress_ >= 0.85f) {
-						PendingEvent snapEv{};
-						snapEv.type = PendingEventType::RailReleaseSnap;
-						snapEv.delaySamples = playing_ ? clock_.QuantizeNext(music::GridDivision::Eighth) : 0ull;
-						snapEv.active = true;
-						SchedulePendingEvent(snapEv);
+					const float releaseProg = std::max(lastRailProgress_, prog);
+					if (railWasActive_ && releaseProg >= 0.85f) {
+						if (playing_) {
+							dspSynth_.SetRailModulationHold(true, releaseProg);
+							PendingEvent snapEv{};
+							snapEv.type = PendingEventType::RailReleaseSnap;
+							snapEv.delaySamples = clock_.QuantizeNext(music::GridDivision::Eighth);
+							snapEv.active = true;
+							SchedulePendingEvent(snapEv);
+						} else {
+							dspSynth_.ReleaseRailWithImpact();
+						}
+					} else {
+						dspSynth_.SetRailModulation(false, 0.0f);
 					}
 					railWasActive_ = false;
 					lastRailProgress_ = 0.0f;
@@ -1683,6 +1670,10 @@ namespace audio {
 			}
 
 			triggerNoteStep(kBassChannel, riffStep, 2, activeBreak.unisonStaccato ? 0.78 : 0.90);
+
+			if (activeBreak.unisonStaccato && hitCount > 0u && riffStep.velocity > 0u) {
+				++unisonHitCounter_;
+			}
 
 			if (!activeBreak.unisonStaccato) {
 				if (activeBreak.orchestralSurge && leadStep.velocity > 0u) {
@@ -2536,6 +2527,7 @@ namespace audio {
 		snapshot.signatureBreakIndex = sigBreakIdx_;
 		snapshot.songMode = static_cast<uint8_t>(songDirector_.CurrentSongMode());
 		snapshot.buildStage = songDirector_.BuildStage();
+		snapshot.unisonHitCounter = unisonHitCounter_;
 		snapshot.activeSpotlightMode = static_cast<uint8_t>(dspSynth_.ActiveSpotlightMode());
 		snapshot.bpm = clock_.Bpm();
 

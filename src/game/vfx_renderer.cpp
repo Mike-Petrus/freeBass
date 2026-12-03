@@ -1328,6 +1328,63 @@ namespace game {
 		DrawLineClipped(fb, static_cast<float>(lane.right) - capLen, static_cast<float>(lane.bottom), static_cast<float>(lane.right), static_cast<float>(lane.bottom), railCol, true);
 	}
 
+	void VfxRenderer::RenderBeatMetronome(Framebuffer& fb,
+										  const audio::AudioTelemetry& telemetry,
+										  float beatDiamondFlash) const noexcept {
+		const LaneRect lane = camera_.ComputeLaneRect();
+		const ColorPalette cpal = CurrentColorPalette();
+		const float phase = telemetry.beatPhase - std::floor(telemetry.beatPhase);
+		const float wrapped = (phase < 0.0f) ? (phase + 1.0f) : phase;
+		const float remaining = 1.0f - std::clamp(wrapped, 0.0f, 1.0f);
+		const float downbeatGlow = std::max(
+			std::clamp(beatDiamondFlash, 0.0f, 1.0f),
+			std::pow(1.0f - std::min(wrapped, 1.0f - wrapped) * 2.0f, 3.0f));
+
+		// Bottom-margin converging beat bar + central Beat Diamond
+		const int laneCx = (lane.left + lane.right) / 2;
+		const int metY = lane.bottom - 40;
+		const int trackHalfW = std::max(40, lane.width / 2 - 36);
+		const uint32_t trackCol = ScaleColor(cpal.primaryRail, 0.32f);
+		DrawLineClipped(fb,
+						static_cast<float>(laneCx - trackHalfW),
+						static_cast<float>(metY),
+						static_cast<float>(laneCx + trackHalfW),
+						static_cast<float>(metY),
+						trackCol,
+						true);
+
+		const float tickOffset = remaining * static_cast<float>(trackHalfW);
+		const uint32_t tickCol = LerpColor(cpal.primaryRail, 0xFFF4B0FFu, 0.35f + 0.65f * (1.0f - remaining));
+		const int leftTickX = static_cast<int>(std::lround(static_cast<float>(laneCx) - tickOffset));
+		const int rightTickX = static_cast<int>(std::lround(static_cast<float>(laneCx) + tickOffset));
+		DrawLineClipped(fb, static_cast<float>(leftTickX), static_cast<float>(metY - 5), static_cast<float>(leftTickX), static_cast<float>(metY + 5), tickCol, true);
+		DrawLineClipped(fb, static_cast<float>(rightTickX), static_cast<float>(metY - 5), static_cast<float>(rightTickX), static_cast<float>(metY + 5), tickCol, true);
+		DrawDiamond2D(fb, leftTickX, metY, 3, tickCol, true);
+		DrawDiamond2D(fb, rightTickX, metY, 3, tickCol, true);
+
+		const uint32_t diamondCol = LerpColor(cpal.secondaryGlow, 0xFFF4B0FFu, std::clamp(downbeatGlow, 0.0f, 1.0f));
+		const int diamondR = 6 + static_cast<int>(std::lround(downbeatGlow * 4.0f));
+		DrawDiamond2D(fb, laneCx, metY, diamondR, diamondCol, true);
+		if (downbeatGlow > 0.25f) {
+			DrawDiamond2D(fb, laneCx, metY, std::max(2, diamondR - 3), 0xFFFFFFFFu, true);
+		}
+
+		// Subtle twin vertical rail ticks converging toward corridor midpoint on both 3:4 rails
+		const float laneCy = 0.5f * static_cast<float>(lane.top + lane.bottom);
+		const float railHalfSpan = static_cast<float>(lane.height) * 0.38f;
+		const float railTickDy = remaining * railHalfSpan;
+		const uint32_t railTickCol = ScaleColor(tickCol, 0.65f);
+		for (int side : { -1, 1 }) {
+			const float rx = static_cast<float>((side < 0) ? lane.left : lane.right);
+			const float dir = static_cast<float>(side);
+			const float topY = laneCy - railTickDy;
+			const float botY = laneCy + railTickDy;
+			DrawLineClipped(fb, rx, topY, rx + dir * 7.0f, topY, railTickCol, true);
+			DrawLineClipped(fb, rx, botY, rx + dir * 7.0f, botY, railTickCol, true);
+			DrawLineClipped(fb, rx, laneCy, rx + dir * (5.0f + downbeatGlow * 4.0f), laneCy, diamondCol, true);
+		}
+	}
+
 	void VfxRenderer::DrawWireframe(Framebuffer& fb,
 									const WireMesh& mesh,
 									const math::Mat4f& model,

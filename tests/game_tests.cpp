@@ -321,6 +321,7 @@ namespace {
 		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
 		auto arena = std::make_unique<game::ArenaGame>(*engine);
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 
 		std::array<float, audio::AudioEngine::kRenderChunkFrames * 2u> stereoBuf{};
 
@@ -351,6 +352,7 @@ namespace {
 		// Path B: Shattering an Armored Breakdown Core also triggers 20x + AudioEngine Breakdown
 		engine->InitOffline(music::GenreId::DarkTechno);
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 		CHECK(!arena->InBreakdown());
 
 		arena->SpawnBreakdownCoreAt(arena->PlayerX(), arena->PlayerY(), 4);
@@ -392,6 +394,7 @@ namespace {
 
 		// 1. Non-dashing collision with solid beam segment deals 1 shield damage
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 		for (int i = 0; i < 45; ++i) {
 			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx); // Expire initial 0.6s invuln
 		}
@@ -403,6 +406,7 @@ namespace {
 
 		// 2. Dashing through a solid beam segment takes zero damage, shatters it, and awards high bonus score
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 		for (int i = 0; i < 45; ++i) {
 			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
 		}
@@ -424,6 +428,7 @@ namespace {
 
 		// 3. Weaving cleanly through the open gap requires no dash, deals no damage, and awards weave score
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 		for (int i = 0; i < 45; ++i) {
 			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
 		}
@@ -566,6 +571,7 @@ namespace {
 
 		// 1. Lock onto entry ring, fire while riding (clearing a hazard ahead), advance along t, and complete cleanly
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 		arena->SpawnBezierModRailImmediate(
 			{ arena->PlayerX(), arena->PlayerY() + 0.1f },
 			{ 0.4f, arena->PlayerY() + 3.0f },
@@ -593,21 +599,42 @@ namespace {
 		CHECK(reachedCompletion);
 		CHECK(arena->Score() > scoreAtLock);
 
-		// 2. Emergency Dash ejects cleanly mid-rail with dash active
+		// 2. Chained Bezier Rails: mid-rail Dash does NOT eject; Dash in exit launch zone (>= 0.80) chains to Segment 2
 		arena->Reset(*vfx);
-		arena->SpawnBezierModRailImmediate(
-			{ arena->PlayerX(), arena->PlayerY() + 0.1f },
-			{ 1.2f, arena->PlayerY() + 3.2f },
-			{ -1.2f, arena->PlayerY() + 6.4f },
-			{ 0.0f, arena->PlayerY() + 9.5f });
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->SpawnChainedBezierRailsImmediate(2);
+		CHECK(arena->ActiveRailCount() == 2);
 		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
 		CHECK(arena->IsRailLocked());
+		CHECK(arena->LockedRailChainIndex() == 0);
+		CHECK(arena->LockedRailProgress() < game::kBezierChainLaunchMinT);
 
-		game::InputState dashEject = idleInput;
-		dashEject.moveX = 1.0f;
-		dashEject.dashPressed = true;
-		arena->Update(0.016f, dashEject, engine->ReadTelemetry(), *vfx);
-		CHECK(!arena->IsRailLocked());
+		// Mid-rail dash must keep ship committed on Segment 0
+		game::InputState dashInput = idleInput;
+		dashInput.dashPressed = true;
+		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->IsRailLocked());
+		CHECK(arena->LockedRailChainIndex() == 0);
+
+		// Advance into launch zone (t >= 0.80)
+		for (int i = 0; i < 80; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+			if (arena->LockedRailProgress() >= game::kBezierChainLaunchMinT) {
+				break;
+			}
+		}
+		CHECK(arena->IsRailLocked());
+		CHECK(arena->LockedRailProgress() >= game::kBezierChainLaunchMinT);
+
+		// Dash in launch zone chains cleanly to Segment 1 and pushes cumulative progress > 0.50
+		arena->Update(0.016f, dashInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->IsRailLocked());
+		CHECK(arena->LockedRailChainIndex() == 1);
+		CHECK(arena->LockedRailChainProgress() >= 0.50f);
+		for (int i = 0; i < 15; ++i) {
+			arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->LockedRailChainProgress() > 0.55f);
 	}
 
 	void TestHeavyJuggernautAndSweepingSentinel(int& failures) {
@@ -629,6 +656,7 @@ namespace {
 
 		// 1. HeavyJuggernaut withstands single hit and shatters after enough shots for big bonus score
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 		arena->SpawnHeavyJuggernautAt(arena->PlayerX(), arena->PlayerY() + 2.4f, 5);
 		const int64_t scoreBeforeJug = arena->Score();
 		for (int i = 0; i < 65; ++i) {
@@ -638,6 +666,7 @@ namespace {
 
 		// 2. SweepingSentinel oscillates horizontally and can be destroyed by player fire
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 		arena->SpawnSweepingSentinelAt(0.0f, arena->PlayerY() + 2.8f, 2.2f, 0.2f);
 		CHECK(arena->ActiveSentinelCount() == 1);
 		const float initialX = arena->GetFirstSentinelX();
@@ -649,6 +678,7 @@ namespace {
 
 		// Center sentinel and shoot it down
 		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
 		arena->SpawnSweepingSentinelAt(0.0f, arena->PlayerY() + 2.0f, 0.1f, 0.0f);
 		const int64_t scoreBeforeSen = arena->Score();
 		for (int i = 0; i < 40; ++i) {
@@ -659,6 +689,136 @@ namespace {
 		}
 		CHECK(arena->ActiveSentinelCount() == 0);
 		CHECK(arena->Score() > scoreBeforeSen);
+	}
+
+	void TestLockInBuildAndRelockRing(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::DarkTechno);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		arena->Reset(*vfx);
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::LockInBuild);
+		CHECK(arena->BuildWallsResolved() == 0);
+
+		// Shooting is disabled during LockInBuild
+		game::InputState fireDuringLock{};
+		fireDuringLock.aimX = 0.0f;
+		fireDuringLock.aimY = 1.0f;
+		fireDuringLock.fireHeld = true;
+		for (int i = 0; i < 36; ++i) {
+			arena->Update(0.02f, fireDuringLock, engine->ReadTelemetry(), *vfx); // Also expires initial 0.6s invuln
+			CHECK(arena->ActiveProjectileCount() == 0);
+		}
+
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+
+		// Wall 1: pass Safe center lane (slot 1 at X = 0.0)
+		arena->SpawnBuildGateWallImmediate(1, arena->PlayerY() + 0.04f, 1, 2);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->BuildWallsResolved() == 1);
+		CHECK(arena->SwitchBonusStreak() == 0);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
+
+		// Move right toward slot 2 (X = +3.70) and pass Complex lane -> increments SWITCH BONUS
+		game::InputState moveRight = idleInput;
+		moveRight.moveX = 1.0f;
+		for (int i = 0; i < 35; ++i) {
+			arena->Update(0.02f, moveRight, engine->ReadTelemetry(), *vfx);
+			if (arena->PlayerX() >= 3.2f) {
+				break;
+			}
+		}
+		CHECK(arena->PlayerX() >= 3.0f);
+		arena->SpawnBuildGateWallImmediate(2, arena->PlayerY() + 0.04f, 0, 2, 1);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->BuildWallsResolved() == 2);
+		CHECK(arena->SwitchBonusStreak() == 1);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields);
+
+		// Wall 3: hit solid wall segment (openings only at slots 0 & 1 while player is at slot 2) -> -1 shield & resets switch streak
+		arena->SpawnBuildGateWallImmediate(3, arena->PlayerY() + 0.04f, 0, 1);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->BuildWallsResolved() == 3);
+		CHECK(arena->Shields() == game::ArenaGame::kMaxShields - 1);
+		CHECK(arena->SwitchBonusStreak() == 0);
+
+		// Wall 4: pass ChordShift lane at slot 2 -> unlocks FreeFlight
+		arena->SpawnBuildGateWallImmediate(4, arena->PlayerY() + 0.04f, 0, 1, 2);
+		arena->Update(0.02f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->BuildWallsResolved() == 4);
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::FreeFlight);
+
+		// Re-Lock Evolution Ring pulls ship back into LockInBuild
+		arena->SpawnReLockEvolutionRingAt(arena->PlayerX(), arena->PlayerY() + 0.04f);
+		arena->Update(0.016f, idleInput, engine->ReadTelemetry(), *vfx);
+		CHECK(arena->PlayMode() == game::ArenaPlayMode::LockInBuild);
+		CHECK(arena->BuildWallsResolved() == 0);
+	}
+
+	void TestUnisonBreakSyncAndOnBeatWindow(int& failures) {
+		auto engine = std::make_unique<audio::AudioEngine>();
+		engine->InitOffline(music::GenreId::GrooveMetal);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arena = std::make_unique<game::ArenaGame>(*engine);
+
+		// 1. Destroying UnisonBreakCore awards score & triggers Unison Break
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		arena->SpawnUnisonBreakCoreAt(arena->PlayerX(), arena->PlayerY() + 1.6f, 2);
+		const int64_t scoreBefore = arena->Score();
+		game::InputState fireInput{};
+		fireInput.aimX = 0.0f;
+		fireInput.aimY = 1.0f;
+		fireInput.fireHeld = true;
+		for (int i = 0; i < 30; ++i) {
+			arena->Update(0.016f, fireInput, engine->ReadTelemetry(), *vfx);
+		}
+		CHECK(arena->Score() > scoreBefore);
+
+		// 2. Incrementing unisonHitCounter while signatureBreakActive == 2 spawns alternating lasers & missiles
+		arena->Reset(*vfx);
+		arena->EnterFreeFlightForTest(*vfx);
+		audio::AudioTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.signatureBreakActive = 2u;
+		tel.unisonHitCounter = 0u;
+		game::InputState idleInput{};
+		idleInput.aimX = 0.0f;
+		idleInput.aimY = 1.0f;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+
+		tel.unisonHitCounter = 1u;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		tel.unisonHitCounter = 2u;
+		arena->Update(0.016f, idleInput, tel, *vfx);
+		CHECK(arena->ActiveUnisonLaserCount() >= 1);
+		CHECK(arena->ActiveUnisonMissileCount() >= 1);
+
+		// 3. On-Beat window (+50% bonus score) vs off-beat
+		CHECK(game::IsOnBeatWindow(0.02f));
+		CHECK(!game::IsOnBeatWindow(0.25f));
+
+		auto runShatterWithPhase = [&](float beatPhase) -> int64_t {
+			arena->Reset(*vfx);
+			arena->EnterFreeFlightForTest(*vfx);
+			arena->SpawnUnisonBreakCoreAt(arena->PlayerX(), arena->PlayerY() + 0.1f, 2);
+			audio::AudioTelemetry beatTel{};
+			beatTel.bpm = 132.0;
+			beatTel.beatPhase = beatPhase;
+			game::InputState dash{};
+			dash.aimX = 0.0f;
+			dash.aimY = 1.0f;
+			dash.dashPressed = true;
+			arena->Update(0.016f, dash, beatTel, *vfx);
+			return arena->Score();
+		};
+
+		const int64_t onBeatScore = runShatterWithPhase(0.02f);
+		const int64_t offBeatScore = runShatterWithPhase(0.25f);
+		CHECK(onBeatScore > offBeatScore);
 	}
 
 } // namespace
@@ -680,6 +840,8 @@ int main() {
 	TestColorPalettesAndWingModes(failures);
 	TestBezierModRailMechanics(failures);
 	TestHeavyJuggernautAndSweepingSentinel(failures);
+	TestLockInBuildAndRelockRing(failures);
+	TestUnisonBreakSyncAndOnBeatWindow(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

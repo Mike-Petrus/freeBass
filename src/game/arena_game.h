@@ -43,12 +43,19 @@ namespace game {
 
 		// Clean inspection & deterministic simulation helpers
 		int Shields() const noexcept { return shields_; }
+		ArenaPlayMode PlayMode() const noexcept { return playMode_; }
+		int BuildWallsResolved() const noexcept { return buildWallsResolved_; }
+		int SwitchBonusStreak() const noexcept { return switchBonusStreak_; }
+		int ActiveProjectileCount() const noexcept;
+		int ActiveUnisonLaserCount() const noexcept;
+		int ActiveUnisonMissileCount() const noexcept;
 		int ActiveBarrierCount() const noexcept;
 		void SpawnPhaseSweepBarrierImmediate(float startY,
 											 float warningSec = 0.0f,
 											 float gapCenterX = 2.6f,
 											 float gapHalfWidth = 1.48f) noexcept;
 		void SpawnBreakdownCoreAt(float x, float y, int hp = 4) noexcept;
+		void SpawnUnisonBreakCoreAt(float x, float y, int hp = 5) noexcept;
 		void SpawnHeavyJuggernautAt(float x, float y, int hp = 7) noexcept;
 		void SpawnSweepingSentinelAt(float anchorX, float y, float sweepAmp = 2.4f, float phaseOffset = 0.0f) noexcept;
 		int ActiveSentinelCount() const noexcept;
@@ -57,9 +64,17 @@ namespace game {
 										 BezierPoint2D p1,
 										 BezierPoint2D p2,
 										 BezierPoint2D p3) noexcept;
+		void SpawnChainedBezierRailsImmediate(int segmentCount = 2) noexcept;
 		int ActiveRailCount() const noexcept;
 		bool IsRailLocked() const noexcept { return railLocked_; }
 		float LockedRailProgress() const noexcept;
+		int LockedRailChainIndex() const noexcept;
+		float LockedRailChainProgress() const noexcept;
+		void EnterLockInBuildMode(VfxRenderer& vfx, bool evolveNewRiff) noexcept;
+		void EnterFreeFlightForTest(VfxRenderer& vfx) noexcept;
+		void HandleLockInHotkey(VfxRenderer& vfx) noexcept;
+		void SpawnBuildGateWallImmediate(int wallNumber, float y, int safeSlot, int complexSlot, int chordSlot = -1) noexcept;
+		void SpawnReLockEvolutionRingAt(float x, float y) noexcept;
 		void GrantProgressionForTest(int progressPoints, float breakdownChargeBonus, VfxRenderer& vfx) noexcept;
 
 		float PlayerX() const noexcept { return playerX_; }
@@ -153,7 +168,8 @@ namespace game {
 			BreakdownCore,
 			ArpPrism,
 			RiffFillNode,
-			HeavyJuggernaut
+			HeavyJuggernaut,
+			UnisonBreakCore
 		};
 
 		struct HarmonicCore {
@@ -172,6 +188,7 @@ namespace game {
 
 			bool IsBreakdownCore() const noexcept { return kind == TargetKind::BreakdownCore; }
 			bool IsHeavyJuggernaut() const noexcept { return kind == TargetKind::HeavyJuggernaut; }
+			bool IsUnisonBreakCore() const noexcept { return kind == TargetKind::UnisonBreakCore; }
 		};
 
 		struct PulseMine {
@@ -206,12 +223,60 @@ namespace game {
 			BezierPoint2D p2{};
 			BezierPoint2D p3{};
 			float riderT = 0.0f;
-			float riderSpeedT = 0.50f;
+			float riderSpeedT = 0.85f;
 			float scoreTickAccum = 0.0f;
 			float sparkAccum = 0.0f;
 			int choiceGroupId = 0;
+			int chainId = 0;
+			int chainIndex = 0;
+			int chainTotal = 1;
+			int nextRailSlot = -1;
 			bool playerLocked = false;
 			bool completed = false;
+			bool active = false;
+		};
+
+		struct BuildGateWall {
+			float y = 0.0f;
+			float halfThickness = 0.36f;
+			int wallNumber = 1; // 1..4
+			std::array<BuildWallLane, 3> lanes{};
+			int laneCount = 0;
+			bool resolved = false;
+			bool passedCleanly = false;
+			int passedLaneIndex = -1;
+			bool active = false;
+		};
+
+		struct ReLockEvolutionRing {
+			float x = 0.0f;
+			float y = 0.0f;
+			float radius = 1.65f;
+			float pulse = 0.0f;
+			bool active = false;
+		};
+
+		struct UnisonLaser {
+			float x0 = 0.0f;
+			float y0 = 0.0f;
+			float x1 = 0.0f;
+			float y1 = 0.0f;
+			float telegraphTimer = 0.24f;
+			float activeTimer = 0.18f;
+			float fadeTimer = 0.14f;
+			bool hitPlayer = false;
+			bool grazed = false;
+			bool active = false;
+		};
+
+		struct UnisonMissile {
+			float x = 0.0f;
+			float y = 0.0f;
+			float vx = 0.0f;
+			float vy = 0.0f;
+			float angle = 0.0f;
+			float life = 3.2f;
+			bool grazed = false;
 			bool active = false;
 		};
 
@@ -266,7 +331,12 @@ namespace game {
 		void FinishBreakdownRound(VfxRenderer& vfx) noexcept;
 		void UpdateDroneAudio(bool insideAnyTunnel, int degree, float swellTarget) noexcept;
 		void DetonatePulseMine(PulseMine& mine, VfxRenderer& vfx) noexcept;
-		void ShatterTarget(HarmonicCore& target, VfxRenderer& vfx) noexcept;
+		void ShatterTarget(HarmonicCore& target, VfxRenderer& vfx, float beatPhase = 0.25f) noexcept;
+		bool AwardOnBeatBonus(float beatPhase, int baseScore, float worldX, float worldY, VfxRenderer& vfx) noexcept;
+		void ClearFreeFlightEntities(VfxRenderer& vfx, bool spawnParticles) noexcept;
+		void TriggerUnlockDrop(VfxRenderer& vfx) noexcept;
+		void SpawnBuildGateWallAuto(int wallNumber) noexcept;
+		void SpawnUnisonSyncedAttack(VfxRenderer& vfx) noexcept;
 		float NextRand01() noexcept;
 
 		void SpawnProjectile(float x, float y, float dirX, float dirY, int damage, float speed, bool beatSynced, bool overclocked) noexcept;
@@ -345,8 +415,24 @@ namespace game {
 
 		float damageFlash_ = 0.0f;
 		float beatDashFlash_ = 0.0f;
+		float beatDiamondFlash_ = 0.0f;
+		float onBeatCalloutTimer_ = 0.0f;
 		float shakeTimer_ = 0.0f;
 		float shakeMagnitude_ = 0.0f;
+
+		ArenaPlayMode playMode_ = ArenaPlayMode::LockInBuild;
+		int buildWallsSpawned_ = 0;
+		int buildWallsResolved_ = 0;
+		int lastBuildLaneSlot_ = -1;
+		int switchBonusStreak_ = 0;
+		uint64_t nextBuildWallStep_ = 0;
+		uint32_t freeFlightSteps_ = 0;
+		uint32_t nextRelockSpawnStep_ = 288u;
+		bool relockRingPendingAfterBreakdown_ = false;
+		uint32_t lastUnisonHitCounter_ = 0u;
+		bool hasUnisonHitBaseline_ = false;
+		uint32_t unisonAttackToggle_ = 0u;
+		int nextRailChainId_ = 1;
 
 		uint64_t lastGlobalStep_ = 0;
 		bool hasStepBaseline_ = false;
@@ -376,10 +462,14 @@ namespace game {
 		std::array<HarmonicCore, 16> cores_{};
 		std::array<PulseMine, 12> mines_{};
 		std::array<SweepingSentinel, 12> sentinels_{};
-		std::array<BezierModRail, 3> rails_{};
+		std::array<BezierModRail, 6> rails_{};
 		std::array<PowerUpPickup, 8> powerUps_{};
 		std::array<PhaseSweepBarrier, 4> barriers_{};
 		std::array<DashAfterimage, 12> afterimages_{};
+		std::array<BuildGateWall, 6> buildWalls_{};
+		ReLockEvolutionRing relockRing_{};
+		std::array<UnisonLaser, 8> unisonLasers_{};
+		std::array<UnisonMissile, 16> unisonMissiles_{};
 	};
 
 } // namespace game
