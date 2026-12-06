@@ -1,4 +1,4 @@
-# FreeBass
+# FreeBass - v1 Prototype
 
 An interactive music-reactive visualizer and twin-stick geometric arcade game written in **C++20** using **SDL3**, a software framebuffer rasterizer, a real-time stereo DSP synthesizer, and optional SoundFont (`TinySoundFont`) playback.
 
