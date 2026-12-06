@@ -25,6 +25,11 @@ add_library(music_core STATIC
 	src/music_core/chords.cpp
 	src/music_core/rhythm.cpp
 	src/music_core/clock.cpp
+	src/music_core/timing_theory.cpp
+	src/music_core/harmony_theory.cpp
+	src/music_core/motif_composer.cpp
+	src/music_core/stage_blueprint.cpp
+	src/music_core/dark_techno_stage.cpp
 	src/music_core/genre_library.cpp
 	src/music_core/song_director.cpp
 	src/music_core/theory_composer.cpp
@@ -45,13 +50,19 @@ add_test(NAME music_core_tests COMMAND music_core_tests)
 add_executable(audio_engine_tests
 	tests/audio_engine_tests.cpp
 	src/audio_engine/audio_engine.cpp
+	src/audio_engine/dj_audio_engine.cpp
 	src/audio_engine/dsp_synth.cpp
+	src/audio_engine/edm_synth.cpp
 	src/audio_engine/guitar_amp.cpp
+	src/audio_engine/sample_bank.cpp
 	src/audio_engine/tsf_impl.cpp
 )
 target_link_libraries(audio_engine_tests PRIVATE music_core SDL3::SDL3)
 target_include_directories(audio_engine_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_include_directories(audio_engine_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
+target_compile_definitions(audio_engine_tests PRIVATE
+	FREEBASS_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/assets/samples"
+)
 freebass_apply_warnings(audio_engine_tests)
 
 add_test(NAME audio_engine_tests COMMAND audio_engine_tests)
@@ -87,12 +98,16 @@ add_test(NAME game_tests COMMAND game_tests)
 add_executable(freebass
 	src/main.cpp
 	src/audio_engine/audio_engine.cpp
+	src/audio_engine/dj_audio_engine.cpp
 	src/audio_engine/dsp_synth.cpp
+	src/audio_engine/edm_synth.cpp
 	src/audio_engine/guitar_amp.cpp
+	src/audio_engine/sample_bank.cpp
 	src/audio_engine/tsf_impl.cpp
 	src/game/arena_game.cpp
 	src/game/color_palette.cpp
 	src/game/demo_sandbox_scene.cpp
+	src/game/dj_audition_scene.cpp
 	src/game/enemy_system.cpp
 	src/game/input_state.cpp
 	src/game/riff_builder.cpp
@@ -115,6 +130,7 @@ target_include_directories(freebass SYSTEM PRIVATE
 )
 target_compile_definitions(freebass PRIVATE
 	FREEBASS_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
+	FREEBASS_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/assets/samples"
 )
 freebass_apply_warnings(freebass)
 

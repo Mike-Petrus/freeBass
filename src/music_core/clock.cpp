@@ -66,6 +66,10 @@ namespace music {
 		bpm_ = clamped;
 	}
 
+	void BpmClock::SetTimeSignature(TimeSignature sig) noexcept {
+		timeSignature_ = sig.IsValid() ? sig : TimeSignature{ 4u, 4u };
+	}
+
 	size_t BpmClock::Advance(uint32_t frameCount,
 							 std::array<StepEvent, 16>& outEvents) noexcept {
 		if (frameCount == 0u) {
@@ -95,10 +99,11 @@ namespace music {
 				: 0u;
 
 			if (emitted < outEvents.size()) {
+				const uint8_t stepsPerBar = StepsPerBar();
 				outEvents[emitted++] = StepEvent{
 					k,
-					static_cast<uint32_t>(k / kStepsPerBar),
-					static_cast<uint8_t>(k % kStepsPerBar),
+					static_cast<uint32_t>(k / stepsPerBar),
+					static_cast<uint8_t>(k % stepsPerBar),
 					frameOffset
 				};
 			}
@@ -137,11 +142,11 @@ namespace music {
 	}
 
 	uint32_t BpmClock::CurrentBar() const noexcept {
-		return static_cast<uint32_t>(CurrentGlobalStep() / kStepsPerBar);
+		return static_cast<uint32_t>(CurrentGlobalStep() / StepsPerBar());
 	}
 
 	uint8_t BpmClock::CurrentStepInBar() const noexcept {
-		return static_cast<uint8_t>(CurrentGlobalStep() % kStepsPerBar);
+		return static_cast<uint8_t>(CurrentGlobalStep() % StepsPerBar());
 	}
 
 	uint64_t BpmClock::QuantizeNext(GridDivision div) const noexcept {

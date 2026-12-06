@@ -1,19 +1,27 @@
 #include "audio_engine/audio_engine.h"
+#include "audio_engine/dj_audio_engine.h"
+#include "audio_engine/dj_telemetry.h"
 #include "audio_engine/dsp_synth.h"
+#include "audio_engine/edm_synth.h"
 #include "audio_engine/fft.h"
 #include "audio_engine/guitar_amp.h"
+#include "audio_engine/sample_bank.h"
 #include "audio_engine/spsc_queue.h"
 #include "audio_engine/telemetry.h"
 #include "music_core/music_core.h"
+#include "music_core/stage_blueprint.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <numbers>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -1800,6 +1808,391 @@ namespace {
 		}
 	}
 
+	void AppendU16LE(std::vector<uint8_t>& out, uint16_t v) {
+		out.push_back(static_cast<uint8_t>(v & 0xFFu));
+		out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+	}
+
+	void AppendU32LE(std::vector<uint8_t>& out, uint32_t v) {
+		out.push_back(static_cast<uint8_t>(v & 0xFFu));
+		out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+		out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+		out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+	}
+
+	void AppendFourCC(std::vector<uint8_t>& out, const char tag[4]) {
+		out.push_back(static_cast<uint8_t>(tag[0]));
+		out.push_back(static_cast<uint8_t>(tag[1]));
+		out.push_back(static_cast<uint8_t>(tag[2]));
+		out.push_back(static_cast<uint8_t>(tag[3]));
+	}
+
+	void TestPhase2WavParserAndSampleBank(int& failures) {
+		// 1. PCM 16-bit mono 600-sample wavetable with extra JUNK and smpl metadata chunks
+		{
+			std::vector<uint8_t> wav;
+			AppendFourCC(wav, "RIFF");
+			AppendU32LE(wav, 0u); // patched below
+			AppendFourCC(wav, "WAVE");
+
+			// JUNK chunk (odd size = 5 to also exercise RIFF pad byte handling)
+			AppendFourCC(wav, "JUNK");
+			AppendU32LE(wav, 5u);
+			wav.insert(wav.end(), { 1u, 2u, 3u, 4u, 5u, 0u });
+
+			// fmt chunk
+			AppendFourCC(wav, "fmt ");
+			AppendU32LE(wav, 16u);
+			AppendU16LE(wav, 1u);     // PCM
+			AppendU16LE(wav, 1u);     // mono
+			AppendU32LE(wav, 44100u); // sample rate
+			AppendU32LE(wav, 88200u); // byte rate
+			AppendU16LE(wav, 2u);     // block align
+			AppendU16LE(wav, 16u);    // bits per sample
+
+			// smpl chunk before data
+			AppendFourCC(wav, "smpl");
+			AppendU32LE(wav, 36u);
+			wav.insert(wav.end(), 36u, 0u);
+
+			// data chunk (600 samples sine)
+			constexpr uint32_t kFrames = 600u;
+			AppendFourCC(wav, "data");
+			AppendU32LE(wav, kFrames * 2u);
+			for (uint32_t i = 0u; i < kFrames; ++i) {
+				const float s = 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(kFrames));
+				const int16_t pcm = static_cast<int16_t>(std::lround(s * 32767.0f));
+				AppendU16LE(wav, static_cast<uint16_t>(pcm));
+			}
+			const uint32_t riffSize = static_cast<uint32_t>(wav.size() - 8u);
+			wav[4] = static_cast<uint8_t>(riffSize & 0xFFu);
+			wav[5] = static_cast<uint8_t>((riffSize >> 8) & 0xFFu);
+			wav[6] = static_cast<uint8_t>((riffSize >> 16) & 0xFFu);
+			wav[7] = static_cast<uint8_t>((riffSize >> 24) & 0xFFu);
+
+			audio::LoadedSample loaded{};
+			CHECK(audio::ParseWavFromMemory(wav.data(), wav.size(), true, loaded));
+			CHECK(loaded.frameCount == 600u);
+			CHECK(loaded.channels == 1u);
+			CHECK(loaded.View().Valid());
+			float peak = 0.0f;
+			for (float x : loaded.samples) {
+				CHECK(std::isfinite(x));
+				peak = std::max(peak, std::abs(x));
+			}
+			CHECK(peak > 0.90f && peak <= 0.96f);
+		}
+
+		// 2. IEEE Float 32-bit stereo 48 kHz one-shot with LIST chunk -> resampled to 44100 Hz
+		{
+			std::vector<uint8_t> wav;
+			AppendFourCC(wav, "RIFF");
+			AppendU32LE(wav, 0u);
+			AppendFourCC(wav, "WAVE");
+
+			AppendFourCC(wav, "fmt ");
+			AppendU32LE(wav, 16u);
+			AppendU16LE(wav, 3u);          // IEEE Float
+			AppendU16LE(wav, 2u);          // stereo
+			AppendU32LE(wav, 48000u);      // 48 kHz
+			AppendU32LE(wav, 48000u * 8u); // byte rate
+			AppendU16LE(wav, 8u);          // block align
+			AppendU16LE(wav, 32u);         // bits per sample
+
+			AppendFourCC(wav, "LIST");
+			AppendU32LE(wav, 12u);
+			wav.insert(wav.end(), 12u, 0x20u);
+
+			constexpr uint32_t kFrames48 = 4800u; // 0.10s at 48 kHz -> ~4410 frames at 44.1 kHz
+			AppendFourCC(wav, "data");
+			AppendU32LE(wav, kFrames48 * 8u);
+			for (uint32_t i = 0u; i < kFrames48; ++i) {
+				const float t = static_cast<float>(i) / 48000.0f;
+				const float l = 0.4f * std::sin(2.0f * std::numbers::pi_v<float> * 220.0f * t);
+				const float r = -0.4f * std::sin(2.0f * std::numbers::pi_v<float> * 220.0f * t);
+				uint32_t bitsL = 0u, bitsR = 0u;
+				std::memcpy(&bitsL, &l, sizeof(float));
+				std::memcpy(&bitsR, &r, sizeof(float));
+				AppendU32LE(wav, bitsL);
+				AppendU32LE(wav, bitsR);
+			}
+			const uint32_t riffSize = static_cast<uint32_t>(wav.size() - 8u);
+			wav[4] = static_cast<uint8_t>(riffSize & 0xFFu);
+			wav[5] = static_cast<uint8_t>((riffSize >> 8) & 0xFFu);
+			wav[6] = static_cast<uint8_t>((riffSize >> 16) & 0xFFu);
+			wav[7] = static_cast<uint8_t>((riffSize >> 24) & 0xFFu);
+
+			audio::LoadedSample loaded{};
+			CHECK(audio::ParseWavFromMemory(wav.data(), wav.size(), false, loaded));
+			CHECK(loaded.sampleRate == 44100u);
+			CHECK(loaded.channels == 2u);
+			CHECK(loaded.frameCount >= 4350u && loaded.frameCount <= 4450u);
+		}
+
+		// 3. WAVE_FORMAT_EXTENSIBLE (0xFFFE) PCM 24-bit mono
+		{
+			std::vector<uint8_t> wav;
+			AppendFourCC(wav, "RIFF");
+			AppendU32LE(wav, 0u);
+			AppendFourCC(wav, "WAVE");
+
+			AppendFourCC(wav, "fmt ");
+			AppendU32LE(wav, 40u);
+			AppendU16LE(wav, 0xFFFEu);
+			AppendU16LE(wav, 1u);
+			AppendU32LE(wav, 44100u);
+			AppendU32LE(wav, 44100u * 3u);
+			AppendU16LE(wav, 3u);
+			AppendU16LE(wav, 24u);
+			AppendU16LE(wav, 22u); // cbSize
+			AppendU16LE(wav, 24u); // validBitsPerSample
+			AppendU32LE(wav, 4u);  // channelMask
+			// KSDATAFORMAT_SUBTYPE_PCM
+			AppendU32LE(wav, 1u);
+			const std::array<uint8_t, 12> tail = {
+				0x00u, 0x00u, 0x10u, 0x00u, 0x80u, 0x00u,
+				0x00u, 0xAAu, 0x00u, 0x38u, 0x9Bu, 0x71u
+			};
+			wav.insert(wav.end(), tail.begin(), tail.end());
+
+			constexpr uint32_t kFrames = 1024u;
+			AppendFourCC(wav, "data");
+			AppendU32LE(wav, kFrames * 3u);
+			for (uint32_t i = 0u; i < kFrames; ++i) {
+				const int32_t val = static_cast<int32_t>(4000000.0 * std::sin(2.0 * std::numbers::pi * static_cast<double>(i) / 128.0));
+				wav.push_back(static_cast<uint8_t>(val & 0xFF));
+				wav.push_back(static_cast<uint8_t>((val >> 8) & 0xFF));
+				wav.push_back(static_cast<uint8_t>((val >> 16) & 0xFF));
+			}
+			const uint32_t riffSize = static_cast<uint32_t>(wav.size() - 8u);
+			wav[4] = static_cast<uint8_t>(riffSize & 0xFFu);
+			wav[5] = static_cast<uint8_t>((riffSize >> 8) & 0xFFu);
+			wav[6] = static_cast<uint8_t>((riffSize >> 16) & 0xFFu);
+			wav[7] = static_cast<uint8_t>((riffSize >> 24) & 0xFFu);
+
+			audio::LoadedSample loaded{};
+			CHECK(audio::ParseWavFromMemory(wav.data(), wav.size(), false, loaded));
+			CHECK(loaded.frameCount > 900u);
+		}
+
+		// 4. Keyword auto-classification checks
+		CHECK(audio::ClassifyFilenameKeyword("Burial  Style Kick-01", audio::LooseScanScope::Drum) == audio::SampleCategory::Kick);
+		CHECK(audio::ClassifyFilenameKeyword("hcr-01", audio::LooseScanScope::Drum) == audio::SampleCategory::HatClosed);
+		CHECK(audio::ClassifyFilenameKeyword("hor-01", audio::LooseScanScope::Drum) == audio::SampleCategory::HatOpen);
+		CHECK(audio::ClassifyFilenameKeyword("sdr-01", audio::LooseScanScope::Drum) == audio::SampleCategory::Snare);
+		CHECK(audio::ClassifyFilenameKeyword("SS_IR - WET - Clap 2", audio::LooseScanScope::Drum) == audio::SampleCategory::Clap);
+		CHECK(audio::ClassifyFilenameKeyword("AKWF_bsaw_0001", audio::LooseScanScope::Wavetable) == audio::SampleCategory::BassWavetable);
+		CHECK(audio::ClassifyFilenameKeyword("AKWF_saw_0050", audio::LooseScanScope::Wavetable) == audio::SampleCategory::LeadWavetable);
+		CHECK(audio::ClassifyFilenameKeyword("AKWF_granular_0044", audio::LooseScanScope::Wavetable) == audio::SampleCategory::PadWavetable);
+		CHECK(audio::ClassifyFilenameKeyword("AKWF_sin_0001", audio::LooseScanScope::Wavetable) == audio::SampleCategory::SubWavetable);
+		CHECK(audio::ClassifyFilenameKeyword("AKWF_tri_0025", audio::LooseScanScope::Wavetable) == audio::SampleCategory::SubWavetable);
+		CHECK(audio::ClassifyFilenameKeyword("28riser_xs_07", audio::LooseScanScope::Fx) == audio::SampleCategory::Riser);
+
+		// 5. Real FREEBASS_SAMPLES_DIR loading verification
+#ifdef FREEBASS_SAMPLES_DIR
+		{
+			audio::SampleBank bank;
+			CHECK(bank.LoadFromDirectory(FREEBASS_SAMPLES_DIR));
+			CHECK(bank.TotalLoadedCount() >= 13u);
+			CHECK(bank.Count(audio::SampleCategory::Kick) >= 1u);
+			CHECK(bank.Count(audio::SampleCategory::Snare) >= 2u);
+			CHECK(bank.Count(audio::SampleCategory::Clap) >= 1u);
+			CHECK(bank.Count(audio::SampleCategory::HatClosed) >= 1u);
+			CHECK(bank.Count(audio::SampleCategory::HatOpen) >= 1u);
+			CHECK(bank.Count(audio::SampleCategory::SubWavetable) >= 2u);
+			CHECK(bank.Count(audio::SampleCategory::BassWavetable) >= 1u);
+			CHECK(bank.Count(audio::SampleCategory::LeadWavetable) >= 1u);
+			CHECK(bank.Count(audio::SampleCategory::PadWavetable) >= 1u);
+			CHECK(bank.Count(audio::SampleCategory::Riser) >= 2u);
+			CHECK(bank.GetView(audio::SampleCategory::SubWavetable, 0u).frameCount == 600u);
+		}
+#endif
+	}
+
+	void TestPhase2EdmSynthAndDjAudioEngine(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::DjAudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		// 1. EdmSynth stereo reverb tail & L/R spread check
+		{
+			auto synth = std::make_unique<audio::EdmSynth>(44100u);
+			synth->SetBusStates({ 0.8f, 0.85f, 0.8f, 0.8f }, { true, true, true, true }, { false, false, false, false }, { false, false, false, false }, 3u);
+			synth->TriggerSynthNote(62u, 0.95f, 0.08f, true, false, false);
+
+			for (int c = 0; c < 24; ++c) {
+				synth->ProcessStereo(buf.data(), kChunkFrames);
+			}
+
+			double tailEnergy = 0.0;
+			double stereoDiff = 0.0;
+			for (int c = 0; c < 40; ++c) {
+				synth->ProcessStereo(buf.data(), kChunkFrames);
+				for (uint32_t i = 0u; i < kChunkFrames; ++i) {
+					const float l = buf[i * 2u];
+					const float r = buf[i * 2u + 1u];
+					CHECK(std::isfinite(l) && std::isfinite(r));
+					CHECK(l >= -1.0f && l <= 1.0f && r >= -1.0f && r <= 1.0f);
+					tailEnergy += static_cast<double>(l * l + r * r);
+					stereoDiff += static_cast<double>(std::abs(l - r));
+				}
+			}
+			CHECK(tailEnergy > 0.01);
+			CHECK(stereoDiff > 0.05);
+		}
+
+		// 2. EdmSynth Master Live DJ HPF low-end attenuation check
+		{
+			auto measureLowEnd = [&](bool filterHeld) -> double {
+				auto synth = std::make_unique<audio::EdmSynth>(44100u);
+				synth->SetBusStates({ 0.0f, 0.0f, 0.9f, 0.0f }, { false, false, true, false }, { false, false, false, false }, { false, false, false, false }, 2u);
+				synth->SetLiveFilterHeld(filterHeld);
+
+				// Warm up HPF sweep when held (~0.9s)
+				if (filterHeld) {
+					for (int c = 0; c < 155; ++c) {
+						synth->ProcessStereo(buf.data(), kChunkFrames);
+					}
+				}
+
+				synth->TriggerBassNote(38u, 0.95f, 0.50f, false, false, false);
+				float lpState = 0.0f;
+				double lowEnergy = 0.0;
+				for (int c = 0; c < 35; ++c) {
+					synth->ProcessStereo(buf.data(), kChunkFrames);
+					for (uint32_t i = 0u; i < kChunkFrames; ++i) {
+						const float mono = 0.5f * (buf[i * 2u] + buf[i * 2u + 1u]);
+						lpState += (mono - lpState) * 0.021f; // ~150 Hz low-end monitor
+						lowEnergy += static_cast<double>(lpState * lpState);
+					}
+				}
+				return lowEnergy;
+			};
+
+			const double dryBassLow = measureLowEnd(false);
+			const double filteredBassLow = measureLowEnd(true);
+			CHECK(dryBassLow > 0.5);
+			CHECK(filteredBassLow < dryBassLow * 0.20);
+		}
+
+		// 3. DjAudioEngine 64-bar Blueprint offline render: BreakdownFallback (kick stripped) vs PeakDrop
+		{
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(42u, true);
+
+			constexpr int kChunksPerBar = static_cast<int>((44100.0 * 60.0 * 4.0 / 132.0) / kChunkFrames) + 1;
+			bool sawGrooveBuild = false;
+			bool sawMidBoss = false;
+			bool sawBreakdownFallback = false;
+			bool sawPeakDrop = false;
+			uint32_t hitsBeforeBreakdown = 0u;
+			uint32_t hitsEndBreakdown = 0u;
+			uint32_t hitsAfterPeakDrop = 0u;
+
+			// Render ~45 bars (~14000 chunks? wait: 1 bar at 132 BPM = 1.818s = 80181 samples = ~313 chunks)
+			// 44 bars * 314 = 13816 chunks -> very fast (<150 ms in Release)
+			for (int barStep = 0; barStep < 44; ++barStep) {
+				for (int c = 0; c < 314; ++c) {
+					dj->RenderChunk(buf.data(), kChunkFrames);
+					for (float s : buf) {
+						CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+					}
+				}
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				const auto sec = static_cast<music::StageSectionKind>(t.sectionKind);
+				if (sec == music::StageSectionKind::GrooveBuild) sawGrooveBuild = true;
+				if (sec == music::StageSectionKind::MidBoss) sawMidBoss = true;
+				if (sec == music::StageSectionKind::BreakdownFallback) {
+					if (!sawBreakdownFallback) {
+						hitsBeforeBreakdown = t.busHitCounter[0];
+						sawBreakdownFallback = true;
+					}
+					CHECK(!t.breakdownMergeActive);
+					hitsEndBreakdown = t.busHitCounter[0];
+				}
+				if (sec == music::StageSectionKind::PeakDrop) {
+					sawPeakDrop = true;
+					hitsAfterPeakDrop = t.busHitCounter[0];
+				}
+			}
+
+			(void)kChunksPerBar;
+			CHECK(sawGrooveBuild);
+			CHECK(sawMidBoss);
+			CHECK(sawBreakdownFallback);
+			CHECK(sawPeakDrop);
+			CHECK(hitsBeforeBreakdown > 80u);
+			// During BreakdownFallback (after entering bar 32), kick hits stop incrementing
+			CHECK(hitsEndBreakdown <= hitsBeforeBreakdown + 4u);
+			CHECK(hitsAfterPeakDrop > hitsEndBreakdown + 8u);
+		}
+
+		// 4. DjAudioEngine BreakdownBonus when MidBoss defeated + Drive Zone -> PeakGauge -> Phrase Transition -> Cool-Off
+		{
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(7u, true);
+			dj->UnlockAllBuses();
+			dj->SetBusVolume(2u, 1.0f); // Drive Zone
+
+			bool sawPeakFilling = false;
+			bool sawCooldownStart = false;
+			bool sawCooldownFinish = false;
+			uint8_t cooldownStartBarInPhrase = 255u;
+
+			for (int barStep = 0; barStep < 14; ++barStep) {
+				for (int c = 0; c < 314; ++c) {
+					dj->RenderChunk(buf.data(), kChunkFrames);
+				}
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				if (t.busPeakGauge[2] > 0.25f && !t.busCoolingDown[2]) {
+					sawPeakFilling = true;
+				}
+				if (t.busCoolingDown[2]) {
+					if (!sawCooldownStart) {
+						sawCooldownStart = true;
+						cooldownStartBarInPhrase = t.barInPhrase;
+					}
+					CHECK(t.busVolume[2] <= 0.7501f);
+					CHECK(t.busPeakGauge[2] < 0.01f);
+				} else if (sawCooldownStart) {
+					sawCooldownFinish = true;
+					CHECK(std::abs(t.busVolume[2] - 0.65f) < 0.02f);
+				}
+			}
+
+			CHECK(sawPeakFilling);
+			CHECK(sawCooldownStart);
+			CHECK(cooldownStartBarInPhrase == 0u);
+			CHECK(sawCooldownFinish);
+		}
+
+		// 5. DjAudioEngine BreakdownBonus when MidBoss is defeated before Bar 32
+		{
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(11u, true);
+			dj->NotifyMidBossDefeated();
+
+			bool sawBreakdownBonus = false;
+			uint32_t kickHitsAtStart = 0u;
+			uint32_t kickHitsAtEnd = 0u;
+			for (int barStep = 0; barStep < 37; ++barStep) {
+				for (int c = 0; c < 314; ++c) {
+					dj->RenderChunk(buf.data(), kChunkFrames);
+				}
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				if (static_cast<music::StageSectionKind>(t.sectionKind) == music::StageSectionKind::BreakdownBonus) {
+					if (!sawBreakdownBonus) {
+						sawBreakdownBonus = true;
+						kickHitsAtStart = t.busHitCounter[0];
+					}
+					CHECK(t.breakdownMergeActive);
+					kickHitsAtEnd = t.busHitCounter[0];
+				}
+			}
+			CHECK(sawBreakdownBonus);
+			CHECK(kickHitsAtEnd == kickHitsAtStart);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1827,6 +2220,8 @@ int main() {
 	TestPhase7APhraseBoundaryTransitionsAndCustomRiff(failures);
 	TestPhase7BGenreSpecialsAndSoloRibbon(failures);
 	TestPhase8GuitarAmpCabIrAndBuildNotes(failures);
+	TestPhase2WavParserAndSampleBank(failures);
+	TestPhase2EdmSynthAndDjAudioEngine(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

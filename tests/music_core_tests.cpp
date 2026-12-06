@@ -1304,6 +1304,379 @@ namespace {
 		}
 	}
 
+	void TestTimingTheoryAndMeters(int& failures) {
+		using namespace music;
+
+		// 1. TimeSignature helper math across 4/4, 3/4, 6/8
+		const TimeSignature sig44{ 4u, 4u };
+		const TimeSignature sig34{ 3u, 4u };
+		const TimeSignature sig68{ 6u, 8u };
+		CHECK(sig44.IsValid());
+		CHECK(sig44.StepsPerBar() == 16u);
+		CHECK_NEAR(sig44.BeatsPerBar(), 4.0, 1e-9);
+		CHECK(sig34.IsValid());
+		CHECK(sig34.StepsPerBar() == 12u);
+		CHECK_NEAR(sig34.BeatsPerBar(), 3.0, 1e-9);
+		CHECK(sig68.IsValid());
+		CHECK(sig68.StepsPerBar() == 12u);
+		CHECK_NEAR(sig68.BeatsPerBar(), 3.0, 1e-9);
+		CHECK(!(TimeSignature{ 0u, 4u }).IsValid());
+		CHECK(!(TimeSignature{ 4u, 3u }).IsValid());
+
+		// 2. BpmClock bar & step rollover accuracy for 4/4 (default), 3/4, and 6/8
+		BpmClock clock(44100.0, 120.0);
+		CHECK(clock.GetTimeSignature() == sig44);
+		CHECK(clock.StepsPerBar() == 16u);
+
+		auto verifyClockRollover = [&](TimeSignature sig, uint8_t expectedStepsPerBar) {
+			clock.Reset();
+			clock.SetTimeSignature(sig);
+			CHECK(clock.StepsPerBar() == expectedStepsPerBar);
+
+			std::array<StepEvent, 16> events{};
+			uint32_t totalSteps = 0u;
+			uint32_t maxBarSeen = 0u;
+			// Advance 4 seconds at 120 BPM (= 8 beats = 32 sixteenth steps)
+			for (int chunk = 0; chunk < 1764; ++chunk) {
+				const size_t n = clock.Advance(100u, events);
+				for (size_t i = 0u; i < n; ++i) {
+					CHECK(events[i].globalStep == totalSteps);
+					CHECK(events[i].bar == (totalSteps / expectedStepsPerBar));
+					CHECK(events[i].stepInBar == (totalSteps % expectedStepsPerBar));
+					CHECK(events[i].stepInBar < expectedStepsPerBar);
+					maxBarSeen = events[i].bar;
+					++totalSteps;
+				}
+			}
+			CHECK(totalSteps == 32u);
+			CHECK(maxBarSeen == (31u / expectedStepsPerBar));
+			CHECK(clock.CurrentGlobalStep() == 32u);
+			CHECK(clock.CurrentBar() == (32u / expectedStepsPerBar));
+			CHECK(clock.CurrentStepInBar() == (32u % expectedStepsPerBar));
+		};
+
+		verifyClockRollover(sig44, 16u);
+		verifyClockRollover(sig34, 12u);
+		verifyClockRollover(sig68, 12u);
+
+		// 3. NoteDivision + RhythmModifier durations in beats and samples
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Whole, RhythmModifier::Normal), 4.0, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Half, RhythmModifier::Normal), 2.0, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Quarter, RhythmModifier::Normal), 1.0, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Quarter, RhythmModifier::Dotted), 1.5, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Eighth, RhythmModifier::Normal), 0.5, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Eighth, RhythmModifier::Dotted), 0.75, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Eighth, RhythmModifier::Triplet), 1.0 / 3.0, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Sixteenth, RhythmModifier::Normal), 0.25, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::Sixteenth, RhythmModifier::Triplet), 1.0 / 6.0, 1e-9);
+		CHECK_NEAR(DivisionDurationBeats(NoteDivision::ThirtySecond, RhythmModifier::Normal), 0.125, 1e-9);
+
+		// At 120 BPM & 48000 Hz: 1 quarter beat = 0.5 s = 24000 samples
+		CHECK_NEAR(DivisionDurationSamples(NoteDivision::Quarter, RhythmModifier::Normal, 120.0, 48000.0), 24000.0, 1e-6);
+		CHECK_NEAR(DivisionDurationSamples(NoteDivision::Quarter, RhythmModifier::Dotted, 120.0, 48000.0), 36000.0, 1e-6);
+		CHECK_NEAR(DivisionDurationSamples(NoteDivision::Eighth, RhythmModifier::Triplet, 120.0, 48000.0), 8000.0, 1e-6);
+		CHECK_NEAR(DivisionDurationSamples(NoteDivision::Quarter, RhythmModifier::Normal, 0.0, 48000.0), 0.0, 1e-9);
+
+		// 4. Micro-swing bounds: even steps unshifted, odd steps bounded in [0, sps/3]
+		const double sps = 5512.5;
+		for (uint8_t step = 0u; step < 16u; ++step) {
+			const double swing0 = ComputeSwingOffsetSamples(step, 0.0f, sps);
+			const double swingMid = ComputeSwingOffsetSamples(step, 0.5f, sps);
+			const double swingMax = ComputeSwingOffsetSamples(step, 1.0f, sps);
+			const double swingOver = ComputeSwingOffsetSamples(step, 2.5f, sps);
+			CHECK_NEAR(swing0, 0.0, 1e-9);
+			if ((step & 1u) == 0u) {
+				CHECK_NEAR(swingMid, 0.0, 1e-9);
+				CHECK_NEAR(swingMax, 0.0, 1e-9);
+			} else {
+				CHECK(swingMid > 0.0 && swingMid < swingMax);
+				CHECK_NEAR(swingMax, sps / 3.0, 1e-6);
+				CHECK(swingMax < 0.5 * sps);
+				CHECK_NEAR(swingOver, swingMax, 1e-6);
+			}
+		}
+	}
+
+	void TestHarmonyTheoryAndVoiceLeading(int& failures) {
+		using namespace music;
+
+		// 1. HarmonicFunction classification & smooth resolution checks
+		CHECK(ClassifyDegreeFunction(ScaleType::Major, 0) == HarmonicFunction::Tonic);
+		CHECK(ClassifyDegreeFunction(ScaleType::Major, 3) == HarmonicFunction::Subdominant);
+		CHECK(ClassifyDegreeFunction(ScaleType::Major, 4) == HarmonicFunction::Dominant);
+		CHECK(ClassifyDegreeFunction(ScaleType::Phrygian, 0) == HarmonicFunction::Tonic);
+		CHECK(ClassifyDegreeFunction(ScaleType::Phrygian, 1) == HarmonicFunction::Dominant); // bII
+		CHECK(ClassifyDegreeFunction(ScaleType::Phrygian, 3) == HarmonicFunction::Subdominant); // iv
+		CHECK(ClassifyDegreeFunction(ScaleType::Phrygian, -1) == HarmonicFunction::Dominant);
+
+		CHECK(IsSmoothResolution(HarmonicFunction::Tonic, HarmonicFunction::Subdominant));
+		CHECK(IsSmoothResolution(HarmonicFunction::Subdominant, HarmonicFunction::Dominant));
+		CHECK(IsSmoothResolution(HarmonicFunction::Dominant, HarmonicFunction::Tonic));
+		CHECK(!IsSmoothResolution(HarmonicFunction::Dominant, HarmonicFunction::Subdominant));
+
+		// 2. VoiceLeadChord measurably reduces semitone movement compared to raw root-position chords
+		const Key cMajor{ PitchClass::C, ScaleType::Major };
+		const Chord rawI = BuildDiatonicChord(cMajor, 0, 4, false); // C4(60) E4(64) G4(67)
+		const Chord rawV = BuildDiatonicChord(cMajor, 4, 4, false); // G4(67) B4(71) D5(74) -> dist 7+7+7 = 21
+		const Chord ledV = VoiceLeadChord(rawI, rawV, 48u, 71u);     // B3(59) D4(62) G4(67) -> dist 1+2+0 = 3
+		const int rawDistIV = ChordVoiceDistance(rawI, rawV);
+		const int ledDistIV = ChordVoiceDistance(rawI, ledV);
+		CHECK(rawDistIV == 21);
+		CHECK(ledDistIV < rawDistIV);
+		CHECK(ledDistIV <= 4);
+		for (uint8_t i = 0u; i < ledV.count; ++i) {
+			CHECK(ledV.notes[i] >= 48u && ledV.notes[i] <= 71u);
+			CHECK(IsInScale(cMajor, ledV.notes[i]));
+		}
+
+		// Also verify Dark Techno Phrygian progression i -> bII -> bVI -> i
+		const Key dPhryg{ PitchClass::D, ScaleType::Phrygian };
+		const Chord phrygI = FitChordToLane(BuildDiatonicChord(dPhryg, 0, 3, true), RegisterLane::Chords);
+		const Chord phrygBII = BuildDiatonicChord(dPhryg, 1, 3, true);
+		const Chord ledBII = VoiceLeadChord(phrygI, phrygBII, 48u, 71u);
+		CHECK(ChordVoiceDistance(phrygI, ledBII) <= ChordVoiceDistance(phrygI, FitChordToLane(phrygBII, RegisterLane::Chords)));
+
+		// 3. RegisterLane octave boundaries & FitNoteToLane / FitChordToLane
+		const RegisterRange subR = GetRegisterRange(RegisterLane::Sub);
+		const RegisterRange bassR = GetRegisterRange(RegisterLane::Bass);
+		const RegisterRange chordsR = GetRegisterRange(RegisterLane::Chords);
+		const RegisterRange leadR = GetRegisterRange(RegisterLane::Lead);
+		CHECK(subR.minMidi == 24u && subR.maxMidi == 35u);
+		CHECK(bassR.minMidi == 36u && bassR.maxMidi == 47u);
+		CHECK(chordsR.minMidi == 48u && chordsR.maxMidi == 71u);
+		CHECK(leadR.minMidi == 60u && leadR.maxMidi == 84u);
+		CHECK(subR.maxMidi < bassR.minMidi);
+		CHECK(bassR.maxMidi < chordsR.minMidi);
+
+		for (uint8_t midi = 0u; midi <= 127u; ++midi) {
+			const uint8_t fittedSub = FitNoteToLane(midi, RegisterLane::Sub);
+			const uint8_t fittedBass = FitNoteToLane(midi, RegisterLane::Bass);
+			const uint8_t fittedChords = FitNoteToLane(midi, RegisterLane::Chords);
+			const uint8_t fittedLead = FitNoteToLane(midi, RegisterLane::Lead);
+			CHECK(fittedSub >= subR.minMidi && fittedSub <= subR.maxMidi);
+			CHECK(fittedBass >= bassR.minMidi && fittedBass <= bassR.maxMidi);
+			CHECK(fittedChords >= chordsR.minMidi && fittedChords <= chordsR.maxMidi);
+			CHECK(fittedLead >= leadR.minMidi && fittedLead <= leadR.maxMidi);
+			CHECK(NotePitchClass(fittedSub) == NotePitchClass(midi));
+			CHECK(NotePitchClass(fittedBass) == NotePitchClass(midi));
+			CHECK(NotePitchClass(fittedChords) == NotePitchClass(midi));
+			CHECK(NotePitchClass(fittedLead) == NotePitchClass(midi));
+		}
+
+		const Chord fittedWide = FitChordToLane(BuildDiatonicChord(dPhryg, 0, 5, true), RegisterLane::Bass);
+		for (uint8_t i = 0u; i < fittedWide.count; ++i) {
+			CHECK(fittedWide.notes[i] >= bassR.minMidi && fittedWide.notes[i] <= bassR.maxMidi);
+		}
+	}
+
+	void TestMotifComposer(int& failures) {
+		using namespace music;
+
+		const Key dPhryg{ PitchClass::D, ScaleType::Phrygian };
+		const std::array<Chord, 4> prog = {
+			BuildDiatonicChord(dPhryg, 0, 3, true),
+			BuildDiatonicChord(dPhryg, 1, 3, true),
+			BuildDiatonicChord(dPhryg, 5, 3, true),
+			BuildDiatonicChord(dPhryg, 0, 3, true)
+		};
+
+		const FourBarPhrase phraseA = ComposeCallAndResponsePhrase(dPhryg, prog, RegisterLane::Lead, 0x1234ABCDu, 0.35f);
+		const FourBarPhrase phraseB = ComposeCallAndResponsePhrase(dPhryg, prog, RegisterLane::Lead, 0x1234ABCDu, 0.35f);
+		const FourBarPhrase phraseC = ComposeCallAndResponsePhrase(dPhryg, prog, RegisterLane::Lead, 0x99887766u, 0.35f);
+
+		const RegisterRange leadRange = GetRegisterRange(RegisterLane::Lead);
+		uint32_t restCount = 0u;
+		uint32_t accentCount = 0u;
+		bool differsFromSeedC = false;
+
+		for (size_t b = 0u; b < 4u; ++b) {
+			const BarPattern& barA = phraseA.bars[b];
+			const BarPattern& barB = phraseB.bars[b];
+			const BarPattern& barC = phraseC.bars[b];
+			CHECK(barA.count > 0u && barA.count <= 32u);
+			CHECK(barA.count == barB.count);
+			CHECK(barA.lane == RegisterLane::Lead);
+			CHECK(barA.ActiveNoteCount() >= 1u);
+
+			if (barA.count != barC.count) {
+				differsFromSeedC = true;
+			}
+
+			float prevBeat = -1.0f;
+			for (uint8_t i = 0u; i < barA.count; ++i) {
+				const ScoredNote& ev = barA.events[i];
+				CHECK(ev.midiNote == barB.events[i].midiNote);
+				CHECK(ev.velocity == barB.events[i].velocity);
+				CHECK(ev.isRest == barB.events[i].isRest);
+				CHECK(ev.startBeat >= 0.0f && ev.startBeat < 4.0f);
+				CHECK(ev.startBeat > prevBeat);
+				CHECK(ev.durationBeats > 0.0f);
+				CHECK(ev.midiNote >= leadRange.minMidi && ev.midiNote <= leadRange.maxMidi);
+				CHECK(IsInScale(dPhryg, ev.midiNote));
+				if (ev.isRest) {
+					CHECK(ev.velocity == 0u);
+					++restCount;
+				} else {
+					CHECK(ev.velocity > 0u && ev.velocity <= 127u);
+					if (ev.accent) {
+						++accentCount;
+					}
+				}
+				if (i < barC.count && (ev.midiNote != barC.events[i].midiNote || ev.isRest != barC.events[i].isRest)) {
+					differsFromSeedC = true;
+				}
+				prevBeat = ev.startBeat;
+			}
+		}
+
+		CHECK(restCount >= 3u);
+		CHECK(accentCount >= 4u);
+		CHECK(differsFromSeedC);
+	}
+
+	void TestDarkTechnoStageBlueprint(int& failures) {
+		using namespace music;
+
+		auto verifyBarPattern = [&](const BarPattern& bar, Key key, RegisterLane expectedLane) {
+			CHECK(bar.count > 0u && bar.count <= 32u);
+			CHECK(bar.lane == expectedLane);
+			const RegisterRange range = GetRegisterRange(expectedLane);
+			float prevBeat = -1.0f;
+			for (uint8_t i = 0u; i < bar.count; ++i) {
+				const ScoredNote& n = bar.events[i];
+				CHECK(n.startBeat >= 0.0f && n.startBeat < 4.0f);
+				CHECK(n.startBeat > prevBeat);
+				CHECK(n.durationBeats > 0.0f);
+				CHECK(n.midiNote >= range.minMidi && n.midiNote <= range.maxMidi);
+				CHECK(IsInScale(key, n.midiNote));
+				if (n.isRest) {
+					CHECK(n.velocity == 0u);
+				} else {
+					CHECK(n.velocity > 0u && n.velocity <= 127u);
+				}
+				prevBeat = n.startBeat;
+			}
+		};
+
+		auto verifyPhrase = [&](const FourBarPhrase& phrase, Key key, RegisterLane expectedLane) {
+			for (const BarPattern& bar : phrase.bars) {
+				verifyBarPattern(bar, key, expectedLane);
+			}
+		};
+
+		// 1. Locked Stage DNA, 64-bar continuity, Boss & Breakdown fallback spans
+		const StageBlueprint bp1 = ComposeDarkTechnoStage(42u);
+		const StageBlueprint bp1Repeat = ComposeDarkTechnoStage(42u);
+
+		CHECK_NEAR(bp1.bpm, 132.0, 1e-9);
+		CHECK(bp1.meter == (TimeSignature{ 4u, 4u }));
+		CHECK(bp1.totalBars == 64u);
+		CHECK(bp1.ValidateTimelineContinuity());
+
+		// 4-Bus Mixer metadata & unlock bars
+		CHECK(bp1.mixer.buses[0].weapon == WeaponArchetype::AoEPulseRing);
+		CHECK(bp1.mixer.buses[0].unlockBar == 0u);
+		CHECK(bp1.mixer.buses[1].weapon == WeaponArchetype::RapidPinpointStream);
+		CHECK(bp1.mixer.buses[1].unlockBar == 8u);
+		CHECK(bp1.mixer.buses[2].weapon == WeaponArchetype::PiercingBassBeam);
+		CHECK(bp1.mixer.buses[2].unlockBar == 16u);
+		CHECK(bp1.mixer.buses[3].weapon == WeaponArchetype::WaveformZigZag);
+		CHECK(bp1.mixer.buses[3].unlockBar == 20u);
+		CHECK(bp1.IsBusUnlockedAtBar(MixerBusId::Bus0, 0u));
+		CHECK(!bp1.IsBusUnlockedAtBar(MixerBusId::Bus1, 7u));
+		CHECK(bp1.IsBusUnlockedAtBar(MixerBusId::Bus1, 8u));
+		CHECK(bp1.mixer.defaultDeckSlots[0] == FxCardId::LiveFilter);
+		CHECK(bp1.mixer.defaultDeckSlots[1] == FxCardId::ArpMutator);
+		CHECK(bp1.mixer.defaultDeckSlots[2] == FxCardId::QuantizedFill);
+
+		// Section lookup: Mid-Boss, BreakdownBonus vs BreakdownFallback, PeakDrop, ApexBoss, Outro
+		const StageSectionSpan* midBoss = bp1.FindSectionAtBar(24u, true);
+		const StageSectionSpan* apexBoss = bp1.FindSectionAtBar(48u, true);
+		const StageSectionSpan* bdBonus = bp1.FindSectionAtBar(32u, true);
+		const StageSectionSpan* bdFallback = bp1.FindSectionAtBar(32u, false);
+		CHECK(midBoss != nullptr && midBoss->kind == StageSectionKind::MidBoss && midBoss->triggersBoss);
+		CHECK(apexBoss != nullptr && apexBoss->kind == StageSectionKind::ApexBoss && apexBoss->triggersBoss);
+		CHECK(bdBonus != nullptr && bdBonus->kind == StageSectionKind::BreakdownBonus &&
+			  bdBonus->unlocksVisualizerMerge && !bdBonus->busActiveMask[0]);
+		CHECK(bdFallback != nullptr && bdFallback->kind == StageSectionKind::BreakdownFallback &&
+			  !bdFallback->unlocksVisualizerMerge && !bdFallback->busActiveMask[0]);
+		CHECK(bp1.FindSectionAtBar(63u, true)->kind == StageSectionKind::Outro);
+		CHECK(bp1.FindSectionAtBar(64u, true) == nullptr);
+
+		// Deterministic repeatability for same seed
+		CHECK(bp1.key.root == bp1Repeat.key.root && bp1.key.scale == bp1Repeat.key.scale);
+		for (size_t c = 0u; c < 4u; ++c) {
+			CHECK(bp1.mainProgression[c].count == bp1Repeat.mainProgression[c].count);
+			for (uint8_t n = 0u; n < bp1.mainProgression[c].count; ++n) {
+				CHECK(bp1.mainProgression[c].notes[n] == bp1Repeat.mainProgression[c].notes[n]);
+			}
+		}
+
+		// Anti-mud density balance: dense 16th arp vs sparse stabs & sparse breakdown pad
+		CHECK(bp1.leadArpAltPattern.TotalActiveNotes() > bp1.leadStabPattern.TotalActiveNotes());
+		CHECK(bp1.breakdownPadPattern.ActiveNoteCount() <= 4u);
+
+		// 2. Across 32 seeds, verify strict key/lane invariants + seeded key & pattern variety
+		bool sawDPhryg = false;
+		bool sawFMin = false;
+		bool sawGPhryg = false;
+		bool sawCPhryg = false;
+		bool sawBassDiff = false;
+		bool sawHatsDiff = false;
+
+		for (uint32_t s = 1u; s <= 32u; ++s) {
+			const StageBlueprint bp = ComposeDarkTechnoStage(s);
+			CHECK(bp.ValidateTimelineContinuity());
+
+			if (bp.key.root == PitchClass::D && bp.key.scale == ScaleType::Phrygian) sawDPhryg = true;
+			if (bp.key.root == PitchClass::F && bp.key.scale == ScaleType::NaturalMinor) sawFMin = true;
+			if (bp.key.root == PitchClass::G && bp.key.scale == ScaleType::Phrygian) sawGPhryg = true;
+			if (bp.key.root == PitchClass::C && bp.key.scale == ScaleType::Phrygian) sawCPhryg = true;
+
+			const RegisterRange chordsR = GetRegisterRange(RegisterLane::Chords);
+			for (const Chord& ch : bp.mainProgression) {
+				CHECK(ch.count >= 3u);
+				for (uint8_t i = 0u; i < ch.count; ++i) {
+					CHECK(ch.notes[i] >= chordsR.minMidi && ch.notes[i] <= chordsR.maxMidi);
+					CHECK(IsInScale(bp.key, ch.notes[i]));
+				}
+			}
+			for (const Chord& ch : bp.breakdownProgression) {
+				CHECK(ch.count >= 3u);
+				for (uint8_t i = 0u; i < ch.count; ++i) {
+					CHECK(ch.notes[i] >= chordsR.minMidi && ch.notes[i] <= chordsR.maxMidi);
+					CHECK(IsInScale(bp.key, ch.notes[i]));
+				}
+			}
+
+			verifyPhrase(bp.kickRumblePattern, bp.key, RegisterLane::Sub);
+			verifyPhrase(bp.hatsPercPattern, bp.key, RegisterLane::Lead);
+			verifyPhrase(bp.hatsPercAltPattern, bp.key, RegisterLane::Lead);
+			verifyPhrase(bp.bassMainPattern, bp.key, RegisterLane::Bass);
+			verifyPhrase(bp.bassAcidAltPattern, bp.key, RegisterLane::Bass);
+			verifyPhrase(bp.leadStabPattern, bp.key, RegisterLane::Chords);
+			verifyPhrase(bp.leadArpAltPattern, bp.key, RegisterLane::Lead);
+			verifyBarPattern(bp.bar4TransitionFill, bp.key, RegisterLane::Chords);
+			verifyBarPattern(bp.breakdownPadPattern, bp.key, RegisterLane::Chords);
+
+			if (bp.bassMainPattern.bars[0].events[0].midiNote != bp1.bassMainPattern.bars[0].events[0].midiNote ||
+				bp.bassAcidAltPattern.bars[0].events[1].slide != bp1.bassAcidAltPattern.bars[0].events[1].slide) {
+				sawBassDiff = true;
+			}
+			if (bp.hatsPercPattern.TotalActiveNotes() != bp1.hatsPercPattern.TotalActiveNotes() ||
+				bp.hatsPercAltPattern.bars[0].events[0].midiNote != bp1.hatsPercAltPattern.bars[0].events[0].midiNote) {
+				sawHatsDiff = true;
+			}
+		}
+
+		CHECK(sawDPhryg);
+		CHECK(sawFMin);
+		CHECK(sawGPhryg);
+		CHECK(sawCPhryg);
+		CHECK(sawBassDiff);
+		CHECK(sawHatsDiff);
+	}
+
 } // namespace
 
 int main() {
@@ -1318,6 +1691,10 @@ int main() {
 	TestSongDirector(failures);
 	TestTheoryComposerAndPhraseTransitions(failures);
 	TestPhase8TheoryBuildBarsAndSoloPhrases(failures);
+	TestTimingTheoryAndMeters(failures);
+	TestHarmonyTheoryAndVoiceLeading(failures);
+	TestMotifComposer(failures);
+	TestDarkTechnoStageBlueprint(failures);
 
 	if (failures == 0) {
 		std::cout << "music_core_tests: all checks passed.\n";

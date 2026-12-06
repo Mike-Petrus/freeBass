@@ -1,5 +1,7 @@
 #pragma once
 
+#include "music_core/timing_theory.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -36,10 +38,13 @@ namespace music {
 
 		void Reset() noexcept;
 		void SetBpm(double newBpm) noexcept;
+		void SetTimeSignature(TimeSignature sig) noexcept;
 
 		double Bpm() const noexcept { return bpm_; }
 		double SampleRate() const noexcept { return sampleRate_; }
 		uint64_t CurrentSample() const noexcept { return currentSample_; }
+		TimeSignature GetTimeSignature() const noexcept { return timeSignature_; }
+		uint8_t StepsPerBar() const noexcept { return timeSignature_.StepsPerBar(); }
 
 		void SetQuantizeThresholdSamples(uint64_t thresholdSamples) noexcept {
 			quantizeThresholdSamples_ = thresholdSamples;
@@ -82,6 +87,7 @@ namespace music {
 		double segmentStartPhase_ = 0.0;
 		uint64_t nextStepToEmit_ = 0;
 		uint64_t quantizeThresholdSamples_ = kDefaultQuantizeThresholdSamples;
+		TimeSignature timeSignature_{ 4u, 4u };
 	};
 
 } // namespace music
