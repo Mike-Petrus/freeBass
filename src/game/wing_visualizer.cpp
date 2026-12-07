@@ -95,13 +95,11 @@ namespace game {
 			: WingMode::SupernovaKaleidoscope;
 	}
 
-	WingVisualizer::WingVisualizer(int screenWidth, int screenHeight, const LaneRect& initialLane) {
-		const int leftSpan = std::max(32, initialLane.left - 8);
-		const int rightSpan = std::max(32, screenWidth - initialLane.right - 8);
-		const int maxWingW = std::max({ leftSpan, rightSpan, screenWidth / 3 });
-		const int maxWingH = std::max(64, std::max(initialLane.height, screenHeight));
-		qMaxW_ = (maxWingW + kBlockSize - 1) / kBlockSize;
-		qMaxH_ = (maxWingH + kBlockSize - 1) / kBlockSize;
+	WingVisualizer::WingVisualizer(int screenWidth, int screenHeight, [[maybe_unused]] const LaneRect& initialLane) {
+		const int fullW = std::max(64, screenWidth);
+		const int fullH = std::max(64, screenHeight);
+		qMaxW_ = (fullW + kBlockSize - 1) / kBlockSize;
+		qMaxH_ = (fullH + kBlockSize - 1) / kBlockSize;
 		const size_t totalPixels = static_cast<size_t>(qMaxW_) * static_cast<size_t>(qMaxH_);
 		primaryBuf_.assign(totalPixels, RgbaPixel{});
 		prevBuf_.assign(totalPixels, RgbaPixel{});
@@ -122,6 +120,8 @@ namespace game {
 		smoothedKick_ = 0.0f;
 		breakdownPhase_ = 0u;
 		breakdownProgress_ = 0.0f;
+		mergeAmount01_ = 0.0f;
+		targetMergeAmount01_ = 0.0f;
 		peakHold_.fill(0.0f);
 		peakHoldTimers_.fill(0.0f);
 	}
@@ -155,6 +155,12 @@ namespace game {
 				transitioning_ = false;
 				prevMode_ = currentMode_;
 			}
+		}
+
+		if (mergeAmount01_ < targetMergeAmount01_) {
+			mergeAmount01_ = std::min(targetMergeAmount01_, mergeAmount01_ + clampedDt * 4.5f);
+		} else if (mergeAmount01_ > targetMergeAmount01_) {
+			mergeAmount01_ = std::max(targetMergeAmount01_, mergeAmount01_ - clampedDt * 4.0f);
 		}
 	}
 
@@ -836,15 +842,33 @@ namespace game {
 								const audio::AudioTelemetry& telemetry,
 								float wingWaveTimer,
 								uint32_t wingWaveColor) const noexcept {
-		const int leftWingW = lane.left - 8;
-		const int rightWingW = fb.Width() - (lane.right + 8);
-		const int wingW = std::min(leftWingW, rightWingW);
-		if (wingW < 16 || lane.height < 16) {
+		const bool isMerged = (mergeAmount01_ > 0.001f);
+		const int cx = fb.Width() / 2;
+		const int curTop = isMerged
+			? static_cast<int>(std::lround(static_cast<float>(lane.top) * (1.0f - mergeAmount01_)))
+			: lane.top;
+		const int curBottom = isMerged
+			? static_cast<int>(std::lround(static_cast<float>(lane.bottom) +
+										   static_cast<float>(fb.Height() - lane.bottom) * mergeAmount01_))
+			: lane.bottom;
+		const int curLeftInner = isMerged
+			? static_cast<int>(std::lround(static_cast<float>(lane.left - 8) +
+										   static_cast<float>(cx - (lane.left - 8)) * mergeAmount01_))
+			: (lane.left - 8);
+		const int curRightInner = isMerged
+			? static_cast<int>(std::lround(static_cast<float>(lane.right + 8) -
+										   static_cast<float>((lane.right + 8) - cx) * mergeAmount01_))
+			: (lane.right + 8);
+		const int curSpanH = std::max(16, curBottom - curTop);
+		const int leftWingW = curLeftInner;
+		const int rightWingW = fb.Width() - curRightInner;
+		const int wingW = isMerged ? std::max(leftWingW, rightWingW) : std::min(leftWingW, rightWingW);
+		if (wingW < 16 || curSpanH < 16) {
 			return;
 		}
 
 		const int qW = std::clamp((wingW + kBlockSize - 1) / kBlockSize, 4, qMaxW_);
-		const int qH = std::clamp((lane.height + kBlockSize - 1) / kBlockSize, 4, qMaxH_);
+		const int qH = std::clamp((curSpanH + kBlockSize - 1) / kBlockSize, 4, qMaxH_);
 
 		const bool isTension = (breakdownPhase_ == audio::kBreakdownPhaseTension);
 		const bool isDrop = (breakdownPhase_ == audio::kBreakdownPhaseDrop);
@@ -919,24 +943,27 @@ namespace game {
 			}
 		}
 
-		// Symmetrically upscale & mirror quarter-res wing image onto Left & Right wings
-		const int leftAnchorX = lane.left - 8;
-		const int rightAnchorX = lane.right + 8;
-		const float compressScale = isTension ? (1.0f - 0.28f * breakdownProgress_) : 1.0f;
+		// Symmetrically upscale & mirror quarter-res wing image onto Left & Right wings (or full screen when merged)
+		const int leftAnchorX = curLeftInner;
+		const int rightAnchorX = curRightInner;
+		const int minEdgePx = isMerged ? 0 : 4;
+		const int maxEdgePx = isMerged ? fb.Width() : (fb.Width() - 4);
+		const float compressScale = (isTension && !isMerged) ? (1.0f - 0.28f * breakdownProgress_) : 1.0f;
 		const float tensionBright = isTension ? (1.0f + 0.42f * breakdownProgress_) : 1.0f;
 
 		float chargeR = 0.0f, chargeG = 0.0f, chargeB = 0.0f;
 		UnpackColor(effectivePal.primaryRail, chargeR, chargeG, chargeB);
 
 		for (int qy = 0; qy < qH; ++qy) {
-			const int py0 = lane.top + qy * kBlockSize;
-			const int py1 = std::min(lane.bottom, py0 + kBlockSize);
+			const int py0 = curTop + qy * kBlockSize;
+			const int py1 = std::min(curBottom, py0 + kBlockSize);
 			const size_t rowBase = static_cast<size_t>(qy) * static_cast<size_t>(qW);
 			const float bottomUpFrac = 1.0f - static_cast<float>(qy) / static_cast<float>(std::max(1, qH - 1));
+			const float nyNorm = (static_cast<float>(qy) / static_cast<float>(std::max(1, qH - 1))) * 2.0f - 1.0f;
 
 			for (int qx = 0; qx < qW; ++qx) {
 				RgbaPixel px{};
-				if (isTension) {
+				if (isTension && !isMerged) {
 					const float normX = static_cast<float>(qx) / static_cast<float>(std::max(1, qW - 1));
 					const float srcNormX = normX / std::max(0.4f, compressScale);
 					if (srcNormX <= 1.0f) {
@@ -960,14 +987,24 @@ namespace game {
 					px = primaryBuf_[rowBase + static_cast<size_t>(qx)];
 				}
 
+				// Subtle dark readability vignette in merged full-screen mode so ship & bonus orbs pop crisply
+				if (isMerged) {
+					const float nxNorm = static_cast<float>(qx) / static_cast<float>(std::max(1, qW - 1));
+					const float radial = std::min(1.0f, std::sqrt(nxNorm * nxNorm * 0.75f + nyNorm * nyNorm * 0.55f));
+					const float vignette = 1.0f - mergeAmount01_ * (0.44f - 0.14f * radial);
+					px.r = ClampByte(static_cast<float>(px.r) * vignette);
+					px.g = ClampByte(static_cast<float>(px.g) * vignette);
+					px.b = ClampByte(static_cast<float>(px.b) * vignette);
+				}
+
 				if (px.r < 3u && px.g < 3u && px.b < 3u) {
 					continue;
 				}
 
-				const int lx0 = std::max(4, leftAnchorX - (qx + 1) * kBlockSize);
+				const int lx0 = std::max(minEdgePx, leftAnchorX - (qx + 1) * kBlockSize);
 				const int lx1 = leftAnchorX - qx * kBlockSize;
 				const int rx0 = rightAnchorX + qx * kBlockSize;
-				const int rx1 = std::min(fb.Width() - 4, rx0 + kBlockSize);
+				const int rx1 = std::min(maxEdgePx, rx0 + kBlockSize);
 
 				for (int py = py0; py < py1; ++py) {
 					for (int lx = lx0; lx < lx1; ++lx) {

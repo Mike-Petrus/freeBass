@@ -66,9 +66,11 @@ namespace game {
 		bool restartPressed = false;
 
 		// v2.0 Ship-as-Mixer controls (additive, zero overlap with v1 fields)
-		float railMoveX = 0.0f;       // [-1, 1], +X right
-		float volumeRate = 0.0f;      // [-1, 1], +1 raise / -1 lower
-		int8_t busCycleDelta = 0;     // -1 (Q/L1) or +1 (E/R1)
+		float railMoveX = 0.0f;         // [-1, 1], +X right
+		float bonusMoveY = 0.0f;        // [-1, 1], +Y up during unlocked 2D bonus flight
+		float volumeRate = 0.0f;        // [-1, 1], +1 raise / -1 lower (W/S, Up/Down, R2/L2)
+		float triggerVolumeRate = 0.0f; // [-1, 1], Gamepad R2/L2 only (conflict-free during 2D flight)
+		int8_t busCycleDelta = 0;       // -1 (Q/L1) or +1 (E/R1)
 		bool liveFilterHeld = false;  // Hold: 1 or Gamepad West (Square)
 		bool mutatorPressed = false;  // Tap: 2 or Gamepad North (Triangle)
 		bool fillPressed = false;     // Tap: 3 or Gamepad East (Circle)

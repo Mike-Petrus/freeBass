@@ -2070,6 +2070,187 @@ namespace {
 		}
 	}
 
+	void TestPhase4TravelingKickShockwaveAndProjectileCrush(int& failures) {
+		auto djAudio = std::make_unique<audio::DjAudioEngine>();
+		djAudio->InitOffline(1u, false);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+		stage->Reset(*vfx);
+
+		audio::DjTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.totalBars = 64u;
+		tel.busUnlocked = { true, true, true, true };
+		tel.busVolume = { 0.90f, 0.65f, 0.65f, 0.65f };
+		tel.activeBus = 0u;
+		tel.currentBar = 24u;
+		tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::MidBoss);
+
+		game::InputState input{};
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->Boss().active);
+		for (int i = 0; i < 40; ++i) {
+			stage->Update(0.03f, input, tel, *vfx);
+		}
+		const float bossHpBefore = stage->Boss().hp;
+
+		// Spawn an incoming OrbBolt in the shockwave's path and trigger Bus 0 downbeat
+		CHECK(stage->SpawnBossOrbBoltForTest(0.0f, -1.5f, 0.0f, -2.0f));
+		CHECK(stage->ActiveBossAttackCount() == 1u);
+		const int64_t scoreBefore = stage->Score();
+
+		tel.busHitCounter[0] = 1u;
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->ActivePulseRingCount() == 1u);
+
+		bool reachedTopCorridor = false;
+		for (int i = 0; i < 60; ++i) {
+			stage->Update(0.02f, input, tel, *vfx);
+			if (stage->HighestActivePulseRingY() >= 4.65f) {
+				reachedTopCorridor = true;
+			}
+		}
+
+		CHECK(reachedTopCorridor);
+		CHECK(stage->ActiveBossAttackCount() == 0u);
+		CHECK(stage->Score() >= scoreBefore + game::kDjShockwaveCrushScore);
+		CHECK(stage->Boss().hp < bossHpBefore);
+	}
+
+	void TestPhase4FullScreenVisualizerMergeAnd2DBonusFlight(int& failures) {
+		auto djAudio = std::make_unique<audio::DjAudioEngine>();
+		djAudio->InitOffline(3u, false);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+		stage->Reset(*vfx);
+
+		Framebuffer fb(1280, 720);
+		Depthbuffer db(1280, 720);
+
+		audio::DjTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.totalBars = 64u;
+		tel.busUnlocked = { true, true, true, true };
+		tel.busVolume = { 0.80f, 0.80f, 0.80f, 0.80f };
+		tel.activeBus = 2u;
+		tel.currentBar = 24u;
+		tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::MidBoss);
+
+		game::InputState input{};
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::SwarmCluster, 1.0f, 1.0f, 2.0f));
+
+		// 1. Enter BreakdownBonus TensionRiser (Bars 32-33): hazards cleared, still locked on 1D rail, breakdown wing active
+		tel.currentBar = 32u;
+		tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::BreakdownBonus);
+		tel.breakdownSubPhase = audio::BreakdownSubPhase::TensionRiser;
+		tel.breakdownProgress01 = 0.5f;
+		tel.breakdownMergeActive = true;
+		vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
+		stage->Update(0.03f, input, tel, *vfx);
+
+		CHECK(!stage->IsBonusFlightActive());
+		CHECK(game::IsBreakdownWingMode(vfx->CurrentWingMode()));
+		CHECK(Near(stage->ShipY(), game::kDjRailY));
+		CHECK(vfx->VisualizerMergeAmount() < 0.05f);
+
+		// 2. Enter BreakdownBonus HeavyDrop (Bars 34-39): 2D flight unlocked, GoldPrism & HyperStar spawn, mergeAmount -> 1.0f
+		tel.currentBar = 34u;
+		tel.breakdownSubPhase = audio::BreakdownSubPhase::HeavyDrop;
+		tel.breakdownProgress01 = 0.1f;
+
+		game::InputState flyUp{};
+		flyUp.bonusMoveY = 1.0f;
+		flyUp.volumeRate = -1.0f; // Must NOT lower volume during 2D flight
+		flyUp.railMoveX = 0.5f;
+
+		for (int i = 0; i < 24; ++i) {
+			vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
+			stage->Update(0.03f, flyUp, tel, *vfx);
+		}
+
+		CHECK(stage->IsBonusFlightActive());
+		CHECK(stage->ShipY() > game::kDjRailY + 2.0f);
+		CHECK(stage->ActiveBonusOrbCountByKind(game::DjBonusOrbKind::GoldPrism) > 0u);
+		CHECK(stage->ActiveBonusOrbCountByKind(game::DjBonusOrbKind::HyperStar) > 0u);
+		CHECK(vfx->VisualizerMergeAmount() > 0.95f);
+
+		// Render full-screen merged frame safely (zero crash / zero out-of-bounds)
+		vfx->BeginFrame(fb, db, 0.84f);
+		vfx->RenderBackdrop(fb, game::ToVisualTelemetry(tel), 0.0f, 0.0f);
+		stage->Render(fb, db, *vfx, tel, 1.5f);
+
+		// 3. Enter PeakDrop (Bar 40): 2D flight locks off, ship glides smoothly back to kDjRailY, mergeAmount -> 0.0f
+		tel.currentBar = 40u;
+		tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::PeakDrop);
+		tel.breakdownSubPhase = audio::BreakdownSubPhase::None;
+		tel.breakdownProgress01 = 0.0f;
+		tel.breakdownMergeActive = false;
+
+		for (int i = 0; i < 40; ++i) {
+			vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
+			stage->Update(0.03f, input, tel, *vfx);
+		}
+
+		CHECK(!stage->IsBonusFlightActive());
+		CHECK(Near(stage->ShipY(), game::kDjRailY, 0.15f));
+		CHECK(vfx->VisualizerMergeAmount() < 0.05f);
+	}
+
+	void TestPhase4BossDurabilityRebalance(int& failures) {
+		auto djAudio = std::make_unique<audio::DjAudioEngine>();
+		djAudio->InitOffline(4u, false);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+		stage->Reset(*vfx);
+
+		// Verify all 4 solid 3D ship meshes have valid geometry
+		for (uint8_t b = 0u; b < audio::kDjBusCount; ++b) {
+			const Mesh& m = stage->ShipSolidMesh(b);
+			CHECK(m.vertices.size() >= 6u);
+			CHECK(m.triangles.size() >= 8u);
+		}
+
+		audio::DjTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.totalBars = 64u;
+		tel.busUnlocked = { true, true, true, true };
+		tel.currentBar = 24u;
+		tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::MidBoss);
+
+		game::InputState input{};
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->Boss().active);
+		CHECK(stage->Boss().kind == game::DjBossKind::MidBoss);
+		CHECK(Near(stage->Boss().maxHp, game::kDjMidBossMaxHp));
+		CHECK(game::kDjMidBossMaxHp >= 46.0f * 2.6f && game::kDjMidBossMaxHp <= 46.0f * 3.0f);
+
+		// A single 50-damage off-stem hit must NOT kill MidBoss
+		const uint8_t otherBus = static_cast<uint8_t>((stage->Boss().vulnerableBus + 1u) % 4u);
+		stage->DamageBossForTest(50.0f, otherBus, *vfx);
+		CHECK(stage->Boss().active);
+		CHECK(stage->Boss().hp > 70.0f);
+
+		// Defeating MidBoss still restores +1 shield and notifies DjAudioEngine
+		stage->SetShieldsForTest(2);
+		stage->DamageBossForTest(150.0f, stage->Boss().vulnerableBus, *vfx);
+		CHECK(!stage->Boss().active);
+		CHECK(stage->MidBossDefeated());
+		CHECK(stage->Shields() == 3);
+
+		// ApexBoss durability check (2.6x-3.0x of 72.0f)
+		tel.currentBar = 48u;
+		tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::ApexBoss);
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->Boss().active);
+		CHECK(stage->Boss().kind == game::DjBossKind::ApexBoss);
+		CHECK(Near(stage->Boss().maxHp, game::kDjApexBossMaxHp));
+		CHECK(game::kDjApexBossMaxHp >= 72.0f * 2.6f && game::kDjApexBossMaxHp <= 72.0f * 3.0f);
+
+		stage->DamageBossForTest(80.0f, static_cast<uint8_t>((stage->Boss().vulnerableBus + 1u) % 4u), *vfx);
+		CHECK(stage->Boss().active);
+	}
+
 } // namespace
 
 int main() {
@@ -2105,6 +2286,9 @@ int main() {
 	TestPhase3BeatSyncedWeaponsAndVolumeGlow(failures);
 	TestPhase3ShieldsAndZeroPenaltyMiss(failures);
 	TestPhase3BossDefeatVsEscapeFallback(failures);
+	TestPhase4TravelingKickShockwaveAndProjectileCrush(failures);
+	TestPhase4FullScreenVisualizerMergeAnd2DBonusFlight(failures);
+	TestPhase4BossDurabilityRebalance(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

@@ -2165,31 +2165,162 @@ namespace {
 			CHECK(sawCooldownFinish);
 		}
 
-		// 5. DjAudioEngine BreakdownBonus when MidBoss is defeated before Bar 32
+		// 5. DjAudioEngine BreakdownBonus when MidBoss is defeated before Bar 32:
+		//    Bars 32-33 TensionRiser (zero kick hits) -> Bars 34-39 HeavyDrop (heavy kicks return)
 		{
 			auto dj = std::make_unique<audio::DjAudioEngine>();
 			dj->InitOffline(11u, true);
 			dj->NotifyMidBossDefeated();
 
-			bool sawBreakdownBonus = false;
-			uint32_t kickHitsAtStart = 0u;
-			uint32_t kickHitsAtEnd = 0u;
+			bool sawTensionRiser = false;
+			bool sawHeavyDrop = false;
+			uint32_t kickHitsAtRiserStart = 0u;
+			uint32_t kickHitsAtRiserEnd = 0u;
+			uint32_t kickHitsAtHeavyDropEnd = 0u;
 			for (int barStep = 0; barStep < 37; ++barStep) {
 				for (int c = 0; c < 314; ++c) {
 					dj->RenderChunk(buf.data(), kChunkFrames);
 				}
 				const audio::DjTelemetry t = dj->ReadTelemetry();
 				if (static_cast<music::StageSectionKind>(t.sectionKind) == music::StageSectionKind::BreakdownBonus) {
-					if (!sawBreakdownBonus) {
-						sawBreakdownBonus = true;
-						kickHitsAtStart = t.busHitCounter[0];
-					}
 					CHECK(t.breakdownMergeActive);
-					kickHitsAtEnd = t.busHitCounter[0];
+					if (t.breakdownSubPhase == audio::BreakdownSubPhase::TensionRiser) {
+						if (!sawTensionRiser) {
+							sawTensionRiser = true;
+							kickHitsAtRiserStart = t.busHitCounter[0];
+						}
+						kickHitsAtRiserEnd = t.busHitCounter[0];
+					} else if (t.breakdownSubPhase == audio::BreakdownSubPhase::HeavyDrop) {
+						sawHeavyDrop = true;
+						kickHitsAtHeavyDropEnd = t.busHitCounter[0];
+					}
 				}
 			}
-			CHECK(sawBreakdownBonus);
-			CHECK(kickHitsAtEnd == kickHitsAtStart);
+			CHECK(sawTensionRiser);
+			CHECK(sawHeavyDrop);
+			CHECK(kickHitsAtRiserEnd == kickHitsAtRiserStart);
+			CHECK(kickHitsAtHeavyDropEnd > kickHitsAtRiserEnd);
+		}
+	}
+
+	void TestPhase4BreakdownSubPhasesAndFallback(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::DjAudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		// Path A: Mid-Boss defeated -> Bars 32-33 TensionRiser -> Bars 34-39 HeavyDrop -> Bar 40 PeakDrop (None)
+		{
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(17u, true);
+			dj->NotifyMidBossDefeated();
+
+			bool sawRiser = false;
+			bool sawHeavyDrop = false;
+			bool sawPeakDropExit = false;
+			float maxRiserProg = 0.0f;
+			float maxDropProg = 0.0f;
+			uint32_t kicksBeforeRiser = 0u;
+			uint32_t kicksDuringRiserEnd = 0u;
+			uint32_t kicksAfterDrop = 0u;
+			double dropEnergySq = 0.0;
+			uint32_t dropFrames = 0u;
+
+			for (int barStep = 0; barStep < 42; ++barStep) {
+				for (int c = 0; c < 314; ++c) {
+					dj->RenderChunk(buf.data(), kChunkFrames);
+					for (uint32_t i = 0u; i < kChunkFrames; ++i) {
+						const float l = buf[i * 2u];
+						const float r = buf[i * 2u + 1u];
+						CHECK(std::isfinite(l) && std::isfinite(r));
+						CHECK(l >= -1.0f && l <= 1.0f && r >= -1.0f && r <= 1.0f);
+						if (sawHeavyDrop && !sawPeakDropExit) {
+							const float mono = 0.5f * (l + r);
+							dropEnergySq += static_cast<double>(mono * mono);
+							++dropFrames;
+						}
+					}
+				}
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				const auto sec = static_cast<music::StageSectionKind>(t.sectionKind);
+				if (sec == music::StageSectionKind::BreakdownBonus) {
+					CHECK(t.breakdownMergeActive);
+					if (t.breakdownSubPhase == audio::BreakdownSubPhase::TensionRiser) {
+						if (!sawRiser) {
+							sawRiser = true;
+							kicksBeforeRiser = t.busHitCounter[0];
+						}
+						CHECK(t.currentBar == 32u || t.currentBar == 33u);
+						maxRiserProg = std::max(maxRiserProg, t.breakdownProgress01);
+						kicksDuringRiserEnd = t.busHitCounter[0];
+					} else if (t.breakdownSubPhase == audio::BreakdownSubPhase::HeavyDrop) {
+						sawHeavyDrop = true;
+						CHECK(t.currentBar >= 34u && t.currentBar <= 39u);
+						maxDropProg = std::max(maxDropProg, t.breakdownProgress01);
+						kicksAfterDrop = t.busHitCounter[0];
+					}
+				} else if (sec == music::StageSectionKind::PeakDrop) {
+					sawPeakDropExit = true;
+					CHECK(t.breakdownSubPhase == audio::BreakdownSubPhase::None);
+					CHECK(!t.breakdownMergeActive);
+				}
+			}
+
+			CHECK(sawRiser);
+			CHECK(sawHeavyDrop);
+			CHECK(sawPeakDropExit);
+			CHECK(maxRiserProg > 0.45f);
+			CHECK(maxDropProg > 0.75f);
+			CHECK(kicksDuringRiserEnd == kicksBeforeRiser);
+			CHECK(kicksAfterDrop > kicksDuringRiserEnd + 10u);
+			CHECK(dropFrames > 0u);
+			CHECK(std::sqrt(dropEnergySq / static_cast<double>(dropFrames)) > 0.05f);
+		}
+
+		// Path B: Mid-Boss escaped -> BreakdownFallback Bars 32-37 (None, no kicks) -> Bars 38-39 (TensionRiser, no kicks) -> Bar 40 PeakDrop
+		{
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(23u, true);
+
+			bool sawFallbackCalm = false;
+			bool sawFallbackRiser = false;
+			bool sawPeakDropReturn = false;
+			uint32_t kicksAtFallbackStart = 0u;
+			uint32_t kicksAtFallbackEnd = 0u;
+			uint32_t kicksAfterPeak = 0u;
+
+			for (int barStep = 0; barStep < 42; ++barStep) {
+				for (int c = 0; c < 314; ++c) {
+					dj->RenderChunk(buf.data(), kChunkFrames);
+					for (float s : buf) {
+						CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+					}
+				}
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				const auto sec = static_cast<music::StageSectionKind>(t.sectionKind);
+				if (sec == music::StageSectionKind::BreakdownFallback) {
+					CHECK(!t.breakdownMergeActive);
+					if (!sawFallbackCalm && !sawFallbackRiser) {
+						kicksAtFallbackStart = t.busHitCounter[0];
+					}
+					if (t.currentBar <= 37u) {
+						sawFallbackCalm = true;
+						CHECK(t.breakdownSubPhase == audio::BreakdownSubPhase::None);
+					} else {
+						sawFallbackRiser = true;
+						CHECK(t.breakdownSubPhase == audio::BreakdownSubPhase::TensionRiser);
+					}
+					kicksAtFallbackEnd = t.busHitCounter[0];
+				} else if (sec == music::StageSectionKind::PeakDrop) {
+					sawPeakDropReturn = true;
+					CHECK(t.breakdownSubPhase == audio::BreakdownSubPhase::None);
+					kicksAfterPeak = t.busHitCounter[0];
+				}
+			}
+
+			CHECK(sawFallbackCalm);
+			CHECK(sawFallbackRiser);
+			CHECK(sawPeakDropReturn);
+			CHECK(kicksAtFallbackEnd == kicksAtFallbackStart);
+			CHECK(kicksAfterPeak > kicksAtFallbackEnd + 4u);
 		}
 	}
 
@@ -2222,6 +2353,7 @@ int main() {
 	TestPhase8GuitarAmpCabIrAndBuildNotes(failures);
 	TestPhase2WavParserAndSampleBank(failures);
 	TestPhase2EdmSynthAndDjAudioEngine(failures);
+	TestPhase4BreakdownSubPhasesAndFallback(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

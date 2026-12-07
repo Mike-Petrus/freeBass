@@ -77,6 +77,11 @@ namespace game {
 		void Update(float dt, const audio::AudioTelemetry& telemetry) noexcept;
 
 		void SetBreakdownVisualState(uint8_t phase, float progress) noexcept;
+		void SetMergeTarget(float target01) noexcept { targetMergeAmount01_ = std::clamp(target01, 0.0f, 1.0f); }
+		void SetMergeAmountImmediate(float amount01) noexcept {
+			mergeAmount01_ = targetMergeAmount01_ = std::clamp(amount01, 0.0f, 1.0f);
+		}
+		float MergeAmount() const noexcept { return mergeAmount01_; }
 		void TriggerTransition(WingMode nextMode) noexcept;
 		void TriggerNextNormalMode() noexcept;
 		void TriggerBreakdownMode() noexcept;
@@ -189,6 +194,8 @@ namespace game {
 		float smoothedKick_ = 0.0f;
 		uint8_t breakdownPhase_ = 0u;
 		float breakdownProgress_ = 0.0f;
+		float mergeAmount01_ = 0.0f;
+		float targetMergeAmount01_ = 0.0f;
 
 		std::array<float, 32> peakHold_{};
 		std::array<float, 32> peakHoldTimers_{};

@@ -150,6 +150,9 @@ namespace game {
 		void SetStageAccentPalette(uint8_t section) noexcept;
 		void SetBreakdownVisualBoost(bool active) noexcept { breakdownVisualActive_ = active; }
 		void SetBreakdownState(uint8_t phase, float progress) noexcept;
+		void SetVisualizerMergeTarget(float target01) noexcept { wings_.SetMergeTarget(target01); }
+		void SetVisualizerMergeImmediate(float amount01) noexcept { wings_.SetMergeAmountImmediate(amount01); }
+		float VisualizerMergeAmount() const noexcept { return wings_.MergeAmount(); }
 		void TriggerBreakdownDropImpact() noexcept;
 		void TriggerBreakdownExhale() noexcept;
 

@@ -96,6 +96,7 @@ namespace audio {
 
 		void InitSequencerState(uint32_t seed) noexcept;
 		void ProcessCommands() noexcept;
+		void UpdateBreakdownSubPhase() noexcept;
 		void HandleBarDownbeat(uint32_t absoluteBar) noexcept;
 		void TriggerEventsInBeatWindow(float beatStart, float beatEnd, bool inclusiveStart) noexcept;
 		void UpdatePeakAndCooldown(float barsElapsed) noexcept;
@@ -129,6 +130,8 @@ namespace audio {
 		uint8_t barInPhrase_ = 0u;
 		uint8_t activeBus_ = 0u;
 		music::StageSectionKind activeSectionKind_ = music::StageSectionKind::Intro;
+		BreakdownSubPhase breakdownSubPhase_ = BreakdownSubPhase::None;
+		float breakdownProgress01_ = 0.0f;
 		bool breakdownMergeActive_ = false;
 
 		double barBeatCursor_ = 0.0;

@@ -179,6 +179,8 @@ namespace game {
 		bool eastHeld = false;
 		bool dpadLeftHeld = false;
 		bool dpadRightHeld = false;
+		bool dpadUpHeld = false;
+		bool dpadDownHeld = false;
 		bool startHeld = false;
 
 		if (gamepad_ != nullptr) {
@@ -203,6 +205,8 @@ namespace game {
 			eastHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_EAST);
 			dpadLeftHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
 			dpadRightHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+			dpadUpHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_DPAD_UP);
+			dpadDownHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
 			startHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_START);
 		}
 
@@ -291,21 +295,35 @@ namespace game {
 		state.railMoveX = std::clamp(railX, -1.0f, 1.0f);
 
 		float volRate = 0.0f;
+		float trigVolRate = 0.0f;
+		float bonusY = stickMove.y;
 		if (keyState != nullptr) {
 			if (keyState[SDL_SCANCODE_W] || keyState[SDL_SCANCODE_UP]) {
 				volRate += 1.0f;
+				bonusY += 1.0f;
 			}
 			if (keyState[SDL_SCANCODE_S] || keyState[SDL_SCANCODE_DOWN]) {
 				volRate -= 1.0f;
+				bonusY -= 1.0f;
 			}
+		}
+		if (dpadUpHeld) {
+			bonusY += 1.0f;
+		}
+		if (dpadDownHeld) {
+			bonusY -= 1.0f;
 		}
 		if (r2Trigger > 0.12f) {
 			volRate += r2Trigger;
+			trigVolRate += r2Trigger;
 		}
 		if (l2Trigger > 0.12f) {
 			volRate -= l2Trigger;
+			trigVolRate -= l2Trigger;
 		}
+		state.bonusMoveY = std::clamp(bonusY, -1.0f, 1.0f);
 		state.volumeRate = std::clamp(volRate, -1.0f, 1.0f);
+		state.triggerVolumeRate = std::clamp(trigVolRate, -1.0f, 1.0f);
 
 		const int busDelta = static_cast<int>(pendingBusCycle_) +
 							 (rightShoulderEdge ? 1 : 0) -

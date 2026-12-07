@@ -16,6 +16,10 @@ namespace game {
 	inline constexpr float kDjRailY = -5.6f;
 	inline constexpr float kDjRailHalfWidth = kArenaHalfW - 0.72f;
 	inline constexpr float kDjShipSpeed = 10.5f;
+	inline constexpr float kDjBonusShipSpeed = 12.6f;
+	inline constexpr float kDjBonusHalfW = 13.4f;
+	inline constexpr float kDjBonusMinY = -6.7f;
+	inline constexpr float kDjBonusMaxY = 6.7f;
 	inline constexpr float kDjVolumeRatePerSec = 0.65f;
 	inline constexpr float kDjShipFlipDuration = 0.16f;
 	inline constexpr float kDjInvulnDuration = 1.35f;
@@ -23,12 +27,24 @@ namespace game {
 	inline constexpr float kDjDriveZoneThreshold = 0.75f;
 	inline constexpr float kDjChannelMatchMultiplier = 1.6f;
 	inline constexpr float kDjBossVulnerableMultiplier = 1.5f;
+	inline constexpr float kDjMidBossMaxHp = 132.0f;
+	inline constexpr float kDjApexBossMaxHp = 204.0f;
 	inline constexpr int64_t kDjMidBossJackpot = 2500;
 	inline constexpr int64_t kDjApexBossJackpot = 5000;
+	inline constexpr int64_t kDjBonusStandardPoints = 100;
+	inline constexpr int64_t kDjBonusGoldPrismPoints = 300;
+	inline constexpr int64_t kDjBonusHyperStarPoints = 600;
+	inline constexpr int64_t kDjShockwaveCrushScore = 50;
 	inline constexpr uint8_t kDjMidBossStartBar = 24u;
 	inline constexpr uint8_t kDjMidBossEndBar = 32u;
 	inline constexpr uint8_t kDjApexBossStartBar = 48u;
 	inline constexpr uint8_t kDjApexBossEndBar = 56u;
+
+	enum class DjBonusOrbKind : uint8_t {
+		Standard = 0,
+		GoldPrism = 1,
+		HyperStar = 2
+	};
 
 	enum class StageOutcome : uint8_t {
 		Playing = 0,
@@ -73,10 +89,10 @@ namespace game {
 	};
 
 	inline constexpr std::array<BusVisualTheme, audio::kDjBusCount> kBusVisualThemes = { {
-		{ "KICK",  "HEX-CORE",    0xFF2E54FFu, 0xFFF6E8FFu, 0xFF607CFFu },
-		{ "HATS",  "TWIN-DART",   0x24F0FFFFu, 0xE8FFFFFFu, 0x72F8FFFFu },
-		{ "BASS",  "RESONATOR",   0x32FF88FFu, 0xFFE058FFu, 0x78FFB8FFu },
-		{ "SYNTH", "DELTA PRISM", 0xD448FFFFu, 0xFFAEF8FFu, 0xEA84FFFFu }
+		{ "KICK",  "HEX-CORE",    0xFF3428FFu, 0xFFF6DCFFu, 0xFF5E34FFu },
+		{ "HATS",  "TWIN-DART",   0x18F4FFFFu, 0xE8FFFFFFu, 0x58FAFFFFu },
+		{ "BASS",  "RESONATOR",   0x39FF6AFFu, 0xE0FFE8FFu, 0x00FF7FFFu },
+		{ "SYNTH", "DELTA PRISM", 0xE03CFFFFu, 0xFFE8FFFFu, 0xF27CFFFFu }
 	} };
 
 	inline const BusVisualTheme& GetBusVisualTheme(uint8_t busIdx) noexcept {
@@ -144,10 +160,22 @@ namespace game {
 		}
 		v.intensityLayer = layer;
 
-		if (sec == music::StageSectionKind::BreakdownBonus) {
+		if (dj.breakdownSubPhase == audio::BreakdownSubPhase::TensionRiser) {
+			v.breakdownPhase = audio::kBreakdownPhaseTension;
+			v.breakdownProgress = std::clamp(dj.breakdownProgress01, 0.0f, 1.0f);
+		} else if (dj.breakdownSubPhase == audio::BreakdownSubPhase::HeavyDrop) {
 			v.breakdownPhase = audio::kBreakdownPhaseDrop;
-			const float prog = (static_cast<float>(dj.currentBar) - 32.0f) / 8.0f;
-			v.breakdownProgress = std::clamp(prog, 0.0f, 1.0f);
+			v.breakdownProgress = std::clamp(dj.breakdownProgress01, 0.0f, 1.0f);
+		} else if (sec == music::StageSectionKind::BreakdownBonus) {
+			if (dj.currentBar < 34u) {
+				v.breakdownPhase = audio::kBreakdownPhaseTension;
+				const float prog = (static_cast<float>(dj.currentBar) - 32.0f) / 2.0f;
+				v.breakdownProgress = std::clamp(prog, 0.0f, 1.0f);
+			} else {
+				v.breakdownPhase = audio::kBreakdownPhaseDrop;
+				const float prog = (static_cast<float>(dj.currentBar) - 33.5f) / 6.5f;
+				v.breakdownProgress = std::clamp(prog, 0.05f, 1.0f);
+			}
 		} else {
 			v.breakdownPhase = audio::kBreakdownPhaseNone;
 			v.breakdownProgress = 0.0f;
@@ -222,9 +250,9 @@ namespace game {
 	inline float ComputeAoERadius(float busVolume, bool coolingDown) noexcept {
 		const float vol = std::clamp(busVolume, 0.0f, 1.0f);
 		const float driveBoost = (!coolingDown && vol >= kDjDriveZoneThreshold)
-			? (0.55f * (vol - kDjDriveZoneThreshold) / (1.0f - kDjDriveZoneThreshold))
+			? (1.15f * (vol - kDjDriveZoneThreshold) / (1.0f - kDjDriveZoneThreshold))
 			: 0.0f;
-		return (1.65f + vol * 2.45f + driveBoost) * (coolingDown ? 0.86f : 1.0f);
+		return (1.95f + vol * 2.65f + driveBoost) * (coolingDown ? 0.86f : 1.0f);
 	}
 
 	inline float ComputeEnemyDamageMultiplier(DjEnemyKind enemy, uint8_t weaponBus) noexcept {

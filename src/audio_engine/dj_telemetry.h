@@ -8,6 +8,12 @@ namespace audio {
 
 	inline constexpr uint8_t kDjBusCount = 4u;
 
+	enum class BreakdownSubPhase : uint8_t {
+		None = 0,
+		TensionRiser = 1,
+		HeavyDrop = 2
+	};
+
 	// POD snapshot published from the real-time DJ audio thread to the main/render thread.
 	struct DjTelemetry {
 		float rmsEnergy = 0.0f;
@@ -24,6 +30,8 @@ namespace audio {
 		double bpm = 132.0;
 
 		uint8_t sectionKind = 0u; // music::StageSectionKind cast to uint8_t
+		BreakdownSubPhase breakdownSubPhase = BreakdownSubPhase::None;
+		float breakdownProgress01 = 0.0f;
 		bool breakdownMergeActive = false;
 		bool liveFilterActive = false;
 		bool fillArmed = false;

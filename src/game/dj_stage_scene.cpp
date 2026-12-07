@@ -49,13 +49,17 @@ namespace game {
 			return out;
 		}
 
-		const char* ShortSectionLabel(uint8_t sectionKind) noexcept {
+		const char* ShortSectionLabel(uint8_t sectionKind, audio::BreakdownSubPhase subPhase) noexcept {
 			switch (static_cast<music::StageSectionKind>(sectionKind)) {
 			case music::StageSectionKind::Intro:             return "INTRO";
 			case music::StageSectionKind::GrooveBuild:       return "GROOVE BUILD";
 			case music::StageSectionKind::MidBoss:           return "MID-BOSS";
-			case music::StageSectionKind::BreakdownBonus:    return "BREAKDOWN BONUS";
-			case music::StageSectionKind::BreakdownFallback: return "BREAKDOWN";
+			case music::StageSectionKind::BreakdownBonus:
+				if (subPhase == audio::BreakdownSubPhase::TensionRiser) return "TENSION RISER";
+				if (subPhase == audio::BreakdownSubPhase::HeavyDrop) return "2D BONUS DROP";
+				return "BREAKDOWN BONUS";
+			case music::StageSectionKind::BreakdownFallback:
+				return (subPhase == audio::BreakdownSubPhase::TensionRiser) ? "RISER BUILD" : "BREAKDOWN";
 			case music::StageSectionKind::PeakDrop:          return "PEAK DROP";
 			case music::StageSectionKind::ApexBoss:          return "APEX BOSS";
 			case music::StageSectionKind::Outro:             return "OUTRO";
@@ -175,7 +179,7 @@ namespace game {
 			static_cast<float>(screenHeight_) * 0.78f,
 			0.0f
 		};
-		vfx_.Camera().WorldToScreen(math::Vec3f{ game_.ShipX(), kDjRailY, 0.0f }, shipScreen);
+		vfx_.Camera().WorldToScreen(math::Vec3f{ game_.ShipX(), game_.ShipY(), 0.0f }, shipScreen);
 
 		const InputState input = input_.Poll(keyState, shipScreen.x, shipScreen.y);
 
@@ -235,7 +239,7 @@ namespace game {
 		std::snprintf(barBuf, sizeof(barBuf), "BAR %02u/%02u | %s",
 					  static_cast<unsigned>(t.currentBar + 1u),
 					  static_cast<unsigned>(t.totalBars),
-					  ShortSectionLabel(t.sectionKind));
+					  ShortSectionLabel(t.sectionKind, t.breakdownSubPhase));
 		const int barW = MeasurePixelTextWidth(barBuf, 1);
 		DrawPixelText(fb, lane.right - 14 - barW, lane.top + 14, barBuf, 1, 0x78FFB8FFu, false);
 
@@ -370,7 +374,9 @@ namespace game {
 		DrawPixelText(fb, rightX0 + 10, rightY0 + 42, catLine, 1, GetBusVisualTheme(game_.ActiveBus()).primaryColor, false);
 		DrawPixelText(fb, rightX0 + 10, rightY0 + 56, cleanSample.c_str(), 1, 0xE6F6FFFFu, false);
 
-		DrawPixelText(fb, rightX0 + 10, rightY0 + 78, "A/D:MOVE  Q/E:BUS  W/S:VOL", 1, 0x84B4D8FFu, false);
+		DrawPixelText(fb, rightX0 + 10, rightY0 + 78,
+					  game_.IsBonusFlightActive() ? "WASD/ARROWS:2D FLIGHT  Q/E:BUS" : "A/D:MOVE  Q/E:BUS  W/S:VOL",
+					  1, 0x84B4D8FFu, false);
 		DrawPixelText(fb, rightX0 + 10, rightY0 + 92, "[/]:WAV  U:ALL  R:RETRY  F1:MODE", 1, 0x84B4D8FFu, false);
 
 		// 6. Outcome Overlay (Completed / Failed)

@@ -1,10 +1,10 @@
-# Project Status (v2.0 Clean Reboot — Phase 3 Complete)
+# Project Status (v2.0 Clean Reboot — Phase 4 Complete)
 
 ## v2.0 Clean Reboot Roadmap
 - **Phase 1 (Complete):** Universal C++20 Music Theory Core (`timing_theory`, `harmony_theory`, `motif_composer`), decoupled **Ship-as-Mixer 4-Bus Contract** (`stage_blueprint`), **World 1 / Stage 1 Dark Techno** 64-bar macro blueprint (`dark_techno_stage`, 132 BPM, 4/4, `Intro -> GrooveBuild -> MidBoss -> BreakdownBonus/BreakdownFallback -> PeakDrop -> ApexBoss -> Outro`), and the drop-in `.wav` sample directory structure (`assets/samples/`, `FREEBASS_SAMPLES_DIR`).
 - **Phase 2 (Complete):** Role-based `.wav` sample bank & single-cycle wavetable loader (`sample_bank`), dedicated allocation-free EDM synthesizer & studio FX core (`edm_synth` with Freeverb stereo reverb, dotted-8th ping-pong delay, kick sidechain ducking, warehouse kick rumble, anti-mud EQ, dynamic spotlight mixing, and resonant master DJ HPF), 4-Bus Ship-as-Mixer real-time engine with Overdrive Peak transitions & 4-bar Cool-Off (`dj_audio_engine`, `dj_telemetry`), and the interactive Dark Techno Audition Scene (`dj_audition_scene`, `--audition`).
-- **Phase 3 (Complete):** Playable Ship-as-Mixer Dark Techno Stage (`dj_stage_rules`, `dj_stage_game`, `dj_stage_scene`, `--dj` default) — locked 1D horizontal rail inside the 3:4 corridor flanked by mirrored `WingVisualizer` wings, 4 ship 3D wireframes with `0.16s` barrel-roll morphing, volume-linked glow & Overdrive sparks, 4 beat-synced auto-firing stem weapons (`AoEPulseRing`, `RapidPinpointStream`, `PiercingBassBeam`, `WaveformZigZag`), 3 untimed deck modifiers (`LiveFilter`, `Mutator`, `QuantizedFill`), 3-shield fail state with zero penalty for missed enemies, 3 channel-matched enemy archetypes, and Mid-Boss / Apex Boss encounters with non-punitive Breakdown Fallback.
-- **Phase 4 (Planned):** Breakdown Bonus 2D Visualizer Merge expansion, additional worlds/stages, and post-Phase-4 legacy v1 cleanup pass.
+- **Phase 3 (Complete):** Playable Ship-as-Mixer Dark Techno Stage (`dj_stage_rules`, `dj_stage_game`, `dj_stage_scene`, `--dj` default) — locked 1D horizontal rail inside the 3:4 corridor flanked by mirrored `WingVisualizer` wings, 4 ship forms with `0.16s` barrel-roll morphing, volume-linked glow & Overdrive sparks, 4 beat-synced auto-firing stem weapons, 3 untimed deck modifiers (`LiveFilter`, `Mutator`, `QuantizedFill`), 3-shield fail state with zero penalty for missed enemies, 3 channel-matched enemy archetypes, and Mid-Boss / Apex Boss encounters with non-punitive Breakdown Fallback.
+- **Phase 4 (Complete):** 2-Bar `TensionRiser` (kick strip, stereo reverb bloom, riser sweep, accelerating 909 snare/clap roll + 1-beat breath) into 6-Bar `HeavyDrop` (`BreakdownBonus` half-time/industrial warehouse drop, plus Bars 38–39 `TensionRiser` in `BreakdownFallback`), zero-allocation full-screen `WingVisualizer` merge & unlocked 2D bonus flight with `GoldPrism` (`3x`) / `HyperStar` (`6x`) constellations, reworked Bus 0 traveling seismic shockwave arc (damaging Bosses & crushing incoming `OrbBolt` projectiles), shorter/rounder bright neon-green Bus 2 bass plasma orbs, clean high-glow solid 3D Blinn-Phong ship silhouettes with rail glow strips, and `~2.85x` rebalanced Boss durability (`132` / `204` HP).
 
 ## CMake Targets & Module Boundaries
 - `music_core` (`STATIC` library) — Pure C++20 (`cxx_std_20`, extensions off). Zero dependencies on SDL3, `third_party/`, `renderer/`, `scene/`, or `math/`.
@@ -27,10 +27,11 @@
   - [src/audio_engine/dj_telemetry.h](src/audio_engine/dj_telemetry.h) — POD `DjTelemetry` published via wait-free `TripleBuffer<DjTelemetry>`
   - [src/audio_engine/dj_audio_engine.h](src/audio_engine/dj_audio_engine.cpp) — 4-Bus `StageBlueprint` sequencer, lock-free `SpscQueue`, Overdrive Peak-Gauge -> phrase-locked transition -> 4-bar Cool-Off state machine, `BreakdownBonus` / `BreakdownFallback` kick strip-back, and live sample cycling
   - [src/game/dj_audition_scene.h](src/game/dj_audition_scene.h) / [src/game/dj_audition_scene.cpp](src/game/dj_audition_scene.cpp) — Interactive Dark Techno 4-bus mixer dashboard (`--audition`)
-- **v2.0 Phase 3 (`game`):**
-  - [src/game/dj_stage_rules.h](src/game/dj_stage_rules.h) — Pure Ship-as-Mixer constants, bus visual themes, `ToVisualTelemetry(const audio::DjTelemetry&)` adapter, glow/damage/AoE math, unlocked bus cycling, and boss vulnerability schedule
-  - [src/game/dj_stage_game.h](src/game/dj_stage_game.h) / [src/game/dj_stage_game.cpp](src/game/dj_stage_game.cpp) — Fixed-pool 1D rail Ship-as-Mixer simulation, 4 morphing 3D ship wireframes with `0.16s` barrel-roll flip, volume-linked glow & Overdrive sparks, 4 beat-synced stem weapons, 3 deck modifiers, 3-shield fail state, channel-matched waves, and Mid-Boss / Apex Boss encounters with non-punitive Breakdown Fallback
-  - [src/game/dj_stage_scene.h](src/game/dj_stage_scene.h) / [src/game/dj_stage_scene.cpp](src/game/dj_stage_scene.cpp) — Playable Dark Techno Stage scene (`--dj` default) with minimal diegetic HUD, compact 4-bus mixer meters, deck pills, and active `.wav` sample display
+- **v2.0 Phase 3 & 4 (`game`):**
+  - [src/game/dj_stage_rules.h](src/game/dj_stage_rules.h) — Pure Ship-as-Mixer constants, high-contrast bus visual themes, `ToVisualTelemetry(const audio::DjTelemetry&)` adapter, glow/damage/AoE math, unlocked bus cycling, `~2.85x` Boss HP constants (`132` / `204`), and boss vulnerability schedule
+  - [src/game/dj_stage_game.h](src/game/dj_stage_game.h) / [src/game/dj_stage_game.cpp](src/game/dj_stage_game.cpp) — Fixed-pool Ship-as-Mixer simulation (1D rail + unlocked `BreakdownBonus` 2D bonus flight with `GoldPrism`/`HyperStar` constellations), 4 solid 3D Blinn-Phong ship meshes with radial neon aura, rail glow strip & `0.16s` barrel-roll flip, Bus 0 traveling seismic shockwave (hits Bosses & crushes enemy/boss projectiles), compact bright neon-green Bus 2 plasma orbs, 3 deck modifiers, 3-shield fail state, channel-matched waves, and Mid-Boss / Apex Boss encounters
+  - [src/game/dj_stage_scene.h](src/game/dj_stage_scene.h) / [src/game/dj_stage_scene.cpp](src/game/dj_stage_scene.cpp) — Playable Dark Techno Stage scene (`--dj` default) with minimal diegetic HUD, breakdown sub-phase readout, compact 4-bus mixer meters, deck pills, and active `.wav` sample display
+  - [src/game/wing_visualizer.h](src/game/wing_visualizer.h) / [src/game/wing_visualizer.cpp](src/game/wing_visualizer.cpp) — Pre-allocated quarter-res procedural visualizer supporting mirrored 3:4 wings and zero-allocation smooth full-screen merge (`mergeAmount01`) during `BreakdownBonus` `HeavyDrop`
 - **v1 Legacy (`audio_engine` & `game`, preserved cleanly until post-Phase-4 cleanup):**
   - [src/audio_engine/spsc_queue.h](src/audio_engine/spsc_queue.h), [src/audio_engine/fft.h](src/audio_engine/fft.h), [src/audio_engine/telemetry.h](src/audio_engine/telemetry.h), [src/audio_engine/guitar_amp.h](src/audio_engine/guitar_amp.h), [src/audio_engine/dsp_synth.h](src/audio_engine/dsp_synth.h), [src/audio_engine/audio_engine.h](src/audio_engine/audio_engine.h)
   - [src/game/visualizer_scene.h](src/game/visualizer_scene.h), [src/game/arena_game.h](src/game/arena_game.h), [src/game/vfx_renderer.h](src/game/vfx_renderer.h), [src/game/demo_sandbox_scene.h](src/game/demo_sandbox_scene.h)
@@ -39,10 +40,10 @@
 - **Untouched Core:** `external/`, `math/`, `renderer/`, `scene/`, `src/music_core/`
 
 ## Controls & Hotkeys
-- **v2.0 Phase 3 Ship-as-Mixer Dark Techno Stage (`--dj`, default):**
-  - `A` / `D`, `Left` / `Right` (or Gamepad Left Stick X / D-Pad): Move along 1D horizontal rail
+- **v2.0 Phase 3 & 4 Ship-as-Mixer Dark Techno Stage (`--dj`, default):**
+  - `A` / `D`, `Left` / `Right` (or Gamepad Left Stick X / D-Pad): Move along 1D horizontal rail (and across full screen during unlocked `BreakdownBonus` 2D flight)
   - `Q` / `E` (or `L1` / `R1`): Cycle unlocked mixer bus & trigger `0.16s` 3D barrel-roll ship flip
-  - `W` / `S`, `Up` / `Down` (or `R2` / `L2`): Raise / lower active bus volume (`0% -> 100%`; `>= 75%` enters Drive Zone)
+  - `W` / `S`, `Up` / `Down` (or `R2` / `L2`): Raise / lower active bus volume (`0% -> 100%`; `>= 75%` enters Drive Zone); during unlocked `BreakdownBonus` `HeavyDrop` 2D flight, `W`/`S`, `Up`/`Down`, and Left Stick Y move freely up/down (`R2`/`L2` remain available for volume)
   - `1` (Hold) or Gamepad `West` (`Square`): Live Master DJ High-Pass Filter sweep + inward lane warp + release pulse
   - `2` (Tap) or Gamepad `North` (`Triangle`): Toggle untimed Pattern / Arp Mutator on active bus
   - `3` (Tap) or Gamepad `East` (`Circle`): Arm quantized Bar-4 Fill (executes corridor-clearing wave on Bar 4)
@@ -66,5 +67,5 @@
 
 ## Build & Test Status
 - Configured and clean-built in Release (`MSVC x64`, `/W4`, zero warnings) across `music_core`, `music_core_tests`, `audio_engine_tests`, `game_tests`, and `freebass`.
-- `ctest --test-dir build -C Release --output-on-failure`: 3/3 test suites passing (`music_core_tests`, `audio_engine_tests`, `game_tests` including Phase 3 Ship-as-Mixer suites).
+- `ctest --test-dir build -C Release --output-on-failure`: 3/3 test suites passing (`music_core_tests`, `audio_engine_tests`, `game_tests` including Phase 3 & Phase 4 suites).
 - `freebass.exe` (default `--dj` stage) and `freebass.exe --audition` smoke-tested launching cleanly.

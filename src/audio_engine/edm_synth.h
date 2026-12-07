@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio_engine/dj_telemetry.h"
 #include "audio_engine/sample_bank.h"
 
 #include <array>
@@ -38,7 +39,10 @@ namespace audio {
 						  const std::array<bool, kBusCount>& busCoolingDown,
 						  const std::array<bool, kBusCount>& busAltActive,
 						  uint8_t activeBus) noexcept;
-		void SetBreakdownState(bool isBreakdown, bool isVisualizerMerge) noexcept;
+		void SetBreakdownState(bool isBreakdown,
+							   bool isVisualizerMerge,
+							   BreakdownSubPhase subPhase = BreakdownSubPhase::None,
+							   float subPhaseProgress01 = 0.0f) noexcept;
 		void SetLiveFilterHeld(bool held) noexcept;
 
 		// Triggers a drum or FX one-shot (falls back to native DSP if SampleCategory is empty).
@@ -203,7 +207,11 @@ namespace audio {
 
 		bool isBreakdown_ = false;
 		bool isVisualizerMerge_ = false;
+		BreakdownSubPhase breakdownSubPhase_ = BreakdownSubPhase::None;
+		float breakdownProgress01_ = 0.0f;
 		float breakdownMixSmooth_ = 0.0f;
+		float tensionMixSmooth_ = 0.0f;
+		float heavyDropMixSmooth_ = 0.0f;
 
 		bool liveFilterHeld_ = false;
 		float djHpfSweep01_ = 0.0f;

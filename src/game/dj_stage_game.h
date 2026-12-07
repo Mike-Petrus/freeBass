@@ -37,14 +37,20 @@ namespace game {
 	struct DjPulseRing {
 		float x = 0.0f;
 		float y = 0.0f;
-		float radius = 0.35f;
-		float maxRadius = 2.6f;
+		float startY = 0.0f;
+		float speedY = 16.0f;
+		float radius = 0.85f;
+		float maxRadius = 4.6f;
+		float halfWidth = 0.85f;
+		float maxHalfWidth = 4.6f;
+		float thickness = 0.55f;
 		float age = 0.0f;
-		float duration = 0.36f;
+		float duration = 1.25f;
 		float damage = 2.5f;
-		uint32_t color = 0xFF2E54FFu;
+		uint32_t color = 0xFF3428FFu;
 		uint32_t ringId = 0u;
 		uint8_t weaponBus = 0u;
+		bool inDriveZone = false;
 		bool active = false;
 	};
 
@@ -68,13 +74,19 @@ namespace game {
 	};
 
 	struct DjBonusOrb {
+		DjBonusOrbKind kind = DjBonusOrbKind::Standard;
 		float x = 0.0f;
 		float y = 0.0f;
+		float vx = 0.0f;
 		float vy = -3.4f;
+		float anchorX = 0.0f;
+		float waveAmp = 0.25f;
 		float phase = 0.0f;
+		float rotAngle = 0.0f;
 		int64_t value = 100;
 		uint32_t color = 0x38FF9CFFu;
 		bool highValue = false;
+		bool fullScreen = false;
 		bool active = false;
 	};
 
@@ -161,6 +173,8 @@ namespace game {
 		uint8_t ActiveBus() const noexcept { return activeBus_; }
 		float FlipProgress() const noexcept { return flipProgress_; }
 		float ShipX() const noexcept { return shipX_; }
+		float ShipY() const noexcept { return shipY_; }
+		bool IsBonusFlightActive() const noexcept { return bonusFlightActive_; }
 		float InvulnTimer() const noexcept { return invulnTimer_; }
 		bool MidBossDefeated() const noexcept { return midBossDefeated_; }
 		int BossesDefeated() const noexcept { return bossesDefeated_; }
@@ -178,10 +192,16 @@ namespace game {
 		size_t ActivePulseRingCount() const noexcept;
 		size_t ActiveEnemyCount() const noexcept;
 		size_t ActiveBonusOrbCount() const noexcept;
+		size_t ActiveBonusOrbCountByKind(DjBonusOrbKind kind) const noexcept;
 		size_t ActiveBossAttackCount() const noexcept;
+		float HighestActivePulseRingY() const noexcept;
+		const Mesh& ShipSolidMesh(uint8_t busIdx) const noexcept {
+			return shipSolidMeshes_[std::min<uint8_t>(busIdx, static_cast<uint8_t>(audio::kDjBusCount - 1u))];
+		}
 
 		// Deterministic test helpers
 		bool SpawnEnemyForTest(DjEnemyKind kind, float x, float y, float hp) noexcept;
+		bool SpawnBossOrbBoltForTest(float x, float y, float vx, float vy) noexcept;
 		void DamageBossForTest(float baseDamage, uint8_t weaponBus, VfxRenderer& vfx) noexcept;
 		void SetShieldsForTest(int shields) noexcept;
 
@@ -201,7 +221,14 @@ namespace game {
 		void SpawnWaveForBar(uint32_t bar,
 							 music::StageSectionKind sec,
 							 const audio::DjTelemetry& telemetry) noexcept;
-		void SpawnBonusOrb(float x, float y, bool highValue) noexcept;
+		void SpawnBonusOrb(float x,
+						   float y,
+						   DjBonusOrbKind kind,
+						   bool fullScreen = false,
+						   float vx = 0.0f,
+						   float vy = -3.2f,
+						   float waveAmp = 0.25f) noexcept;
+		void SpawnBonusConstellation(uint32_t waveIndex) noexcept;
 		void StartBossEncounter(DjBossKind kind,
 								const audio::DjTelemetry& telemetry,
 								VfxRenderer& vfx) noexcept;
@@ -220,7 +247,7 @@ namespace game {
 
 		audio::DjAudioEngine& audio_;
 
-		std::array<WireMesh, audio::kDjBusCount> shipMeshes_{};
+		std::array<Mesh, audio::kDjBusCount> shipSolidMeshes_{};
 		std::array<DjProjectile, kMaxProjectiles> projectiles_{};
 		std::array<DjPulseRing, kMaxPulseRings> pulseRings_{};
 		std::array<DjEnemy, kMaxEnemies> enemies_{};
@@ -237,7 +264,11 @@ namespace game {
 		int bossesDefeated_ = 0;
 
 		float shipX_ = 0.0f;
+		float shipY_ = kDjRailY;
 		float shipTilt_ = 0.0f;
+		bool bonusFlightActive_ = false;
+		bool midBarBonusWaveSpawned_ = false;
+		audio::BreakdownSubPhase prevBreakdownSubPhase_ = audio::BreakdownSubPhase::None;
 		uint8_t activeBus_ = 0u;
 		uint8_t prevShipBus_ = 0u;
 		bool hasPendingBusSync_ = false;

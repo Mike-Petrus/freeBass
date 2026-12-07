@@ -146,6 +146,8 @@ namespace audio {
 			activeSectionKind_ = music::StageSectionKind::Intro;
 			breakdownMergeActive_ = false;
 		}
+		breakdownSubPhase_ = BreakdownSubPhase::None;
+		breakdownProgress01_ = 0.0f;
 
 		waveformRing_.fill(0.0f);
 		waveformWritePos_ = 0u;
@@ -340,6 +342,44 @@ namespace audio {
 		}
 	}
 
+	void DjAudioEngine::UpdateBreakdownSubPhase() noexcept {
+		const double beatsPerBar = std::max(1.0,
+			static_cast<double>(blueprint_.meter.numerator) *
+			(4.0 / static_cast<double>(blueprint_.meter.denominator)));
+		const float beatFrac = std::clamp(static_cast<float>(barBeatCursor_ / beatsPerBar), 0.0f, 1.0f);
+
+		if (activeSectionKind_ == music::StageSectionKind::BreakdownBonus) {
+			if (barMod_ < 34u) {
+				breakdownSubPhase_ = BreakdownSubPhase::TensionRiser;
+				const float barOffset = static_cast<float>((barMod_ >= 32u) ? (barMod_ - 32u) : 0u);
+				breakdownProgress01_ = std::clamp((barOffset + beatFrac) / 2.0f, 0.0f, 1.0f);
+			} else if (barMod_ < 40u) {
+				breakdownSubPhase_ = BreakdownSubPhase::HeavyDrop;
+				const float barOffset = static_cast<float>(barMod_ - 34u);
+				breakdownProgress01_ = std::clamp((barOffset + beatFrac) / 6.0f, 0.0f, 1.0f);
+			} else {
+				breakdownSubPhase_ = BreakdownSubPhase::None;
+				breakdownProgress01_ = 0.0f;
+			}
+		} else if (activeSectionKind_ == music::StageSectionKind::BreakdownFallback) {
+			if (barMod_ >= 38u && barMod_ < 40u) {
+				breakdownSubPhase_ = BreakdownSubPhase::TensionRiser;
+				const float barOffset = static_cast<float>(barMod_ - 38u);
+				breakdownProgress01_ = std::clamp((barOffset + beatFrac) / 2.0f, 0.0f, 1.0f);
+			} else {
+				breakdownSubPhase_ = BreakdownSubPhase::None;
+				breakdownProgress01_ = 0.0f;
+			}
+		} else {
+			breakdownSubPhase_ = BreakdownSubPhase::None;
+			breakdownProgress01_ = 0.0f;
+		}
+
+		const bool isBreakdown = (activeSectionKind_ == music::StageSectionKind::BreakdownBonus ||
+								  activeSectionKind_ == music::StageSectionKind::BreakdownFallback);
+		edmSynth_.SetBreakdownState(isBreakdown, breakdownMergeActive_, breakdownSubPhase_, breakdownProgress01_);
+	}
+
 	void DjAudioEngine::HandleBarDownbeat(uint32_t absoluteBar) noexcept {
 		currentAbsBar_ = absoluteBar;
 		const uint8_t totalBars = std::max<uint8_t>(1u, blueprint_.totalBars);
@@ -368,9 +408,7 @@ namespace audio {
 			breakdownMergeActive_ = false;
 		}
 
-		const bool isBreakdown = (activeSectionKind_ == music::StageSectionKind::BreakdownBonus ||
-								  activeSectionKind_ == music::StageSectionKind::BreakdownFallback);
-		edmSynth_.SetBreakdownState(isBreakdown, breakdownMergeActive_);
+		UpdateBreakdownSubPhase();
 
 		// Decrement active 4-bar Cool-Off counters on every bar downbeat
 		for (size_t b = 0u; b < kDjBusCount; ++b) {
@@ -390,6 +428,7 @@ namespace audio {
 		}
 
 		// Phrase boundary (Bar 0 of every 4-bar phrase): land armed Overdrive transitions + start 4-bar Cool-Off
+		bool firedBoundaryImpact = false;
 		if (barInPhrase_ == 0u && absoluteBar > 0u) {
 			bool anyTransitionLanded = fillActiveThisBar_;
 			for (size_t b = 0u; b < kDjBusCount; ++b) {
@@ -406,9 +445,27 @@ namespace audio {
 
 			if (anyTransitionLanded) {
 				edmSynth_.TriggerOneShot(SampleCategory::Impact, 0.96f, 3u, 1.0f, 0.45f, 0.25f);
+				firedBoundaryImpact = true;
 			}
 			fillActiveThisBar_ = false;
 			riserTriggeredThisFill_ = false;
+		}
+
+		// Phase 4: Breakdown Bonus & Fallback dramatic riser/drop cues
+		if (activeSectionKind_ == music::StageSectionKind::BreakdownBonus) {
+			if (barMod_ == 32u) {
+				edmSynth_.TriggerOneShot(SampleCategory::Riser, 0.94f, 3u, 1.0f, 0.62f, 0.28f);
+			} else if (barMod_ == 34u) {
+				edmSynth_.TriggerOneShot(SampleCategory::Impact, 1.10f, 3u, 1.0f, 0.60f, 0.30f);
+				edmSynth_.TriggerOneShot(SampleCategory::Cymbal, 0.78f, 1u, 1.0f, 0.55f, 0.25f);
+			}
+		} else if (activeSectionKind_ == music::StageSectionKind::BreakdownFallback && barMod_ == 38u) {
+			edmSynth_.TriggerOneShot(SampleCategory::Riser, 0.90f, 3u, 1.0f, 0.55f, 0.25f);
+		} else if (activeSectionKind_ == music::StageSectionKind::PeakDrop && barMod_ == 40u) {
+			if (!firedBoundaryImpact) {
+				edmSynth_.TriggerOneShot(SampleCategory::Impact, 1.06f, 3u, 1.0f, 0.52f, 0.25f);
+			}
+			edmSynth_.TriggerOneShot(SampleCategory::Cymbal, 0.72f, 1u, 1.0f, 0.45f, 0.20f);
 		}
 
 		// Final bar of 4-bar phrase: activate quantized fill & riser if armed by Overdrive or Deck Slot 3
@@ -419,7 +476,9 @@ namespace audio {
 					anyArmed = true;
 				}
 			}
-			if (anyArmed) {
+			if (activeSectionKind_ == music::StageSectionKind::BreakdownBonus && barMod_ == 39u) {
+				fillActiveThisBar_ = true;
+			} else if (anyArmed) {
 				fillActiveThisBar_ = true;
 				fillArmed_ = false;
 				if (!riserTriggeredThisFill_) {
@@ -501,6 +560,217 @@ namespace audio {
 		const float grooveAccentShift1 = ((grooveShiftCount_[1] & 1u) != 0u) ? 1.10f : 1.0f;
 		const int8_t octaveShift2 = ((grooveShiftCount_[2] & 1u) != 0u) ? 12 : 0;
 		const int8_t octaveShift3 = ((grooveShiftCount_[3] & 1u) != 0u) ? 12 : 0;
+
+		// Phase 4: 2-Bar Tension Riser (Bars 32-33 BreakdownBonus, or Bars 38-39 BreakdownFallback)
+		if (breakdownSubPhase_ == BreakdownSubPhase::TensionRiser) {
+			const bool isSecondRiserBar = (barMod_ == 33u || barMod_ == 39u);
+
+			// Accelerating 909 snare/clap tension roll (8ths -> 16ths -> 32nd-note sprint + 1-beat breath)
+			if (busUnlocked_[1]) {
+				if (!isSecondRiserBar) {
+					for (uint8_t step = 0u; step < 8u; ++step) {
+						const float beat = static_cast<float>(step) * 0.5f;
+						if (!inWindow(beat)) {
+							continue;
+						}
+						const float t = static_cast<float>(step) / 7.0f;
+						const float vel = 0.54f + 0.22f * t;
+						const float pitch = 0.96f + 0.09f * t;
+						edmSynth_.TriggerOneShot(SampleCategory::Snare, vel, 1u, pitch, 0.48f, 0.22f);
+						if (step == 2u || step == 6u) {
+							edmSynth_.TriggerOneShot(SampleCategory::Clap, vel * 0.85f, 1u, 1.0f, 0.56f, 0.24f);
+						}
+						++busHitCounter_[1];
+					}
+				} else {
+					for (uint8_t step = 0u; step < 8u; ++step) {
+						const float beat = static_cast<float>(step) * 0.25f;
+						if (!inWindow(beat)) {
+							continue;
+						}
+						const float t = static_cast<float>(step) / 7.0f;
+						const float vel = 0.76f + 0.18f * t;
+						const float pitch = 1.05f + 0.10f * t;
+						edmSynth_.TriggerOneShot(SampleCategory::Snare, vel, 1u, pitch, 0.52f, 0.26f);
+						if ((step & 1u) == 0u) {
+							edmSynth_.TriggerOneShot(SampleCategory::Clap, vel * 0.78f, 1u, 1.02f, 0.58f, 0.26f);
+						}
+						++busHitCounter_[1];
+					}
+					for (uint8_t step = 0u; step < 8u; ++step) {
+						const float beat = 2.0f + static_cast<float>(step) * 0.125f;
+						if (!inWindow(beat)) {
+							continue;
+						}
+						const float t = static_cast<float>(step) / 7.0f;
+						const float vel = 0.94f + 0.16f * t;
+						const float pitch = 1.15f + 0.15f * t;
+						edmSynth_.TriggerOneShot(SampleCategory::Snare, vel, 1u, pitch, 0.56f, 0.30f);
+						if (step == 0u || step == 4u || step == 6u) {
+							edmSynth_.TriggerOneShot(SampleCategory::Clap, vel * 0.92f, 1u, 1.05f, 0.62f, 0.30f);
+						}
+						++busHitCounter_[1];
+					}
+					// Beats 3.0..4.0 remain a crisp 1-beat breath/cutoff right before the HeavyDrop/PeakDrop slam.
+				}
+			}
+
+			// Lush soaring breakdown pad across the 2-bar riser (decays into the 1-beat breath)
+			if (busUnlocked_[3] && !isSecondRiserBar) {
+				const music::BarPattern& pad = blueprint_.breakdownPadPattern;
+				for (uint8_t i = 0u; i < pad.count && i < 32u; ++i) {
+					const music::ScoredNote& n = pad.events[i];
+					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+						continue;
+					}
+					const float vel = static_cast<float>(n.velocity) / 127.0f;
+					const float gateSec = static_cast<float>(6.4 * secPerBeat);
+					edmSynth_.TriggerSynthNote(n.midiNote, vel, gateSec, true, false, true);
+					edmSynth_.TriggerSynthNote(static_cast<uint8_t>(std::min(96, static_cast<int>(n.midiNote) + 7)),
+											   vel * 0.78f, gateSec, true, false, true);
+					++busHitCounter_[3];
+				}
+			}
+			return;
+		}
+
+		// Phase 4: 6-Bar Heavy Warehouse Drop during BreakdownBonus (Bars 34-39)
+		if (breakdownSubPhase_ == BreakdownSubPhase::HeavyDrop) {
+			// Bus 0: Crushing heavy half-time / industrial warehouse kick
+			if (busUnlocked_[0]) {
+				if (barMod_ <= 35u) {
+					// Bars 34-35: Heavy half-time warehouse stomp + saturated sub ghosts
+					static constexpr std::array<float, 3> kHalfTimeBeats = { 0.0f, 1.5f, 2.5f };
+					static constexpr std::array<float, 3> kHalfTimeVels  = { 1.15f, 1.05f, 1.12f };
+					for (size_t k = 0u; k < kHalfTimeBeats.size(); ++k) {
+						if (inWindow(kHalfTimeBeats[k])) {
+							edmSynth_.TriggerOneShot(SampleCategory::Kick, kHalfTimeVels[k], 0u, 0.96f, 0.0f, 0.0f);
+							++busHitCounter_[0];
+						}
+					}
+					if (inWindow(0.75f)) {
+						edmSynth_.TriggerOneShot(SampleCategory::Kick, 0.56f, 0u, 0.76f, 0.0f, 0.0f);
+					}
+					if (inWindow(3.25f)) {
+						edmSynth_.TriggerOneShot(SampleCategory::Kick, 0.62f, 0u, 0.76f, 0.0f, 0.0f);
+					}
+				} else if (barMod_ <= 38u) {
+					// Bars 36-38: Pounding industrial 4-on-floor + syncopated double-kicks
+					for (uint8_t beatIdx = 0u; beatIdx < 4u; ++beatIdx) {
+						const float beat = static_cast<float>(beatIdx);
+						if (inWindow(beat)) {
+							edmSynth_.TriggerOneShot(SampleCategory::Kick, 1.15f, 0u, 1.0f, 0.0f, 0.0f);
+							++busHitCounter_[0];
+						}
+					}
+					if (inWindow(1.5f) || inWindow(3.5f)) {
+						edmSynth_.TriggerOneShot(SampleCategory::Kick, 0.98f, 0u, 0.88f, 0.0f, 0.0f);
+						++busHitCounter_[0];
+					}
+				} else {
+					// Bar 39: Turnaround kicks on beats 0, 1, 2 before fill into Bar 40
+					for (uint8_t beatIdx = 0u; beatIdx < 3u; ++beatIdx) {
+						const float beat = static_cast<float>(beatIdx);
+						if (inWindow(beat)) {
+							edmSynth_.TriggerOneShot(SampleCategory::Kick, 1.12f, 0u, 1.0f, 0.0f, 0.0f);
+							++busHitCounter_[0];
+						}
+					}
+				}
+			}
+
+			// Bus 1: Massive warehouse clap + driving hats/perc + Bar 39 turnaround fill
+			if (busUnlocked_[1]) {
+				const music::FourBarPhrase& phrase = busAltActive_[1]
+					? blueprint_.hatsPercAltPattern
+					: blueprint_.hatsPercPattern;
+				const music::BarPattern& pat = phrase.bars[barInPhrase_];
+				for (uint8_t i = 0u; i < pat.count && i < 32u; ++i) {
+					const music::ScoredNote& n = pat.events[i];
+					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+						continue;
+					}
+					const float vel = std::min(1.15f, (static_cast<float>(n.velocity) / 127.0f) * 1.15f);
+					if (n.accent) {
+						edmSynth_.TriggerOneShot(SampleCategory::HatOpen, vel * 0.88f, 1u, 1.0f, 0.28f, 0.14f);
+					} else {
+						edmSynth_.TriggerOneShot(SampleCategory::HatClosed, vel * 0.82f, 1u, 1.0f, 0.14f, 0.05f);
+					}
+					++busHitCounter_[1];
+				}
+
+				if (inWindow(2.0f)) {
+					edmSynth_.TriggerOneShot(SampleCategory::Clap, 0.98f, 1u, 1.0f, 0.58f, 0.32f);
+					edmSynth_.TriggerOneShot(SampleCategory::Snare, 0.82f, 1u, 0.94f, 0.45f, 0.20f);
+					++busHitCounter_[1];
+				} else if (barMod_ >= 36u && barMod_ <= 38u && (inWindow(1.0f) || inWindow(3.0f))) {
+					edmSynth_.TriggerOneShot(SampleCategory::Clap, 0.86f, 1u, 1.02f, 0.48f, 0.24f);
+					++busHitCounter_[1];
+				}
+
+				if (barMod_ == 39u) {
+					const music::BarPattern& fill = blueprint_.bar4TransitionFill;
+					for (uint8_t i = 0u; i < fill.count && i < 32u; ++i) {
+						const music::ScoredNote& n = fill.events[i];
+						if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+							continue;
+						}
+						const float vel = (static_cast<float>(n.velocity) / 127.0f) * 0.96f;
+						edmSynth_.TriggerOneShot(SampleCategory::Snare, vel, 1u, 1.0f + 0.03f * static_cast<float>(i % 4u), 0.36f, 0.22f);
+						++busHitCounter_[1];
+					}
+				}
+			}
+
+			// Bus 2: Heavy saturated Acid/Sub bassline
+			if (busUnlocked_[2]) {
+				const music::BarPattern& pat = blueprint_.bassAcidAltPattern.bars[barInPhrase_];
+				for (uint8_t i = 0u; i < pat.count && i < 32u; ++i) {
+					const music::ScoredNote& n = pat.events[i];
+					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+						continue;
+					}
+					const int shifted = std::clamp(static_cast<int>(n.midiNote) + octaveShift2, 24, 72);
+					const float vel = std::min(1.15f, (static_cast<float>(n.velocity) / 127.0f) * 1.15f);
+					const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * 0.90);
+					edmSynth_.TriggerBassNote(static_cast<uint8_t>(shifted), vel, gateSec, true, n.slide, true);
+					++busHitCounter_[2];
+				}
+			}
+
+			// Bus 3: Wide-open resonant Saw Arp + accented Warehouse Stabs
+			if (busUnlocked_[3]) {
+				const music::BarPattern& arpPat = blueprint_.leadArpAltPattern.bars[barInPhrase_];
+				for (uint8_t i = 0u; i < arpPat.count && i < 32u; ++i) {
+					const music::ScoredNote& n = arpPat.events[i];
+					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+						continue;
+					}
+					const int shifted = std::clamp(static_cast<int>(n.midiNote) + octaveShift3, 48, 96);
+					const float vel = std::min(1.12f, (static_cast<float>(n.velocity) / 127.0f) * 1.10f);
+					const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * 0.78);
+					edmSynth_.TriggerSynthNote(static_cast<uint8_t>(shifted), vel, gateSec, n.accent, true, false);
+					++busHitCounter_[3];
+				}
+
+				if (barMod_ < 39u) {
+					const music::BarPattern& stabPat = blueprint_.leadStabPattern.bars[barInPhrase_];
+					for (uint8_t i = 0u; i < stabPat.count && i < 32u; ++i) {
+						const music::ScoredNote& n = stabPat.events[i];
+						if (n.isRest || n.velocity == 0u || !n.accent || !inWindow(n.startBeat)) {
+							continue;
+						}
+						const int shifted = std::clamp(static_cast<int>(n.midiNote) + octaveShift3, 48, 96);
+						const float vel = (static_cast<float>(n.velocity) / 127.0f) * 0.92f;
+						const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * 0.85);
+						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(shifted), vel, gateSec, true, false, false);
+						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(std::min(96, shifted + 7)), vel * 0.75f, gateSec, true, false, false);
+						++busHitCounter_[3];
+					}
+				}
+			}
+			return;
+		}
 
 		// Bus 0: Kick & Rumble
 		if (busAllowed(0u)) {
@@ -697,8 +967,25 @@ namespace audio {
 
 				const float barsElapsed = static_cast<float>((static_cast<double>(sliceFrames) * beatsPerFrame) / beatsPerBar);
 				UpdatePeakAndCooldown(barsElapsed);
+				UpdateBreakdownSubPhase();
 
-				edmSynth_.SetBusStates(busVolume_, busUnlocked_, busCoolingDown_, busAltActive_, activeBus_);
+				std::array<float, kDjBusCount> effectiveVols = busVolume_;
+				if (breakdownSubPhase_ == BreakdownSubPhase::HeavyDrop) {
+					for (size_t b = 0u; b < kDjBusCount; ++b) {
+						if (busUnlocked_[b]) {
+							effectiveVols[b] = std::max(effectiveVols[b], 0.85f);
+						}
+					}
+				} else if (breakdownSubPhase_ == BreakdownSubPhase::TensionRiser) {
+					if (busUnlocked_[1]) {
+						effectiveVols[1] = std::max(effectiveVols[1], 0.75f);
+					}
+					if (busUnlocked_[3]) {
+						effectiveVols[3] = std::max(effectiveVols[3], 0.75f);
+					}
+				}
+
+				edmSynth_.SetBusStates(effectiveVols, busUnlocked_, busCoolingDown_, busAltActive_, activeBus_);
 				edmSynth_.ProcessStereo(sliceOut, sliceFrames);
 			};
 
@@ -795,6 +1082,8 @@ namespace audio {
 		t.bpm = blueprint_.bpm;
 
 		t.sectionKind = static_cast<uint8_t>(activeSectionKind_);
+		t.breakdownSubPhase = breakdownSubPhase_;
+		t.breakdownProgress01 = breakdownProgress01_;
 		t.breakdownMergeActive = breakdownMergeActive_;
 		t.liveFilterActive = edmSynth_.LiveFilterActive();
 		t.fillArmed = fillArmed_ || fillActiveThisBar_;
