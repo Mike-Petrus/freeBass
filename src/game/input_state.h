@@ -64,6 +64,14 @@ namespace game {
 		bool dashPressed = false;
 		bool specialPressed = false;
 		bool restartPressed = false;
+
+		// v2.0 Ship-as-Mixer controls (additive, zero overlap with v1 fields)
+		float railMoveX = 0.0f;       // [-1, 1], +X right
+		float volumeRate = 0.0f;      // [-1, 1], +1 raise / -1 lower
+		int8_t busCycleDelta = 0;     // -1 (Q/L1) or +1 (E/R1)
+		bool liveFilterHeld = false;  // Hold: 1 or Gamepad West (Square)
+		bool mutatorPressed = false;  // Tap: 2 or Gamepad North (Triangle)
+		bool fillPressed = false;     // Tap: 3 or Gamepad East (Circle)
 	};
 
 	// Unified Keyboard+Mouse and SDL_Gamepad (DualSense / standard) twin-stick input handler.
@@ -105,11 +113,16 @@ namespace game {
 		bool pendingDash_ = false;
 		bool pendingSpecial_ = false;
 		bool pendingRestart_ = false;
+		int8_t pendingBusCycle_ = 0;
+		bool pendingMutator_ = false;
+		bool pendingFill_ = false;
 		bool prevFireHeld_ = false;
 		bool prevLeftTriggerHeld_ = false;
 		bool prevSouthHeld_ = false;
 		bool prevNorthHeld_ = false;
+		bool prevEastHeld_ = false;
 		bool prevLeftShoulderHeld_ = false;
+		bool prevRightShoulderHeld_ = false;
 		bool prevStartHeld_ = false;
 	};
 

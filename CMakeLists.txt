@@ -71,14 +71,18 @@ add_executable(game_tests
 	tests/game_tests.cpp
 	src/game/arena_game.cpp
 	src/game/color_palette.cpp
+	src/game/dj_stage_game.cpp
 	src/game/enemy_system.cpp
 	src/game/riff_builder.cpp
 	src/game/special_system.cpp
 	src/game/vfx_renderer.cpp
 	src/game/wing_visualizer.cpp
 	src/audio_engine/audio_engine.cpp
+	src/audio_engine/dj_audio_engine.cpp
 	src/audio_engine/dsp_synth.cpp
+	src/audio_engine/edm_synth.cpp
 	src/audio_engine/guitar_amp.cpp
+	src/audio_engine/sample_bank.cpp
 	src/audio_engine/tsf_impl.cpp
 	renderer/draw.cpp
 	renderer/rasterizer.cpp
@@ -90,6 +94,9 @@ target_include_directories(game_tests PRIVATE
 	${CMAKE_SOURCE_DIR}/src
 )
 target_include_directories(game_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
+target_compile_definitions(game_tests PRIVATE
+	FREEBASS_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/assets/samples"
+)
 freebass_apply_warnings(game_tests)
 
 add_test(NAME game_tests COMMAND game_tests)
@@ -108,6 +115,8 @@ add_executable(freebass
 	src/game/color_palette.cpp
 	src/game/demo_sandbox_scene.cpp
 	src/game/dj_audition_scene.cpp
+	src/game/dj_stage_game.cpp
+	src/game/dj_stage_scene.cpp
 	src/game/enemy_system.cpp
 	src/game/input_state.cpp
 	src/game/riff_builder.cpp

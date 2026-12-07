@@ -1,7 +1,10 @@
 #include "audio_engine/audio_engine.h"
+#include "audio_engine/dj_audio_engine.h"
 #include "game/arena_game.h"
 #include "game/arena_rules.h"
 #include "game/color_palette.h"
+#include "game/dj_stage_game.h"
+#include "game/dj_stage_rules.h"
 #include "game/game_meshes.h"
 #include "game/input_state.h"
 #include "game/vfx_renderer.h"
@@ -1824,6 +1827,249 @@ namespace {
 		}
 	}
 
+	void TestPhase3ShipFlipAndBusUnlock(int& failures) {
+		// 1. FindNextUnlockedBus strictly skips locked buses
+		const std::array<bool, audio::kDjBusCount> onlyBus0{ true, false, false, false };
+		CHECK(game::FindNextUnlockedBus(0u, +1, onlyBus0) == 0u);
+		CHECK(game::FindNextUnlockedBus(0u, -1, onlyBus0) == 0u);
+
+		const std::array<bool, audio::kDjBusCount> bus0And2{ true, false, true, false };
+		CHECK(game::FindNextUnlockedBus(0u, +1, bus0And2) == 2u);
+		CHECK(game::FindNextUnlockedBus(2u, +1, bus0And2) == 0u);
+		CHECK(game::FindNextUnlockedBus(0u, -1, bus0And2) == 2u);
+
+		// 2. Switching unlocked bus starts 0.16s 3D barrel-roll flip and advances 0 -> 1 cleanly
+		auto djAudio = std::make_unique<audio::DjAudioEngine>();
+		djAudio->InitOffline(1u, false);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+		stage->Reset(*vfx);
+
+		audio::DjTelemetry tel = djAudio->ReadTelemetry();
+		tel.busUnlocked = { true, true, false, false };
+		tel.busVolume = { 0.65f, 0.65f, 0.0f, 0.0f };
+
+		game::InputState input{};
+		input.busCycleDelta = 1;
+		stage->Update(0.016f, input, tel, *vfx);
+
+		CHECK(stage->ActiveBus() == 1u);
+		CHECK(stage->FlipProgress() > 0.0f && stage->FlipProgress() < 1.0f);
+
+		input.busCycleDelta = 0;
+		for (int i = 0; i < 12; ++i) {
+			stage->Update(0.016f, input, tel, *vfx);
+		}
+		CHECK(Near(stage->FlipProgress(), 1.0f));
+	}
+
+	void TestPhase3BeatSyncedWeaponsAndVolumeGlow(int& failures) {
+		// 1. Ship glow scales monotonically with volume and surges in Drive Zone (>= 0.75)
+		const game::ShipGlowMetrics lowGlow = game::ComputeShipGlow(0.15f, 0.0f, false);
+		const game::ShipGlowMetrics midGlow = game::ComputeShipGlow(0.65f, 0.0f, false);
+		const game::ShipGlowMetrics driveGlow = game::ComputeShipGlow(0.92f, 0.5f, false);
+		CHECK(!lowGlow.inDriveZone && !midGlow.inDriveZone && driveGlow.inDriveZone);
+		CHECK(midGlow.emissive01 > lowGlow.emissive01);
+		CHECK(driveGlow.emissive01 > midGlow.emissive01);
+		CHECK(driveGlow.coreScale > midGlow.coreScale);
+		CHECK(driveGlow.haloRadiusWorld > midGlow.haloRadiusWorld);
+		CHECK(driveGlow.sparkRate > 0.0f);
+
+		auto djAudio = std::make_unique<audio::DjAudioEngine>();
+		djAudio->InitOffline(1u, false);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+		stage->Reset(*vfx);
+
+		audio::DjTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.totalBars = 64u;
+		tel.busUnlocked = { true, true, true, true };
+		tel.busVolume = { 0.05f, 0.65f, 0.65f, 0.65f };
+
+		// 2. Below kDjMinFireVolume (0.08f) does NOT fire on hit increment
+		tel.activeBus = 0u;
+		tel.busHitCounter[0] = 1u;
+		game::InputState input{};
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->ActivePulseRingCount() == 0u);
+		CHECK(stage->ActiveProjectileCount() == 0u);
+
+		// 3. Raising busVolume measurably increases ship glow, weapon damage, and AoE radius
+		tel.busVolume[0] = 0.35f;
+		tel.busHitCounter[0] = 2u;
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->ActivePulseRingCount() == 1u);
+		CHECK(stage->LastSpawnedWeapon() == game::DjWeaponKind::AoEPulseRing);
+		const float lowEmissive = stage->LastShipEmissive();
+		const float lowDmg = stage->LastSpawnedDamage();
+		const float lowAoE = stage->LastSpawnedAoERadius();
+
+		tel.busVolume[0] = 0.90f;
+		tel.busHitCounter[0] = 3u;
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->LastShipEmissive() > lowEmissive);
+		CHECK(stage->LastSpawnedDamage() > lowDmg);
+		CHECK(stage->LastSpawnedAoERadius() > lowAoE);
+
+		// 4. Verify Buses 1, 2, 3 spawn RapidPinpointStream, PiercingBassBeam, WaveformZigZag
+		for (uint8_t b = 1u; b <= 3u; ++b) {
+			input.busCycleDelta = 1;
+			stage->Update(0.016f, input, tel, *vfx);
+			input.busCycleDelta = 0;
+			tel.activeBus = stage->ActiveBus();
+			CHECK(stage->ActiveBus() == b);
+
+			const size_t beforeProj = stage->ActiveProjectileCount();
+			++tel.busHitCounter[b];
+			stage->Update(0.016f, input, tel, *vfx);
+			CHECK(stage->ActiveProjectileCount() > beforeProj);
+			CHECK(stage->LastSpawnedWeapon() == game::WeaponForBus(b));
+		}
+
+		// 5. ToVisualTelemetry adapter preserves key fields cleanly
+		tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::BreakdownBonus);
+		tel.currentBar = 34u;
+		const audio::AudioTelemetry visual = game::ToVisualTelemetry(tel);
+		CHECK(visual.bar == 34u);
+		CHECK(visual.breakdownPhase == audio::kBreakdownPhaseDrop);
+		CHECK(visual.breakdownProgress > 0.0f);
+	}
+
+	void TestPhase3ShieldsAndZeroPenaltyMiss(int& failures) {
+		auto djAudio = std::make_unique<audio::DjAudioEngine>();
+		djAudio->InitOffline(1u, false);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+		stage->Reset(*vfx);
+
+		audio::DjTelemetry tel = djAudio->ReadTelemetry();
+		game::InputState input{};
+
+		// 1. Enemy passing bottom boundary carries ZERO score or shield penalty
+		CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::SwarmCluster, 2.0f, -game::kArenaHalfH - 1.15f, 2.0f));
+		stage->Update(0.05f, input, tel, *vfx);
+		CHECK(stage->ActiveEnemyCount() == 0u);
+		CHECK(stage->Shields() == 3);
+		CHECK(stage->Score() == 0);
+		CHECK(stage->Outcome() == game::StageOutcome::Playing);
+
+		// 2. Collision decrements shields 3 -> 2 and grants ~1.35s i-frames
+		CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::SwarmCluster, 0.0f, game::kDjRailY, 2.0f));
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->Shields() == 2);
+		CHECK(stage->InvulnTimer() > 1.0f);
+		CHECK(stage->Outcome() == game::StageOutcome::Playing);
+
+		// Collision during i-frames does NOT reduce shields
+		CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::SwarmCluster, 0.0f, game::kDjRailY, 2.0f));
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->Shields() == 2);
+
+		// 3. Expire i-frames and collide 2 more times -> 1 -> 0 -> StageOutcome::Failed
+		for (int i = 0; i < 32; ++i) {
+			stage->Update(0.05f, input, tel, *vfx);
+		}
+		CHECK(Near(stage->InvulnTimer(), 0.0f));
+		CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::ArmoredCruiser, 0.0f, game::kDjRailY, 5.0f));
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->Shields() == 1);
+
+		for (int i = 0; i < 32; ++i) {
+			stage->Update(0.05f, input, tel, *vfx);
+		}
+		CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::WeavingPhantom, 0.0f, game::kDjRailY, 5.0f));
+		stage->Update(0.016f, input, tel, *vfx);
+		CHECK(stage->Shields() == 0);
+		CHECK(stage->Outcome() == game::StageOutcome::Failed);
+	}
+
+	void TestPhase3BossDefeatVsEscapeFallback(int& failures) {
+		// 1. Mid-Boss defeat restores +1 shield (capped at 3), awards jackpot, and notifies DjAudioEngine
+		{
+			auto djAudio = std::make_unique<audio::DjAudioEngine>();
+			djAudio->InitOffline(1u, false);
+			auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+			auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+			stage->Reset(*vfx);
+
+			audio::DjTelemetry tel = djAudio->ReadTelemetry();
+			tel.busUnlocked = { true, true, true, true };
+			tel.currentBar = 24u;
+			tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::MidBoss);
+
+			game::InputState input{};
+			stage->Update(0.016f, input, tel, *vfx);
+			CHECK(stage->Boss().active);
+			CHECK(stage->Boss().kind == game::DjBossKind::MidBoss);
+
+			const uint8_t vulnBus = stage->Boss().vulnerableBus;
+			const uint8_t otherBus = static_cast<uint8_t>((vulnBus + 1u) % 4u);
+			const float hpBefore = stage->Boss().hp;
+			stage->DamageBossForTest(4.0f, otherBus, *vfx);
+			const float hpAfterOther = stage->Boss().hp;
+			stage->DamageBossForTest(4.0f, vulnBus, *vfx);
+			const float hpAfterMatch = stage->Boss().hp;
+			CHECK(Near(hpBefore - hpAfterOther, 4.0f));
+			CHECK(Near(hpAfterOther - hpAfterMatch, 4.0f * game::kDjBossVulnerableMultiplier));
+
+			stage->SetShieldsForTest(2);
+			stage->DamageBossForTest(100.0f, vulnBus, *vfx);
+			CHECK(!stage->Boss().active);
+			CHECK(stage->MidBossDefeated());
+			CHECK(stage->BossesDefeated() == 1);
+			CHECK(stage->Shields() == 3);
+			CHECK(stage->Score() >= game::kDjMidBossJackpot);
+
+			// Pump audio chunk to verify NotifyMidBossDefeated command propagated
+			std::array<float, 512> pcm{};
+			djAudio->RenderChunk(pcm.data(), 256u);
+			CHECK(djAudio->ReadTelemetry().midBossDefeated);
+		}
+
+		// 2. Surviving to Bar 32 without defeating Mid-Boss triggers non-punitive retreat + BreakdownFallback
+		{
+			auto djAudio = std::make_unique<audio::DjAudioEngine>();
+			djAudio->InitOffline(2u, false);
+			auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+			auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+			stage->Reset(*vfx);
+
+			audio::DjTelemetry tel = djAudio->ReadTelemetry();
+			tel.busUnlocked = { true, true, true, true };
+			tel.currentBar = 24u;
+			tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::MidBoss);
+
+			game::InputState input{};
+			stage->Update(0.016f, input, tel, *vfx);
+			CHECK(stage->Boss().active);
+
+			tel.currentBar = 32u;
+			tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::BreakdownFallback);
+			stage->Update(0.016f, input, tel, *vfx);
+			CHECK(stage->Boss().retreating);
+			CHECK(!stage->MidBossDefeated());
+			CHECK(stage->Shields() == 3);
+			CHECK(stage->Outcome() == game::StageOutcome::Playing);
+
+			for (int i = 0; i < 40; ++i) {
+				stage->Update(0.05f, input, tel, *vfx);
+			}
+			CHECK(!stage->Boss().active);
+
+			// 3. Finishing Bar 64 transitions cleanly to StageOutcome::Completed
+			tel.currentBar = 63u;
+			tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::Outro);
+			stage->Update(0.016f, input, tel, *vfx);
+			CHECK(stage->Outcome() == game::StageOutcome::Playing);
+
+			tel.currentBar = 0u;
+			tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::Intro);
+			stage->Update(0.016f, input, tel, *vfx);
+			CHECK(stage->Outcome() == game::StageOutcome::Completed);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1855,6 +2101,10 @@ int main() {
 	TestPhase7ARiffBuilderAndRailAim(failures);
 	TestPhase7BTripletsPortalsRailsAndSpecials(failures);
 	TestPhase8TheoryRiffGatesAndSoloPhrasing(failures);
+	TestPhase3ShipFlipAndBusUnlock(failures);
+	TestPhase3BeatSyncedWeaponsAndVolumeGlow(failures);
+	TestPhase3ShieldsAndZeroPenaltyMiss(failures);
+	TestPhase3BossDefeatVsEscapeFallback(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

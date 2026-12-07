@@ -2,6 +2,7 @@
 #include "audio_engine/dj_audio_engine.h"
 #include "game/demo_sandbox_scene.h"
 #include "game/dj_audition_scene.h"
+#include "game/dj_stage_scene.h"
 #include "game/scene_mode.h"
 #include "game/visualizer_scene.h"
 #include "renderer/depthbuffer.h"
@@ -24,7 +25,8 @@ namespace {
 	constexpr float TARGET_FRAME_TIME = 1000.0f / TARGET_FPS;
 
 	enum class LaunchMode {
-		DjAudition = 0,
+		DjStage = 0,
+		DjAudition,
 		V1Visualizer,
 		DemoSandbox
 	};
@@ -36,10 +38,12 @@ namespace {
 } // namespace
 
 int main(int argc, char* argv[]) {
-	LaunchMode initialMode = LaunchMode::DjAudition;
+	LaunchMode initialMode = LaunchMode::DjStage;
 	for (int i = 1; i < argc; ++i) {
 		std::string_view arg(argv[i]);
 		if (arg == "--dj") {
+			initialMode = LaunchMode::DjStage;
+		} else if (arg == "--audition") {
 			initialMode = LaunchMode::DjAudition;
 		} else if (arg == "--v1" || arg == "--visualizer") {
 			initialMode = LaunchMode::V1Visualizer;
@@ -89,17 +93,29 @@ int main(int argc, char* argv[]) {
 	bool djInitialized = false;
 	bool v1Initialized = false;
 
-	std::unique_ptr<game::DjAuditionScene> djScene;
+	std::unique_ptr<game::DjStageScene> djStageScene;
+	std::unique_ptr<game::DjAuditionScene> djAuditionScene;
 	std::unique_ptr<game::VisualizerScene> visualizerScene;
 	game::DemoSandboxScene demoScene(SCREEN_WIDTH, SCREEN_HEIGHT);
 
-	const auto ensureDjScene = [&]() {
+	const auto ensureDjAudio = [&]() {
 		if (!djInitialized) {
 			djAudioEngine->Init(1u);
 			djInitialized = true;
 		}
-		if (!djScene) {
-			djScene = std::make_unique<game::DjAuditionScene>(*djAudioEngine, SCREEN_WIDTH, SCREEN_HEIGHT);
+	};
+
+	const auto ensureDjStageScene = [&]() {
+		ensureDjAudio();
+		if (!djStageScene) {
+			djStageScene = std::make_unique<game::DjStageScene>(*djAudioEngine, SCREEN_WIDTH, SCREEN_HEIGHT);
+		}
+	};
+
+	const auto ensureDjAuditionScene = [&]() {
+		ensureDjAudio();
+		if (!djAuditionScene) {
+			djAuditionScene = std::make_unique<game::DjAuditionScene>(*djAudioEngine, SCREEN_WIDTH, SCREEN_HEIGHT);
 		}
 	};
 
@@ -118,18 +134,24 @@ int main(int argc, char* argv[]) {
 
 	const auto activateMode = [&](LaunchMode mode) {
 		currentMode = mode;
+		const bool wantsDjAudio = (mode == LaunchMode::DjStage || mode == LaunchMode::DjAudition);
 		if (djInitialized) {
-			djAudioEngine->SetPlaying(mode == LaunchMode::DjAudition);
+			djAudioEngine->SetPlaying(wantsDjAudio);
 		}
 		if (v1Initialized) {
 			v1AudioEngine->SetPlaying(mode == LaunchMode::V1Visualizer);
 		}
 
 		switch (mode) {
-		case LaunchMode::DjAudition:
-			ensureDjScene();
+		case LaunchMode::DjStage:
+			ensureDjStageScene();
 			djAudioEngine->SetPlaying(true);
-			activeScene = djScene.get();
+			activeScene = djStageScene.get();
+			break;
+		case LaunchMode::DjAudition:
+			ensureDjAuditionScene();
+			djAudioEngine->SetPlaying(true);
+			activeScene = djAuditionScene.get();
 			break;
 		case LaunchMode::V1Visualizer:
 			ensureV1Scene();
@@ -166,13 +188,15 @@ int main(int argc, char* argv[]) {
 				if (event.key.key == SDLK_ESCAPE) {
 					running = false;
 				} else if (event.key.key == SDLK_F1 && !event.key.repeat) {
-					LaunchMode nextMode = LaunchMode::DjAudition;
-					if (currentMode == LaunchMode::DjAudition) {
+					LaunchMode nextMode = LaunchMode::DjStage;
+					if (currentMode == LaunchMode::DjStage) {
+						nextMode = LaunchMode::DjAudition;
+					} else if (currentMode == LaunchMode::DjAudition) {
 						nextMode = LaunchMode::V1Visualizer;
 					} else if (currentMode == LaunchMode::V1Visualizer) {
 						nextMode = LaunchMode::DemoSandbox;
 					} else {
-						nextMode = LaunchMode::DjAudition;
+						nextMode = LaunchMode::DjStage;
 					}
 					activateMode(nextMode);
 				} else {
@@ -210,9 +234,13 @@ int main(int argc, char* argv[]) {
 		}
 	}
 
-	if (djScene) {
-		djScene->Shutdown();
-		djScene.reset();
+	if (djStageScene) {
+		djStageScene->Shutdown();
+		djStageScene.reset();
+	}
+	if (djAuditionScene) {
+		djAuditionScene->Shutdown();
+		djAuditionScene.reset();
 	}
 	if (visualizerScene) {
 		visualizerScene->Shutdown();

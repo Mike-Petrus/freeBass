@@ -71,7 +71,9 @@ namespace game {
 		prevLeftTriggerHeld_ = false;
 		prevSouthHeld_ = false;
 		prevNorthHeld_ = false;
+		prevEastHeld_ = false;
 		prevLeftShoulderHeld_ = false;
+		prevRightShoulderHeld_ = false;
 		prevStartHeld_ = false;
 	}
 
@@ -118,8 +120,15 @@ namespace game {
 			if (!event.key.repeat) {
 				if (event.key.key == SDLK_SPACE) {
 					pendingDash_ = true;
+				} else if (event.key.key == SDLK_Q) {
+					pendingBusCycle_ = static_cast<int8_t>(std::clamp(static_cast<int>(pendingBusCycle_) - 1, -1, 1));
 				} else if (event.key.key == SDLK_E) {
 					pendingSpecial_ = true;
+					pendingBusCycle_ = static_cast<int8_t>(std::clamp(static_cast<int>(pendingBusCycle_) + 1, -1, 1));
+				} else if (event.key.key == SDLK_2) {
+					pendingMutator_ = true;
+				} else if (event.key.key == SDLK_3) {
+					pendingFill_ = true;
 				} else if (event.key.key == SDLK_RETURN ||
 						   event.key.key == SDLK_KP_ENTER ||
 						   event.key.key == SDLK_R) {
@@ -158,12 +167,18 @@ namespace game {
 
 		Vec2f stickMove{};
 		Vec2f stickAim{};
+		float r2Trigger = 0.0f;
+		float l2Trigger = 0.0f;
 		bool rightTriggerHeld = false;
 		bool rightShoulderHeld = false;
 		bool leftTriggerHeld = false;
 		bool leftShoulderHeld = false;
 		bool southHeld = false;
 		bool northHeld = false;
+		bool westHeld = false;
+		bool eastHeld = false;
+		bool dpadLeftHeld = false;
+		bool dpadRightHeld = false;
 		bool startHeld = false;
 
 		if (gamepad_ != nullptr) {
@@ -175,15 +190,19 @@ namespace game {
 			const float rawRY = -NormalizeAxis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_RIGHTY));
 			stickAim = ApplyRadialDeadzone(rawRX, rawRY, kStickDeadzone);
 
-			const float r2 = NormalizeTrigger(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
-			const float l2 = NormalizeTrigger(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
-			rightTriggerHeld = (r2 > kTriggerThreshold);
-			leftTriggerHeld = (l2 > kTriggerThreshold);
+			r2Trigger = NormalizeTrigger(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+			l2Trigger = NormalizeTrigger(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+			rightTriggerHeld = (r2Trigger > kTriggerThreshold);
+			leftTriggerHeld = (l2Trigger > kTriggerThreshold);
 
 			rightShoulderHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
 			leftShoulderHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
 			southHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_SOUTH);
 			northHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_NORTH);
+			westHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_WEST);
+			eastHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_EAST);
+			dpadLeftHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+			dpadRightHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
 			startHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_START);
 		}
 
@@ -235,23 +254,75 @@ namespace game {
 
 		const bool leftTriggerEdge = leftTriggerHeld && !prevLeftTriggerHeld_;
 		const bool leftShoulderEdge = leftShoulderHeld && !prevLeftShoulderHeld_;
+		const bool rightShoulderEdge = rightShoulderHeld && !prevRightShoulderHeld_;
 		const bool southEdge = southHeld && !prevSouthHeld_;
 		const bool northEdge = northHeld && !prevNorthHeld_;
+		const bool eastEdge = eastHeld && !prevEastHeld_;
 		const bool startEdge = startHeld && !prevStartHeld_;
 
 		prevLeftTriggerHeld_ = leftTriggerHeld;
 		prevLeftShoulderHeld_ = leftShoulderHeld;
+		prevRightShoulderHeld_ = rightShoulderHeld;
 		prevSouthHeld_ = southHeld;
 		prevNorthHeld_ = northHeld;
+		prevEastHeld_ = eastHeld;
 		prevStartHeld_ = startHeld;
 
 		state.dashPressed = pendingDash_ || leftTriggerEdge || leftShoulderEdge || southEdge;
 		state.specialPressed = pendingSpecial_ || northEdge;
 		state.restartPressed = pendingRestart_ || startEdge || southEdge;
 
+		// 4. v2.0 Ship-as-Mixer 1D Rail, Volume & Deck Controls
+		float railX = stickMove.x;
+		if (keyState != nullptr) {
+			if (keyState[SDL_SCANCODE_D] || keyState[SDL_SCANCODE_RIGHT]) {
+				railX += 1.0f;
+			}
+			if (keyState[SDL_SCANCODE_A] || keyState[SDL_SCANCODE_LEFT]) {
+				railX -= 1.0f;
+			}
+		}
+		if (dpadRightHeld) {
+			railX += 1.0f;
+		}
+		if (dpadLeftHeld) {
+			railX -= 1.0f;
+		}
+		state.railMoveX = std::clamp(railX, -1.0f, 1.0f);
+
+		float volRate = 0.0f;
+		if (keyState != nullptr) {
+			if (keyState[SDL_SCANCODE_W] || keyState[SDL_SCANCODE_UP]) {
+				volRate += 1.0f;
+			}
+			if (keyState[SDL_SCANCODE_S] || keyState[SDL_SCANCODE_DOWN]) {
+				volRate -= 1.0f;
+			}
+		}
+		if (r2Trigger > 0.12f) {
+			volRate += r2Trigger;
+		}
+		if (l2Trigger > 0.12f) {
+			volRate -= l2Trigger;
+		}
+		state.volumeRate = std::clamp(volRate, -1.0f, 1.0f);
+
+		const int busDelta = static_cast<int>(pendingBusCycle_) +
+							 (rightShoulderEdge ? 1 : 0) -
+							 (leftShoulderEdge ? 1 : 0);
+		state.busCycleDelta = static_cast<int8_t>(std::clamp(busDelta, -1, 1));
+
+		const bool key1Held = (keyState != nullptr) && keyState[SDL_SCANCODE_1];
+		state.liveFilterHeld = key1Held || westHeld;
+		state.mutatorPressed = pendingMutator_ || northEdge;
+		state.fillPressed = pendingFill_ || eastEdge;
+
 		pendingDash_ = false;
 		pendingSpecial_ = false;
 		pendingRestart_ = false;
+		pendingBusCycle_ = 0;
+		pendingMutator_ = false;
+		pendingFill_ = false;
 
 		return state;
 	}
