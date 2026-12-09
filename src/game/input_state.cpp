@@ -71,6 +71,7 @@ namespace game {
 		prevLeftTriggerHeld_ = false;
 		prevSouthHeld_ = false;
 		prevNorthHeld_ = false;
+		prevWestHeld_ = false;
 		prevEastHeld_ = false;
 		prevLeftShoulderHeld_ = false;
 		prevRightShoulderHeld_ = false;
@@ -128,8 +129,8 @@ namespace game {
 				} else if (event.key.key == SDLK_E) {
 					pendingSpecial_ = true;
 					pendingBusCycle_ = static_cast<int8_t>(std::clamp(static_cast<int>(pendingBusCycle_) + 1, -1, 1));
-				} else if (event.key.key == SDLK_2) {
-					pendingMutator_ = true;
+				} else if (event.key.key == SDLK_1) {
+					pendingFilterToggle_ = true;
 				} else if (event.key.key == SDLK_3) {
 					pendingFill_ = true;
 				} else if (event.key.key == SDLK_RETURN ||
@@ -264,6 +265,7 @@ namespace game {
 		const bool rightShoulderEdge = rightShoulderHeld && !prevRightShoulderHeld_;
 		const bool southEdge = southHeld && !prevSouthHeld_;
 		const bool northEdge = northHeld && !prevNorthHeld_;
+		const bool westEdge = westHeld && !prevWestHeld_;
 		const bool eastEdge = eastHeld && !prevEastHeld_;
 		const bool startEdge = startHeld && !prevStartHeld_;
 
@@ -272,6 +274,7 @@ namespace game {
 		prevRightShoulderHeld_ = rightShoulderHeld;
 		prevSouthHeld_ = southHeld;
 		prevNorthHeld_ = northHeld;
+		prevWestHeld_ = westHeld;
 		prevEastHeld_ = eastHeld;
 		prevStartHeld_ = startHeld;
 
@@ -333,9 +336,9 @@ namespace game {
 							 (leftShoulderEdge ? 1 : 0);
 		state.busCycleDelta = static_cast<int8_t>(std::clamp(busDelta, -1, 1));
 
-		const bool key1Held = (keyState != nullptr) && keyState[SDL_SCANCODE_1];
-		state.liveFilterHeld = key1Held || westHeld;
-		state.mutatorPressed = pendingMutator_ || northEdge;
+		const bool key2Held = (keyState != nullptr) && keyState[SDL_SCANCODE_2];
+		state.filterTogglePressed = pendingFilterToggle_ || westEdge;
+		state.perfPadHeld = key2Held || northHeld;
 		state.fillPressed = pendingFill_ || eastEdge;
 		state.loopLockPressed = pendingLoopLock_ || southEdge;
 
@@ -343,7 +346,7 @@ namespace game {
 		pendingSpecial_ = false;
 		pendingRestart_ = false;
 		pendingBusCycle_ = 0;
-		pendingMutator_ = false;
+		pendingFilterToggle_ = false;
 		pendingFill_ = false;
 		pendingLoopLock_ = false;
 

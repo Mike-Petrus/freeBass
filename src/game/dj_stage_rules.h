@@ -159,7 +159,8 @@ namespace game {
 		}
 
 		const uint8_t activeBus = std::min<uint8_t>(dj.activeBus, static_cast<uint8_t>(audio::kDjBusCount - 1u));
-		if (dj.busUnlocked[activeBus] && dj.busVolume[activeBus] >= kDjDriveZoneThreshold && !dj.busCoolingDown[activeBus]) {
+		if (dj.busUnlocked[activeBus] && dj.busVolume[activeBus] >= kDjDriveZoneThreshold &&
+			!dj.busWeaponOverheated[activeBus] && !dj.busCoolingDown[activeBus]) {
 			layer = static_cast<uint8_t>(std::min<int>(4, static_cast<int>(layer) + 1));
 		}
 		v.intensityLayer = layer;
@@ -232,39 +233,40 @@ namespace game {
 	inline float ComputeWeaponDamage(DjWeaponKind weapon,
 									   float busVolume,
 									   bool altActive,
-									   bool coolingDown) noexcept {
+									   bool overheated) noexcept {
+		if (overheated || weapon == DjWeaponKind::AoEPulseRing) {
+			// Bus 0 Kick shockwave is strictly defensive (parries projectiles, zero enemy/boss damage)
+			return 0.0f;
+		}
 		const float vol = std::clamp(busVolume, 0.0f, 1.0f);
 		if (vol <= kDjMinFireVolume) {
 			return 0.0f;
 		}
-		const float volScale = 0.55f + vol * 0.95f + ((!coolingDown && vol >= kDjDriveZoneThreshold) ? 0.25f : 0.0f);
-		const float altMul = (weapon == DjWeaponKind::AoEPulseRing)
-			? (altActive ? 0.60f : 1.0f)
-			: (altActive ? 1.12f : 1.0f);
-		const float coolMul = coolingDown ? 0.82f : 1.0f;
+		const float volScale = 0.55f + vol * 0.95f + ((vol >= kDjDriveZoneThreshold) ? 0.25f : 0.0f);
+		const float altMul = altActive ? 1.12f : 1.0f;
 
 		float base = 1.0f;
 		switch (weapon) {
-		case DjWeaponKind::AoEPulseRing:        base = 2.6f; break;
 		case DjWeaponKind::RapidPinpointStream: base = 0.72f; break;
 		case DjWeaponKind::PiercingBassBeam:    base = 2.2f; break;
 		case DjWeaponKind::WaveformZigZag:      base = 1.35f; break;
+		default:                                base = 0.0f; break;
 		}
-		return base * volScale * altMul * coolMul;
+		return base * volScale * altMul;
 	}
 
-	inline float ComputeAoERadius(float busVolume, bool coolingDown) noexcept {
+	inline float ComputeAoERadius(float busVolume, bool overheated) noexcept {
 		const float vol = std::clamp(busVolume, 0.0f, 1.0f);
-		const float driveBoost = (!coolingDown && vol >= kDjDriveZoneThreshold)
+		const float driveBoost = (!overheated && vol >= kDjDriveZoneThreshold)
 			? (0.28f * (vol - kDjDriveZoneThreshold) / (1.0f - kDjDriveZoneThreshold))
 			: 0.0f;
-		return (0.90f + vol * 0.42f + driveBoost) * (coolingDown ? 0.86f : 1.0f);
+		return (0.90f + vol * 0.42f + driveBoost) * (overheated ? 0.86f : 1.0f);
 	}
 
 	inline float ComputeEnemyDamageMultiplier(DjEnemyKind enemy, uint8_t weaponBus) noexcept {
 		switch (enemy) {
 		case DjEnemyKind::SwarmCluster:
-			return (weaponBus == 0u || weaponBus == 1u) ? 1.35f : 1.0f;
+			return (weaponBus == 1u) ? 1.35f : 1.0f;
 		case DjEnemyKind::ArmoredCruiser:
 			return (weaponBus == 2u) ? kDjChannelMatchMultiplier : 1.0f;
 		case DjEnemyKind::WeavingPhantom:
@@ -280,15 +282,16 @@ namespace game {
 		const uint32_t relBar = (currentBar >= bossStartBar) ? (currentBar - bossStartBar) : 0u;
 		const uint32_t phaseIdx = relBar / 2u;
 
+		// Rotate boss stem vulnerability exclusively across the 3 offensive buses (Hats, Bass, Synth)
 		std::array<uint8_t, audio::kDjBusCount> activeList{};
 		uint8_t count = 0u;
-		for (uint8_t b = 0u; b < audio::kDjBusCount; ++b) {
+		for (uint8_t b = 1u; b < audio::kDjBusCount; ++b) {
 			if (unlocked[b]) {
 				activeList[count++] = b;
 			}
 		}
 		if (count == 0u) {
-			return 0u;
+			return 1u;
 		}
 		return activeList[phaseIdx % count];
 	}

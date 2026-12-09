@@ -27,8 +27,10 @@ namespace audio {
 		static constexpr int kChannels = 2;
 		static constexpr uint32_t kRenderChunkFrames = 256;
 		static constexpr float kDriveZoneThreshold = 0.75f;
+		static constexpr float kOverheatCoolThreshold = 0.65f;
+		static constexpr float kOverheatCoolBars = 2.0f;
 		static constexpr float kDefaultBusVolume = 0.65f;
-		static constexpr size_t kLoopSlotsPerBus = 8u;
+		static constexpr size_t kLoopStepsPerBus = 32u; // 2 bars x 16 sixteenths
 
 		DjAudioEngine() = default;
 		~DjAudioEngine();
@@ -51,10 +53,10 @@ namespace audio {
 		void SetActiveBus(uint8_t busIdx) noexcept;
 		void SetBusVolume(uint8_t busIdx, float vol01) noexcept;
 		void NudgeActiveBusVolume(float delta) noexcept;
-		void SetLiveFilterHeld(bool held) noexcept;
-		void ToggleActiveBusMutator() noexcept;
-		void ToggleActiveBusLoopLock() noexcept;
-		void ArmQuantizedFill() noexcept;
+		void ToggleActiveBusFilter() noexcept;
+		void SetActiveBusPerfPadHeld(bool held) noexcept;
+		void PressActiveBusLooper() noexcept;
+		void ArmQuantizedFillForActiveBus() noexcept;
 		void NotifyMidBossDefeated() noexcept;
 		void TriggerBonusPickup(uint8_t tier) noexcept;
 		void UnlockAllBuses() noexcept;
@@ -79,10 +81,10 @@ namespace audio {
 			SetActiveBus,
 			SetBusVolume,
 			NudgeActiveBusVolume,
-			SetLiveFilterHeld,
-			ToggleActiveBusMutator,
-			ToggleActiveBusLoopLock,
-			ArmQuantizedFill,
+			ToggleActiveBusFilter,
+			SetActiveBusPerfPadHeld,
+			PressActiveBusLooper,
+			ArmQuantizedFillForActiveBus,
 			NotifyMidBossDefeated,
 			TriggerBonusPickup,
 			UnlockAllBuses,
@@ -101,7 +103,7 @@ namespace audio {
 
 		void InitSequencerState(uint32_t seed) noexcept;
 		void ProcessCommands() noexcept;
-		void OnQuarterBeatBoundary(uint8_t slot8) noexcept;
+		void OnSixteenthStepBoundary(uint8_t stepInBar) noexcept;
 		void UpdateBreakdownSubPhase() noexcept;
 		void HandleBarDownbeat(uint32_t absoluteBar) noexcept;
 		void TriggerEventsInBeatWindow(float beatStart, float beatEnd, bool inclusiveStart) noexcept;
@@ -126,8 +128,9 @@ namespace audio {
 		bool playing_ = true;
 		bool midBossDefeated_ = false;
 		bool manualUnlockAll_ = false;
-		bool liveFilterHeld_ = false;
 		bool fillArmed_ = false;
+		uint8_t fillTargetBus_ = 0u;
+		uint8_t activeFillBus_ = 0u;
 		bool fillActiveThisBar_ = false;
 		bool riserTriggeredThisFill_ = false;
 
@@ -145,14 +148,19 @@ namespace audio {
 		std::array<float, kDjBusCount> busVolume_{ kDefaultBusVolume, 0.0f, 0.0f, 0.0f };
 		std::array<float, kDjBusCount> busPeakGauge_{ 0.0f, 0.0f, 0.0f, 0.0f };
 		std::array<bool, kDjBusCount> busUnlocked_{ true, false, false, false };
-		std::array<bool, kDjBusCount> busCoolingDown_{ false, false, false, false };
-		std::array<uint8_t, kDjBusCount> cooldownBarsRemaining_{ 0u, 0u, 0u, 0u };
+		std::array<bool, kDjBusCount> busWeaponOverheated_{ false, false, false, false };
 		std::array<bool, kDjBusCount> peakTransitionArmed_{ false, false, false, false };
+		std::array<bool, kDjBusCount> busFilterLatched_{ false, false, false, false };
+		std::array<bool, kDjBusCount> busPerfPadHeld_{ false, false, false, false };
 		std::array<bool, kDjBusCount> busAltActive_{ false, false, false, false };
-		std::array<bool, kDjBusCount> busLoopLocked_{ false, false, false, false };
-		std::array<std::array<bool, kLoopSlotsPerBus>, kDjBusCount> beatHistory_{};
-		std::array<std::array<bool, kLoopSlotsPerBus>, kDjBusCount> lockedPattern_{};
-		uint8_t lastQuarterSlot_ = 255u;
+		std::array<BusLoopState, kDjBusCount> busLoopState_{
+			BusLoopState::Idle, BusLoopState::Idle, BusLoopState::Idle, BusLoopState::Idle
+		};
+		std::array<std::array<bool, kLoopStepsPerBus>, kDjBusCount> recordedPerfSteps_{};
+		std::array<uint32_t, kDjBusCount> busLoopRecordStartBar_{ 0u, 0u, 0u, 0u };
+		std::array<uint8_t, kDjBusCount> busLoopRecStep_{ 0u, 0u, 0u, 0u };
+		std::array<uint8_t, kDjBusCount> busLoopPlayStep_{ 0u, 0u, 0u, 0u };
+		uint8_t lastSixteenthInBar_ = 255u;
 		bool breathCutTriggeredThisBar_ = false;
 		const music::TransitionContour* activeContour_ = nullptr;
 		std::array<uint32_t, kDjBusCount> busHitCounter_{ 0u, 0u, 0u, 0u };

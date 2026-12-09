@@ -29,32 +29,42 @@ namespace game {
 			return math::Vec3f{ r, g, b };
 		}
 
-		const char* MutatorCalloutForBus(uint8_t busIdx, bool newAltState) noexcept {
+		const char* PerfPadCalloutForBus(uint8_t busIdx) noexcept {
 			switch (busIdx) {
-			case 0u: return newAltState ? "RUMBLE SUB+ ON" : "909 KICK ON";
-			case 1u: return newAltState ? "INDUSTRIAL PERC" : "909 HATS ON";
-			case 2u: return newAltState ? "ACID 303 ON" : "ROLLING SUB ON";
-			case 3u: return newAltState ? "SAW ARP ON" : "WAREHOUSE STABS";
-			default: return "MUTATOR TOGGLED";
+			case 0u: return "ROLLING SUB!";
+			case 1u: return "OPEN HAT LIFT!";
+			case 2u: return "ACID SLIDE!";
+			case 3u: return "CHORD LIFT!";
+			default: return "PERF PAD!";
 			}
 		}
 
-		const char* LoopLockCalloutForBus(uint8_t busIdx, bool locked) noexcept {
-			if (locked) {
+		const char* BusFilterCallout(uint8_t busIdx, bool latched) noexcept {
+			if (latched) {
 				switch (busIdx) {
-				case 0u: return "KICK LOOP LOCKED";
-				case 1u: return "HATS LOOP LOCKED";
-				case 2u: return "BASS LOOP LOCKED";
-				case 3u: return "SYNTH LOOP LOCKED";
-				default: return "LOOP LOCKED";
+				case 0u: return "KICK SUB FILTER ON";
+				case 1u: return "HATS DUB SHIMMER ON";
+				case 2u: return "BASS ACID 303 FX ON";
+				case 3u: return "SYNTH DUB WASH ON";
+				default: return "BUS FX ON";
 				}
 			}
 			switch (busIdx) {
-			case 0u: return "KICK LOOP UNLOCKED";
-			case 1u: return "HATS LOOP UNLOCKED";
-			case 2u: return "BASS LOOP UNLOCKED";
-			case 3u: return "SYNTH LOOP UNLOCKED";
-			default: return "LOOP UNLOCKED";
+			case 0u: return "KICK SUB FILTER OFF";
+			case 1u: return "HATS DUB SHIMMER OFF";
+			case 2u: return "BASS ACID 303 FX OFF";
+			case 3u: return "SYNTH DUB WASH OFF";
+			default: return "BUS FX OFF";
+			}
+		}
+
+		const char* BusFillArmedCallout(uint8_t busIdx) noexcept {
+			switch (busIdx) {
+			case 0u: return "KICK FILL ARMED";
+			case 1u: return "HATS FILL ARMED";
+			case 2u: return "BASS DIVE FILL ARMED";
+			case 3u: return "ARP CLIMAX FILL ARMED";
+			default: return "BAR-4 FILL ARMED";
 			}
 		}
 
@@ -122,7 +132,8 @@ namespace game {
 		shakeIntensity_ = 0.0f;
 		sparkAccum_ = 0.0f;
 		filterHoldAmount_ = 0.0f;
-		prevLiveFilterHeld_ = false;
+		prevPerfPadHeld_ = false;
+		introBeatInBar_ = 0u;
 
 		const audio::DjTelemetry initialTel = audio_.ReadTelemetry();
 		prevBar_ = initialTel.currentBar;
@@ -135,7 +146,7 @@ namespace game {
 		hasTriggeredBreakdownWing_ = false;
 
 		prevBusUnlocked_ = initialTel.busUnlocked;
-		prevBusCoolingDown_ = initialTel.busCoolingDown;
+		prevBusOverheated_ = initialTel.busWeaponOverheated;
 		prevBusHitCounter_ = initialTel.busHitCounter;
 
 		lastSpawnedWeapon_ = DjWeaponKind::AoEPulseRing;
@@ -436,6 +447,28 @@ namespace game {
 		DamageBoss(baseDamage, weaponBus, vfx);
 	}
 
+	void DjStageGame::ClearBonusOrbsWithFadeSparks(VfxRenderer& vfx) noexcept {
+		for (DjBonusOrb& orb : bonusOrbs_) {
+			if (!orb.active) {
+				continue;
+			}
+			vfx.Particles().SpawnBurst(orb.x, orb.y, 3, 0.8f, 2.6f, 0.22f, orb.color, 1, 4.0f);
+			orb.active = false;
+		}
+	}
+
+	void DjStageGame::SpawnIntroProjectileVolley(uint32_t bar, uint8_t subStep) noexcept {
+		// Readable rhythmic pulse-bolt volleys during Kick-only opening (Bars 0-7)
+		const float center = std::sin(static_cast<float>(bar) * 1.15f + static_cast<float>(subStep) * 1.4f) * 2.3f;
+		for (int i = 0; i < 3; ++i) {
+			const float offset = (static_cast<float>(i) - 1.0f) * 1.95f;
+			const float bx = std::clamp(center + offset, -kDjRailHalfWidth + 0.45f, kDjRailHalfWidth - 0.45f);
+			const float by = kArenaHalfH + 0.45f + static_cast<float>(i) * 0.42f;
+			const float vx = (i == 1) ? 0.0f : (static_cast<float>(i - 1) * -0.25f);
+			SpawnBossOrbBoltForTest(bx, by, vx, -4.15f);
+		}
+	}
+
 	void DjStageGame::SpawnWaveForBar(uint32_t bar,
 									  music::StageSectionKind sec,
 									  const audio::DjTelemetry& telemetry) noexcept {
@@ -471,9 +504,15 @@ namespace game {
 		const bool peakDrop = (sec == music::StageSectionKind::PeakDrop);
 		const int64_t scoreMul = peakDrop ? 2 : 1;
 
+		// Projectile-focused Kick-only opening (Bars 0-7): spawn incoming pulse bolts instead of unkillable enemy hulls
+		if (sec == music::StageSectionKind::Intro && bar < 8u) {
+			SpawnIntroProjectileVolley(bar, 0u);
+			return;
+		}
+
 		// Keep enemy density calm and musical — always leave wide dodge lanes on the 1D rail.
 		if (sec == music::StageSectionKind::Intro) {
-			const int swarmCount = (bar >= 8u) ? 4 : 3;
+			const int swarmCount = 4;
 			const float center = std::sin(static_cast<float>(bar) * 1.15f) * 2.1f;
 			for (int i = 0; i < swarmCount; ++i) {
 				const float spread = (static_cast<float>(i) - 0.5f * static_cast<float>(swarmCount - 1)) * 1.35f;
@@ -626,20 +665,23 @@ namespace game {
 		}
 		prevBusUnlocked_ = telemetry.busUnlocked;
 
-		// Detect Phrase-Locked Peak Transition (rising edge of busCoolingDown)
+		// Detect Weapon-Only Overheat edges (busWeaponOverheated)
 		for (uint8_t b = 0u; b < audio::kDjBusCount; ++b) {
-			if (telemetry.busCoolingDown[b] && !prevBusCoolingDown_[b]) {
+			const bool overheated = telemetry.busWeaponOverheated[b];
+			if (overheated && !prevBusOverheated_[b]) {
 				const uint32_t col = GetBusVisualTheme(b).primaryColor;
 				SpawnPeakShockwave(col);
 				vfx.SpawnShockwave(shipX_, kDjRailY, col);
-				vfx.TriggerRailFlash(0xFFFFFFFFu, 1.0f);
+				vfx.TriggerRailFlash(0xFFAE38FFu, 1.0f);
 				vfx.TriggerWingFlashWave(col);
 				shakeTimer_ = std::max(shakeTimer_, 0.22f);
 				shakeIntensity_ = std::max(shakeIntensity_, 0.18f);
-				SetCallout("PEAK SHIFT!", col, 1.6f);
+				SetCallout("OVERHEAT! COOL <=65%", 0xFFAE38FFu, 1.8f);
+			} else if (!overheated && prevBusOverheated_[b]) {
+				SetCallout("WEAPON ONLINE!", GetBusVisualTheme(b).primaryColor, 1.3f);
 			}
 		}
-		prevBusCoolingDown_ = telemetry.busCoolingDown;
+		prevBusOverheated_ = telemetry.busWeaponOverheated;
 
 		const auto sec = static_cast<music::StageSectionKind>(telemetry.sectionKind);
 		const audio::AudioTelemetry visualTel = ToVisualTelemetry(telemetry);
@@ -687,6 +729,14 @@ namespace game {
 
 		// Section transitions
 		if (telemetry.sectionKind != prevSectionKind_) {
+			const auto prevSec = static_cast<music::StageSectionKind>(prevSectionKind_);
+			if ((prevSec == music::StageSectionKind::BreakdownBonus ||
+				 prevSec == music::StageSectionKind::BreakdownFallback) &&
+				sec != music::StageSectionKind::BreakdownBonus &&
+				sec != music::StageSectionKind::BreakdownFallback) {
+				// Instantly clear any lingering bonus orbs on breakdown exit
+				ClearBonusOrbsWithFadeSparks(vfx);
+			}
 			switch (sec) {
 			case music::StageSectionKind::GrooveBuild:
 				vfx.SetPalette(PaletteId::AstralUltraviolet);
@@ -815,6 +865,7 @@ namespace game {
 			fillExecutedThisBar_ = false;
 			midBarBonusWaveSpawned_ = false;
 			bonusBeatInBar_ = 0u;
+			introBeatInBar_ = 0u;
 			SpawnWaveForBar(telemetry.currentBar, sec, telemetry);
 			if (boss_.active && !boss_.retreating) {
 				const uint8_t newVuln = ComputeBossVulnerableBus(telemetry.currentBar, boss_.startBar, telemetry.busUnlocked);
@@ -822,6 +873,13 @@ namespace game {
 					boss_.vulnerableBus = newVuln;
 					SetCallout(GetBusVisualTheme(newVuln).shortName, GetBusVisualTheme(newVuln).primaryColor, 1.1f);
 				}
+			}
+		} else if (sec == music::StageSectionKind::Intro &&
+				   telemetry.currentBar < 8u &&
+				   telemetry.beatPhase < prevBeatPhase_) {
+			++introBeatInBar_;
+			if (introBeatInBar_ == 2u) {
+				SpawnIntroProjectileVolley(telemetry.currentBar, 1u);
 			}
 		} else if (bonusFlightActive_ &&
 				   effectiveSubPhase == audio::BreakdownSubPhase::HeavyDrop &&
@@ -857,7 +915,7 @@ namespace game {
 			return;
 		}
 
-		// 1. Ship Movement: 1D horizontal rail normally, unlocked 2D flight during BreakdownBonus HeavyDrop
+		// 1. Ship Movement: 1D horizontal rail normally, unlocked 2D flight with continuous spin during BreakdownBonus HeavyDrop
 		if (bonusFlightActive_) {
 			const float moveVx = input.railMoveX * kDjBonusShipSpeed;
 			const float rawY = (std::abs(input.bonusMoveY) > 1e-4f) ? input.bonusMoveY : input.moveY;
@@ -867,16 +925,10 @@ namespace game {
 			shipX_ = std::clamp(shipX_ + moveVx * dt, -kDjBonusHalfW, kDjBonusHalfW);
 			shipY_ = std::clamp(shipY_ + moveVy * dt, kDjBonusMinY, kDjBonusMaxY);
 
-			const float speed2D = std::hypot(moveVx, moveVy);
-			if (speed2D > 0.25f) {
-				const float targetHeading = std::atan2(-moveVx, moveVy);
-				const float diff = WrapAnglePi(targetHeading - shipHeadingAngle_);
-				shipHeadingAngle_ = WrapAnglePi(shipHeadingAngle_ + diff * std::min(1.0f, dt * 11.5f));
-				const float targetBank = std::clamp(-diff * 0.55f, -0.52f, 0.52f);
-				shipBankRoll_ += (targetBank - shipBankRoll_) * std::min(1.0f, dt * 12.0f);
-			} else {
-				shipBankRoll_ += (0.0f - shipBankRoll_) * std::min(1.0f, dt * 10.0f);
-			}
+			constexpr float kBreakdownSpinRate = 2.85f;
+			shipHeadingAngle_ = WrapAnglePi(shipHeadingAngle_ + kBreakdownSpinRate * dt);
+			const float targetBank = std::clamp(-input.railMoveX * 0.35f, -0.45f, 0.45f);
+			shipBankRoll_ += (targetBank - shipBankRoll_) * std::min(1.0f, dt * 12.0f);
 			shipTilt_ += (0.0f - shipTilt_) * std::min(1.0f, dt * 12.0f);
 		} else {
 			const float moveVx = input.railMoveX * kDjShipSpeed;
@@ -911,6 +963,9 @@ namespace game {
 				flipProgress_ = 0.0f;
 				flipDir_ = (input.busCycleDelta > 0) ? 1.0f : -1.0f;
 				audio_.SetActiveBus(nextBus);
+				if (prevPerfPadHeld_) {
+					audio_.SetActiveBusPerfPadHeld(true);
+				}
 				SetCallout(GetBusVisualTheme(nextBus).shipFormName, GetBusVisualTheme(nextBus).primaryColor, 1.0f);
 			}
 		}
@@ -925,50 +980,51 @@ namespace game {
 			audio_.NudgeActiveBusVolume(effectiveVolRate * kDjVolumeRatePerSec * dt);
 		}
 
-		// 4. Deck Slot 1: Live Filter (Hold)
-		if (input.liveFilterHeld != prevLiveFilterHeld_) {
-			audio_.SetLiveFilterHeld(input.liveFilterHeld);
-			if (!input.liveFilterHeld && prevLiveFilterHeld_) {
-				// Release bass-return pulse ring
-				const uint32_t col = GetBusVisualTheme(activeBus_).primaryColor;
-				vfx.SpawnShockwave(shipX_, shipY_, col);
-				vfx.TriggerRailFlash(col, 0.65f);
-				SetCallout("FILTER DROP!", col, 1.0f);
-			} else if (input.liveFilterHeld) {
-				SetCallout("LIVE FILTER", 0xFFAE38FFu, 0.9f);
+		// 4. Key 1: Per-Bus Latching Filter/FX Toggle (Tap)
+		if (input.filterTogglePressed && telemetry.busUnlocked[activeBus_]) {
+			audio_.ToggleActiveBusFilter();
+			const bool nextLatched = !telemetry.busFilterLatched[activeBus_];
+			const uint32_t col = GetBusVisualTheme(activeBus_).primaryColor;
+			if (nextLatched) {
+				vfx.TriggerRailFlash(col, 0.55f);
 			}
-			prevLiveFilterHeld_ = input.liveFilterHeld;
+			SetCallout(BusFilterCallout(activeBus_, nextLatched), nextLatched ? 0xFFAE38FFu : 0xA8C8E0FFu, 1.2f);
 		}
-		const float targetFilterVisual = (input.liveFilterHeld || telemetry.liveFilterActive) ? 1.0f : 0.0f;
+		const float targetFilterVisual = telemetry.busFilterLatched[activeBus_] ? 0.65f : 0.0f;
 		filterHoldAmount_ += (targetFilterVisual - filterHoldAmount_) * std::min(1.0f, dt * 8.0f);
 
-		// 5. Deck Slot 2: Pattern / Arp Mutator (Tap)
-		if (input.mutatorPressed && telemetry.busUnlocked[activeBus_]) {
-			audio_.ToggleActiveBusMutator();
-			const bool nextAlt = !telemetry.busAltActive[activeBus_];
-			SetCallout(MutatorCalloutForBus(activeBus_, nextAlt), 0x38FF9CFFu, 1.3f);
+		// 5. Key 2: Momentary Performance Pad (Hold / Tap)
+		if (input.perfPadHeld != prevPerfPadHeld_) {
+			prevPerfPadHeld_ = input.perfPadHeld;
+			if (telemetry.busUnlocked[activeBus_]) {
+				audio_.SetActiveBusPerfPadHeld(input.perfPadHeld);
+				if (input.perfPadHeld) {
+					SetCallout(PerfPadCalloutForBus(activeBus_), 0x38FF9CFFu, 0.85f);
+				}
+			}
 		}
 
-		// 6. Per-Bus Retroactive A/B Loop Lock (Space / 4 / Gamepad South)
+		// 6. Space / 4: 4-Beat Count-In 2-Bar Looper
 		if (input.loopLockPressed && telemetry.busUnlocked[activeBus_]) {
-			audio_.ToggleActiveBusLoopLock();
-			const bool nextLocked = !telemetry.busLoopLocked[activeBus_];
-			SetCallout(LoopLockCalloutForBus(activeBus_, nextLocked),
-					   nextLocked ? 0x48F8FFFFu : 0xA8C8E0FFu, 1.5f);
+			audio_.PressActiveBusLooper();
+			const bool arming = (telemetry.busLoopState[activeBus_] == audio::BusLoopState::Idle);
+			SetCallout(arming ? "LOOP ARMED — WAIT BAR" : "LOOP CLEARED",
+					   arming ? 0xFF2848FFu : 0xA8C8E0FFu, 1.3f);
 		}
 
-		// 7. Deck Slot 3: Quantized Bar-4 Fill (Tap to Arm)
+		// 7. Key 3: Track-Specific Quantized Bar-4 Fill (Tap to Arm)
 		if (input.fillPressed) {
-			audio_.ArmQuantizedFill();
-			SetCallout("BAR-4 FILL ARMED", 0xFF42D0FFu, 1.4f);
+			audio_.ArmQuantizedFillForActiveBus();
+			SetCallout(BusFillArmedCallout(activeBus_), 0xFF42D0FFu, 1.4f);
 		}
 
 		// Execute quantized fill clearing pulse wave when Bar 4 of phrase fires with fillArmed
 		if (telemetry.barInPhrase == 3u && telemetry.fillArmed && !fillExecutedThisBar_) {
 			fillExecutedThisBar_ = true;
-			SpawnFillSweepWave(0xFF42D0FFu);
-			vfx.TriggerRailFlash(0xFF42D0FFu, 0.85f);
-			SetCallout("QUANTIZED FILL!", 0xFF42D0FFu, 1.3f);
+			const uint32_t fillCol = GetBusVisualTheme(telemetry.fillTargetBus).primaryColor;
+			SpawnFillSweepWave(fillCol);
+			vfx.TriggerRailFlash(fillCol, 0.85f);
+			SetCallout("QUANTIZED FILL!", fillCol, 1.3f);
 		}
 	}
 
@@ -976,15 +1032,16 @@ namespace game {
 										   const audio::DjTelemetry& telemetry,
 										   VfxRenderer& vfx) noexcept {
 		const float vol = std::clamp(telemetry.busVolume[busIdx], 0.0f, 1.0f);
-		if (vol <= kDjMinFireVolume || !telemetry.busUnlocked[busIdx]) {
+		if (vol <= kDjMinFireVolume || !telemetry.busUnlocked[busIdx] ||
+			telemetry.busWeaponOverheated[busIdx]) {
 			return;
 		}
 		const bool alt = telemetry.busAltActive[busIdx];
-		const bool cooling = telemetry.busCoolingDown[busIdx];
+		const bool overheated = telemetry.busWeaponOverheated[busIdx];
 		const DjWeaponKind weapon = WeaponForBus(busIdx);
-		const float dmg = ComputeWeaponDamage(weapon, vol, alt, cooling);
+		const float dmg = ComputeWeaponDamage(weapon, vol, alt, overheated);
 		const BusVisualTheme& theme = GetBusVisualTheme(busIdx);
-		const bool inDrive = (!cooling && vol >= kDjDriveZoneThreshold);
+		const bool inDrive = (!overheated && vol >= kDjDriveZoneThreshold);
 		const uint32_t projColor = inDrive ? LerpColor(theme.primaryColor, theme.overdriveColor, 0.45f) : theme.primaryColor;
 
 		lastSpawnedWeapon_ = weapon;
@@ -1001,7 +1058,7 @@ namespace game {
 
 		switch (weapon) {
 		case DjWeaponKind::AoEPulseRing: {
-			const float baseMaxHalfW = ComputeAoERadius(vol, cooling);
+			const float baseMaxHalfW = ComputeAoERadius(vol, overheated);
 			const float effectiveMaxHalfW = baseMaxHalfW * (alt ? 0.84f : 1.0f);
 			const float startHalfW = std::min(0.68f, effectiveMaxHalfW);
 			lastSpawnedAoERadius_ = effectiveMaxHalfW;
@@ -1116,9 +1173,9 @@ namespace game {
 	}
 
 	void DjStageGame::UpdateBoss(float dt,
-								 double bpm,
+								 [[maybe_unused]] double bpm,
 								 const audio::DjTelemetry& telemetry,
-								 VfxRenderer& vfx) noexcept {
+								 [[maybe_unused]] VfxRenderer& vfx) noexcept {
 		if (!boss_.active) {
 			return;
 		}
@@ -1151,7 +1208,6 @@ namespace game {
 					if (!a.active) {
 						a = DjBossAttack{};
 						a.kind = DjBossAttack::Kind::PlasmaColumn;
-						// Target near player X with slight offset so player always has wide dodge space
 						a.x = std::clamp(shipX_ + ((bossAttackBeatCounter_ & 1u) ? 0.6f : -0.6f),
 										 -kDjRailHalfWidth + 0.5f,
 										 kDjRailHalfWidth - 0.5f);
@@ -1163,33 +1219,41 @@ namespace game {
 						break;
 					}
 				}
-			} else if ((boss_.kind == DjBossKind::ApexBoss && (bossAttackBeatCounter_ % 2u) == 1u) ||
-					   (boss_.kind == DjBossKind::MidBoss && (bossAttackBeatCounter_ % 3u) == 1u)) {
-				// Sparse orb bolt aimed downward (destroyable by Bus 0 traveling Kick shockwaves)
-				for (DjBossAttack& a : bossAttacks_) {
-					if (!a.active) {
-						a = DjBossAttack{};
-						a.kind = DjBossAttack::Kind::OrbBolt;
-						a.x = boss_.x;
-						a.y = boss_.y - 0.9f;
-						a.vx = std::clamp((shipX_ - boss_.x) * 0.35f, -1.8f, 1.8f);
-						a.vy = -4.6f;
-						a.halfWidth = 0.32f;
-						a.firing = true;
-						a.active = true;
-						break;
+			} else {
+				// Rhythmic OrbBolt bursts (rewards flipping briefly to Bus 0 Kick to parry incoming fire)
+				const int boltCount = (boss_.kind == DjBossKind::ApexBoss) ? 2 : 1;
+				for (int bi = 0; bi < boltCount; ++bi) {
+					const float spread = (boltCount == 2) ? (bi == 0 ? -0.95f : 0.95f) : 0.0f;
+					for (DjBossAttack& a : bossAttacks_) {
+						if (!a.active) {
+							a = DjBossAttack{};
+							a.kind = DjBossAttack::Kind::OrbBolt;
+							a.x = std::clamp(boss_.x + spread, -kDjRailHalfWidth + 0.35f, kDjRailHalfWidth - 0.35f);
+							a.y = boss_.y - 0.9f;
+							a.vx = std::clamp((shipX_ - boss_.x) * 0.32f + spread * 0.45f, -2.0f, 2.0f);
+							a.vy = -4.6f;
+							a.halfWidth = 0.32f;
+							a.firing = true;
+							a.active = true;
+							break;
+						}
 					}
 				}
 			}
 		}
+	}
 
-		// Update boss attacks
+	void DjStageGame::UpdateIncomingAttacks(float dt, double bpm, VfxRenderer& vfx) noexcept {
 		const float beatsPerSec = static_cast<float>(std::clamp(bpm, 40.0, 240.0) / 60.0);
 		for (DjBossAttack& a : bossAttacks_) {
 			if (!a.active) {
 				continue;
 			}
 			if (a.kind == DjBossAttack::Kind::PlasmaColumn) {
+				if (!boss_.active) {
+					a.active = false;
+					continue;
+				}
 				if (!a.firing) {
 					a.elapsedBeats += dt * beatsPerSec;
 					if (a.elapsedBeats >= a.telegraphBeats) {
@@ -1250,7 +1314,7 @@ namespace game {
 		const uint8_t curBus = std::min<uint8_t>(activeBus_, static_cast<uint8_t>(audio::kDjBusCount - 1u));
 		lastShipGlow_ = ComputeShipGlow(telemetry.busVolume[curBus],
 										telemetry.busPeakGauge[curBus],
-										telemetry.busCoolingDown[curBus]);
+										telemetry.busWeaponOverheated[curBus]);
 
 		// Spawn Overdrive crackling sparks around ship perimeter in Drive Zone
 		if (outcome_ == StageOutcome::Playing && lastShipGlow_.sparkRate > 0.1f) {
@@ -1357,7 +1421,7 @@ namespace game {
 			}
 		}
 
-		// Update Bus 0 Traveling Seismic Shockwaves (surge upward to top of corridor, crush enemy projectiles)
+		// Update Bus 0 Defensive Traveling Seismic Shockwaves (purely intercepts/vaporizes incoming projectiles, ZERO enemy/boss damage)
 		for (DjPulseRing& r : pulseRings_) {
 			if (!r.active) continue;
 			r.age += clampedDt;
@@ -1368,31 +1432,7 @@ namespace game {
 			r.halfWidth = startW + (r.maxHalfWidth - startW) * ease;
 			r.radius = r.halfWidth;
 
-			const auto hitsCrescent = [&](float tx, float ty, float tRad) noexcept -> bool {
-				if (std::abs(tx - r.x) > (r.halfWidth + tRad)) {
-					return false;
-				}
-				const float dxNorm = (tx - r.x) / std::max(0.15f, r.halfWidth);
-				const float waveFrontY = r.y - 0.38f * dxNorm * dxNorm;
-				return std::abs(ty - waveFrontY) <= (r.thickness + tRad);
-			};
-
-			for (DjEnemy& e : enemies_) {
-				if (!e.active || e.lastHitRingId == r.ringId) continue;
-				if (hitsCrescent(e.x, e.y, e.radius)) {
-					e.lastHitRingId = r.ringId;
-					e.hp -= r.damage * ComputeEnemyDamageMultiplier(e.kind, 0u);
-					e.hitFlash = 1.0f;
-					vfx.Particles().SpawnBurst(e.x, e.y, 6, 1.5f, 4.5f, 0.20f, r.color, 1, 3.4f);
-					if (e.hp <= 0.0f) {
-						e.active = false;
-						score_ += e.scoreValue;
-						vfx.Particles().SpawnBurst(e.x, e.y, 18, 2.0f, 6.5f, 0.34f, r.color, 2, 3.0f);
-					}
-				}
-			}
-
-			// Crush/vaporize intersecting incoming enemy/boss projectiles (scaled by Rolling Sub cadence)
+			// Intercept, block, and vaporize incoming enemy/boss projectiles (scaled by Rolling Sub cadence)
 			for (DjBossAttack& a : bossAttacks_) {
 				if (!a.active || a.kind != DjBossAttack::Kind::OrbBolt) continue;
 				const float crushHalfW = r.halfWidth * r.crushRadiusScale + a.halfWidth * r.crushRadiusScale;
@@ -1405,16 +1445,9 @@ namespace game {
 				if (std::abs(a.y - waveFrontY) <= crushThick) {
 					a.active = false;
 					score_ += kDjShockwaveCrushScore;
-					vfx.Particles().SpawnBurst(a.x, a.y, 14, 2.2f, 7.0f, 0.28f, 0xFFF6DCFFu, 2, 3.2f);
-					vfx.Particles().SpawnBurst(a.x, a.y, 8, 1.8f, 5.5f, 0.24f, r.color, 1, 3.5f);
-				}
-			}
-
-			if (boss_.active && !boss_.retreating && boss_.lastHitRingId != r.ringId) {
-				if (hitsCrescent(boss_.x, boss_.y, 1.35f)) {
-					boss_.lastHitRingId = r.ringId;
-					vfx.Particles().SpawnBurst(boss_.x, boss_.y - 0.4f, 12, 2.0f, 6.0f, 0.24f, r.color, 2, 3.0f);
-					DamageBoss(r.damage, 0u, vfx);
+					vfx.Particles().SpawnBurst(a.x, a.y, 16, 2.2f, 7.2f, 0.30f, 0xFFF6DCFFu, 2, 3.0f);
+					vfx.Particles().SpawnBurst(a.x, a.y, 10, 1.8f, 5.8f, 0.25f, r.color, 1, 3.4f);
+					vfx.SpawnShockwave(a.x, a.y, 0xFFF6DCFFu);
 				}
 			}
 
@@ -1575,9 +1608,102 @@ namespace game {
 
 		if (outcome_ == StageOutcome::Playing) {
 			UpdateBoss(clampedDt, telemetry.bpm, telemetry, vfx);
+			UpdateIncomingAttacks(clampedDt, telemetry.bpm, vfx);
 		}
 
 		prevBeatPhase_ = telemetry.beatPhase;
+	}
+
+	void DjStageGame::RenderScrollingBarLines(Framebuffer& fb,
+											  const VfxRenderer& vfx,
+											  const audio::DjTelemetry& telemetry,
+											  float railVisibility) const noexcept {
+		if (railVisibility <= 0.02f) {
+			return;
+		}
+		const LaneRect lane = vfx.CurrentLaneRect();
+		math::Vec3f railScr{};
+		if (!vfx.Camera().WorldToScreen(math::Vec3f{ 0.0f, kDjRailY, 0.0f }, railScr)) {
+			return;
+		}
+
+		const int clipMinX = lane.left + 4;
+		const int clipMinY = lane.top + 34;
+		const int clipMaxX = lane.right - 4;
+		const int clipMaxY = lane.bottom - 4;
+		if (clipMaxX <= clipMinX || clipMaxY <= clipMinY) {
+			return;
+		}
+
+		const float barScrollHeight = static_cast<float>(lane.height) * 0.22f;
+		const uint32_t baseAbsBar = std::max(telemetry.absoluteBar, telemetry.currentBar);
+		const float curBarTime = static_cast<float>(baseAbsBar) + std::clamp(telemetry.barProgress01, 0.0f, 1.0f);
+		const auto barScreenY = [&](float barCoord) noexcept -> float {
+			return railScr.y - (barCoord - curBarTime) * barScrollHeight;
+		};
+
+		const uint8_t curBus = std::min<uint8_t>(activeBus_, static_cast<uint8_t>(audio::kDjBusCount - 1u));
+		const audio::BusLoopState loopState = telemetry.busLoopState[curBus];
+		const bool showRedRecBand = (loopState == audio::BusLoopState::WaitingForBar ||
+									 loopState == audio::BusLoopState::CountIn ||
+									 loopState == audio::BusLoopState::Recording);
+
+		// 1. Highlight the exact 2-bar recording band in glowing crimson-red while armed/counting-in/recording
+		if (showRedRecBand && telemetry.activeLoopRecordEndBar > telemetry.activeLoopRecordStartBar) {
+			const float startBarF = static_cast<float>(telemetry.activeLoopRecordStartBar);
+			const float endBarF = static_cast<float>(telemetry.activeLoopRecordEndBar);
+			const float bandBotY = barScreenY(startBarF);
+			const float bandTopY = barScreenY(endBarF);
+			const int ry0 = std::max(clipMinY, static_cast<int>(std::lround(bandTopY)));
+			const int ry1 = std::min(clipMaxY, static_cast<int>(std::lround(bandBotY)));
+			if (ry1 > ry0) {
+				const float recPulse = (loopState == audio::BusLoopState::Recording)
+					? (0.85f + 0.15f * std::sin(telemetry.beatPhase * kTwoPi))
+					: 0.62f;
+				const uint32_t bandTint = ScaleColor(0x520816FFu, recPulse);
+				FillRectAdditive2D(fb, clipMinX, ry0, clipMaxX - clipMinX + 1, ry1 - ry0, bandTint);
+				// Crisp crimson side border accents along the 2-bar band
+				FillRectAdditive2D(fb, clipMinX, ry0, 3, ry1 - ry0, ScaleColor(0xFF2848FFu, 0.78f * recPulse));
+				FillRectAdditive2D(fb, clipMaxX - 2, ry0, 3, ry1 - ry0, ScaleColor(0xFF2848FFu, 0.78f * recPulse));
+			}
+			for (uint32_t rb = telemetry.activeLoopRecordStartBar; rb <= telemetry.activeLoopRecordEndBar; ++rb) {
+				const float ly = barScreenY(static_cast<float>(rb));
+				if (ly >= static_cast<float>(clipMinY) && ly <= static_cast<float>(clipMaxY)) {
+					const uint32_t edgeCol = (rb == telemetry.activeLoopRecordStartBar || rb == telemetry.activeLoopRecordEndBar)
+						? 0xFF2848FFu
+						: 0xC02040FFu;
+					DrawLineClippedRect(fb, static_cast<float>(clipMinX), ly, static_cast<float>(clipMaxX), ly,
+										clipMinX, clipMinY, clipMaxX, clipMaxY, edgeCol, true);
+				}
+			}
+		}
+
+		// 2. Subtle, low-alpha horizontal bar lines + ultra-faint beat ticks scrolling down to the ship rail
+		const int minBar = std::max(0, static_cast<int>(baseAbsBar) - 1);
+		const int maxBar = static_cast<int>(baseAbsBar) + 5;
+		for (int b = minBar; b <= maxBar; ++b) {
+			const float by = barScreenY(static_cast<float>(b));
+			if (by >= static_cast<float>(clipMinY) && by <= static_cast<float>(clipMaxY)) {
+				const bool isPhraseDownbeat = ((b % 4) == 0);
+				const uint32_t lineCol = ScaleColor(
+					isPhraseDownbeat ? 0x3A6898FFu : 0x1E3452FFu,
+					(isPhraseDownbeat ? 0.48f : 0.30f) * railVisibility);
+				DrawLineClippedRect(fb, static_cast<float>(clipMinX), by, static_cast<float>(clipMaxX), by,
+									clipMinX, clipMinY, clipMaxX, clipMaxY, lineCol, true);
+			}
+
+			// Ultra-faint beat tick marks along corridor inner edges
+			for (int beat = 1; beat <= 3; ++beat) {
+				const float ty = barScreenY(static_cast<float>(b) + static_cast<float>(beat) * 0.25f);
+				if (ty >= static_cast<float>(clipMinY) && ty <= static_cast<float>(clipMaxY)) {
+					const uint32_t tickCol = ScaleColor(0x1C3048FFu, 0.25f * railVisibility);
+					DrawLineClippedRect(fb, static_cast<float>(clipMinX), ty, static_cast<float>(clipMinX + 10), ty,
+										clipMinX, clipMinY, clipMaxX, clipMaxY, tickCol, true);
+					DrawLineClippedRect(fb, static_cast<float>(clipMaxX - 10), ty, static_cast<float>(clipMaxX), ty,
+										clipMinX, clipMinY, clipMaxX, clipMaxY, tickCol, true);
+				}
+			}
+		}
 	}
 
 	void DjStageGame::Render(Framebuffer& fb,
@@ -1607,8 +1733,13 @@ namespace game {
 								lane.left, lane.top, lane.right, lane.bottom, warpCol, true);
 		}
 
-		// 2. Render 1D horizontal mixer rail under the ship (fades out cleanly during full-screen merge)
+		// 2. Subtle Scrolling Horizontal Bar Grid & Red 2-Bar Looper Highlight
 		const float railVisibility = std::clamp(1.0f - mergeAmt * 1.25f, 0.0f, 1.0f);
+		if (!fullScreenMerged && railVisibility > 0.02f) {
+			RenderScrollingBarLines(fb, vfx, telemetry, railVisibility);
+		}
+
+		// 3. Render 1D horizontal mixer rail under the ship (fades out cleanly during full-screen merge)
 		if (railVisibility > 0.02f) {
 			math::Vec3f railL{};
 			math::Vec3f railR{};
@@ -1957,10 +2088,14 @@ namespace game {
 			const float flipAngle = (flipProgress_ < 1.0f) ? (flipDir_ * flipProgress_ * kTwoPi) : 0.0f;
 			const float shipScale = 0.80f + lastShipGlow_.emissive01 * 0.14f;
 			const float vol = std::clamp(telemetry.busVolume[activeBus_], 0.0f, 1.0f);
+			const bool busOverheated = telemetry.busWeaponOverheated[activeBus_];
+			const bool overheatBlink = busOverheated && (std::fmod(elapsedSeconds, 0.14f) < 0.07f);
 
-			const uint32_t shipTintCol = lastShipGlow_.inDriveZone
-				? LerpColor(theme.primaryColor, theme.overdriveColor, 0.50f + 0.38f * telemetry.busPeakGauge[activeBus_])
-				: LerpColor(theme.primaryColor, 0xFFFFFFFFu, lastShipGlow_.emissive01 * 0.24f);
+			const uint32_t shipTintCol = busOverheated
+				? (overheatBlink ? 0xFF3824FFu : 0xFFAE38FFu)
+				: (lastShipGlow_.inDriveZone
+					? LerpColor(theme.primaryColor, theme.overdriveColor, 0.50f + 0.38f * telemetry.busPeakGauge[activeBus_])
+					: LerpColor(theme.primaryColor, 0xFFFFFFFFu, lastShipGlow_.emissive01 * 0.24f));
 
 			math::Vec3f shipScr{};
 			if (vfx.Camera().WorldToScreen(math::Vec3f{ shipX_, shipY_, 0.0f }, shipScr)) {
@@ -1992,9 +2127,11 @@ namespace game {
 
 				// 9B. Multi-pass soft radial neon aura bloom around the ship
 				const int auraR = static_cast<int>(std::lround(22.0f + lastShipGlow_.emissive01 * 22.0f + (lastShipGlow_.inDriveZone ? 10.0f : 0.0f)));
-				const uint32_t glowBase = lastShipGlow_.inDriveZone
-					? LerpColor(theme.glowColor, theme.overdriveColor, 0.45f)
-					: theme.glowColor;
+				const uint32_t glowBase = busOverheated
+					? (overheatBlink ? 0xFF3824FFu : 0xFFAE38FFu)
+					: (lastShipGlow_.inDriveZone
+						? LerpColor(theme.glowColor, theme.overdriveColor, 0.45f)
+						: theme.glowColor);
 				const uint8_t gr = static_cast<uint8_t>((glowBase >> 24) & 0xFFu);
 				const uint8_t gg = static_cast<uint8_t>((glowBase >> 16) & 0xFFu);
 				const uint8_t gb = static_cast<uint8_t>((glowBase >> 8) & 0xFFu);

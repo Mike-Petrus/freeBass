@@ -268,12 +268,54 @@ namespace game {
 			DrawPixelText(fb, (lane.left + lane.right - lw) / 2, by + 3, bossLbl, 1, 0xFFFFFFFFu, false);
 		}
 
-		// 3. Transient Section Banner / Micro-Callout
+		// 3. Transient Section Banner / Micro-Callout + Centered Count-In / Recording Looper Cue
 		if (game_.BannerTimer() > 0.0f && game_.BannerText()[0] != '\0') {
 			const int bw = MeasurePixelTextWidth(game_.BannerText(), 2);
 			const int bx = (lane.left + lane.right - bw) / 2;
 			const int by = lane.top + (boss.active ? 64 : 46);
 			DrawPixelText(fb, bx, by, game_.BannerText(), 2, GetBusVisualTheme(game_.ActiveBus()).overdriveColor, true);
+		}
+		{
+			const uint8_t curBus = std::min<uint8_t>(game_.ActiveBus(), static_cast<uint8_t>(audio::kDjBusCount - 1u));
+			const audio::BusLoopState loopState = t.busLoopState[curBus];
+			const int cueCenterY = (lane.top + lane.bottom) / 2 - 42;
+			if (loopState == audio::BusLoopState::WaitingForBar) {
+				const char* waitTxt = "LOOP ARMED — NEXT BAR";
+				const int ww = MeasurePixelTextWidth(waitTxt, 1);
+				const int wx = (lane.left + lane.right - ww) / 2;
+				FillRect2D(fb, wx - 8, cueCenterY - 4, ww + 16, 16, 0x1A060CE0u);
+				DrawRectOutline2D(fb, wx - 8, cueCenterY - 4, ww + 16, 16, 0xFF2848FFu);
+				DrawPixelText(fb, wx, cueCenterY, waitTxt, 1, 0xFF98A8FFu, true);
+			} else if (loopState == audio::BusLoopState::CountIn && t.activeLoopCountInBeat >= 1u) {
+				const unsigned countBeat = static_cast<unsigned>(t.activeLoopCountInBeat);
+				const unsigned countdown = (countBeat <= 4u) ? (5u - countBeat) : 1u;
+				char cntBuf[32]{};
+				std::snprintf(cntBuf, sizeof(cntBuf), "LOOP IN: %u", countdown);
+				const int cw = MeasurePixelTextWidth(cntBuf, 2);
+				const int cx = (lane.left + lane.right - cw) / 2;
+				FillRect2D(fb, cx - 14, cueCenterY - 8, cw + 28, 38, 0x22060EE6u);
+				DrawRectOutline2D(fb, cx - 14, cueCenterY - 8, cw + 28, 38, 0xFF2848FFu);
+				DrawPixelText(fb, cx, cueCenterY - 2, cntBuf, 2, 0xFFFFFFFFu, true);
+				for (unsigned p = 1u; p <= 4u; ++p) {
+					const int px = (lane.left + lane.right) / 2 - 28 + static_cast<int>(p - 1u) * 16;
+					const bool lit = (p <= countBeat);
+					FillRect2D(fb, px, cueCenterY + 18, 10, 6, lit ? 0xFF2848FFu : 0x301420FFu);
+				}
+			} else if (loopState == audio::BusLoopState::Recording) {
+				const char* recTxt = "REC 2-BAR LOOP";
+				const int rw = MeasurePixelTextWidth(recTxt, 1);
+				const int rx = (lane.left + lane.right - rw) / 2;
+				const int recBarW = 140;
+				const int recBarX = (lane.left + lane.right - recBarW) / 2;
+				FillRect2D(fb, recBarX - 6, cueCenterY - 6, recBarW + 12, 26, 0x26060EE0u);
+				DrawRectOutline2D(fb, recBarX - 6, cueCenterY - 6, recBarW + 12, 26, 0xFF2848FFu);
+				DrawPixelText(fb, rx, cueCenterY - 2, recTxt, 1, 0xFF5870FFu, true);
+				FillRect2D(fb, recBarX, cueCenterY + 10, recBarW, 5, 0x180810FFu);
+				const int progW = static_cast<int>(std::clamp(t.activeLoopRecProgress01, 0.0f, 1.0f) * static_cast<float>(recBarW));
+				if (progW > 0) {
+					FillRectAdditive2D(fb, recBarX, cueCenterY + 10, progW, 5, 0xFF2848FFu);
+				}
+			}
 		}
 		if (game_.CalloutTimer() > 0.0f && game_.CalloutText()[0] != '\0') {
 			const int cw = MeasurePixelTextWidth(game_.CalloutText(), 1);
@@ -294,25 +336,42 @@ namespace game {
 			const int cx = mixerX0 + static_cast<int>(b) * (meterCardW + meterGap);
 			const bool isSel = (b == game_.ActiveBus());
 			const bool unlocked = t.busUnlocked[b];
-			const bool cooling = t.busCoolingDown[b];
-			const bool loopLocked = t.busLoopLocked[b];
+			const bool overheated = t.busWeaponOverheated[b];
+			const bool filterLatched = t.busFilterLatched[b];
+			const audio::BusLoopState loopState = t.busLoopState[b];
 			const float vol = std::clamp(t.busVolume[b], 0.0f, 1.0f);
 			const float peak = std::clamp(t.busPeakGauge[b], 0.0f, 1.0f);
 			const BusVisualTheme& theme = GetBusVisualTheme(b);
 
 			FillRect2D(fb, cx, mixerY0, meterCardW, mixerH, isSel ? 0x0E1828E8u : 0x080D16D8u);
 			DrawRectOutline2D(fb, cx, mixerY0, meterCardW, mixerH,
-							  isSel ? theme.primaryColor : (unlocked ? ScaleColor(theme.primaryColor, 0.45f) : 0x223044FFu));
+							  overheated ? 0xFFAE38FFu : (isSel ? theme.primaryColor : (unlocked ? ScaleColor(theme.primaryColor, 0.45f) : 0x223044FFu)));
 
 			DrawPixelText(fb, cx + 6, mixerY0 + 6, theme.shortName, 1, unlocked ? theme.primaryColor : 0x5A6A80FFu, false);
-			if (unlocked && loopLocked) {
+			if (unlocked && loopState != audio::BusLoopState::Idle) {
 				const float pulse = 0.55f + 0.45f * (1.0f - std::clamp(t.beatPhase, 0.0f, 1.0f));
-				const uint32_t loopBase = t.busAltActive[b] ? 0x38FF9CFFu : 0x48F8FFFFu;
+				const char* loopTxt = "LOOP";
+				uint32_t loopBase = t.busAltActive[b] ? 0x38FF9CFFu : 0x48F8FFFFu;
+				if (loopState == audio::BusLoopState::WaitingForBar) {
+					loopTxt = "ARM";
+					loopBase = 0xFFAE38FFu;
+				} else if (loopState == audio::BusLoopState::CountIn) {
+					loopTxt = "CNT";
+					loopBase = 0xFF2848FFu;
+				} else if (loopState == audio::BusLoopState::Recording) {
+					loopTxt = "REC";
+					loopBase = 0xFF2848FFu;
+				}
 				const uint32_t loopCol = LerpColor(loopBase, 0xFFFFFFFFu, pulse * 0.45f);
-				const int lw = MeasurePixelTextWidth("LOOP", 1);
+				const int lw = MeasurePixelTextWidth(loopTxt, 1);
 				const int lx = cx + meterCardW - lw - 7;
 				FillRectAdditive2D(fb, lx - 2, mixerY0 + 4, lw + 4, 11, ScaleColor(loopBase, 0.32f));
-				DrawPixelText(fb, lx, mixerY0 + 6, "LOOP", 1, loopCol, true);
+				DrawPixelText(fb, lx, mixerY0 + 6, loopTxt, 1, loopCol, true);
+			} else if (unlocked && filterLatched) {
+				const int fw = MeasurePixelTextWidth("FLT", 1);
+				const int fx = cx + meterCardW - fw - 7;
+				FillRectAdditive2D(fb, fx - 2, mixerY0 + 4, fw + 4, 11, ScaleColor(0xFFAE38FFu, 0.28f));
+				DrawPixelText(fb, fx, mixerY0 + 6, "FLT", 1, 0xFFAE38FFu, true);
 			}
 
 			const int barTop = mixerY0 + 22;
@@ -324,14 +383,19 @@ namespace game {
 			FillRect2D(fb, volX, barTop, volW, barH, 0x05080EFFu);
 			DrawRectOutline2D(fb, volX, barTop, volW, barH, 0x243850FFu);
 
-			// 75% Drive Zone line
+			// 75% Drive Zone line (and 65% cool-off target line when overheated)
 			const int driveY = barBottom - static_cast<int>(0.75f * static_cast<float>(barH));
 			DrawLineClipped(fb, static_cast<float>(volX - 2), static_cast<float>(driveY),
 							static_cast<float>(volX + volW + 2), static_cast<float>(driveY), 0xFFAE38FFu, false);
+			if (overheated) {
+				const int coolY = barBottom - static_cast<int>(0.65f * static_cast<float>(barH));
+				DrawLineClipped(fb, static_cast<float>(volX - 2), static_cast<float>(coolY),
+								static_cast<float>(volX + volW + 2), static_cast<float>(coolY), 0x38FF9CFFu, false);
+			}
 
 			if (unlocked && vol > 0.0f) {
 				const int fillH = static_cast<int>(vol * static_cast<float>(barH - 2));
-				const uint32_t fCol = (vol >= kDjDriveZoneThreshold && !cooling)
+				const uint32_t fCol = (vol >= kDjDriveZoneThreshold && !overheated)
 					? LerpColor(theme.primaryColor, theme.overdriveColor, 0.45f)
 					: theme.primaryColor;
 				FillRectAdditive2D(fb, volX + 2, barBottom - 1 - fillH, volW - 4, fillH, fCol);
@@ -344,11 +408,15 @@ namespace game {
 			DrawRectOutline2D(fb, pkX, barTop, pkW, barH, 0x243850FFu);
 			if (unlocked && peak > 0.0f) {
 				const int pkH = static_cast<int>(peak * static_cast<float>(barH - 2));
-				FillRectAdditive2D(fb, pkX + 1, barBottom - 1 - pkH, pkW - 2, pkH, cooling ? 0xFFAE38FFu : 0xFF42D0FFu);
+				FillRectAdditive2D(fb, pkX + 1, barBottom - 1 - pkH, pkW - 2, pkH, overheated ? 0xFF3824FFu : 0xFF42D0FFu);
 			}
 
-			const char* stateLbl = !unlocked ? "LOCK" : (cooling ? "COOL" : (t.busAltActive[b] ? "ALT" : "OK"));
-			const uint32_t stateCol = !unlocked ? 0x5A6A80FFu : (cooling ? 0xFFAE38FFu : (t.busAltActive[b] ? 0x38FF9CFFu : 0xA8C8E0FFu));
+			const char* stateLbl = !unlocked ? "LOCK"
+				: (overheated ? "COOL<=65%"
+				: (t.busAltActive[b] ? "PAD" : (filterLatched ? "FX" : "OK")));
+			const uint32_t stateCol = !unlocked ? 0x5A6A80FFu
+				: (overheated ? 0xFFAE38FFu
+				: (t.busAltActive[b] ? 0x38FF9CFFu : (filterLatched ? 0xFFAE38FFu : 0xA8C8E0FFu)));
 			DrawPixelText(fb, cx + 6, mixerY0 + mixerH - 34, stateLbl, 1, stateCol, false);
 
 			char pctBuf[16]{};
@@ -372,10 +440,16 @@ namespace game {
 			DrawRectOutline2D(fb, px, py, pillW, 20, active ? col : 0x2B4058FFu);
 			DrawPixelText(fb, px + 4, py + 6, lbl, 1, active ? 0xFFFFFFFFu : 0x7A92AEFFu, false);
 		};
-		drawDeckPill(0, "1:FLT", t.liveFilterActive, 0xFFAE38FFu);
-		drawDeckPill(1, "2:MUT", t.busAltActive[game_.ActiveBus()], 0x38FF9CFFu);
+		const uint8_t actBus = std::min<uint8_t>(game_.ActiveBus(), static_cast<uint8_t>(audio::kDjBusCount - 1u));
+		const audio::BusLoopState actLoopState = t.busLoopState[actBus];
+		const uint32_t loopPillCol = (actLoopState == audio::BusLoopState::Recording ||
+									  actLoopState == audio::BusLoopState::CountIn)
+			? 0xFF2848FFu
+			: ((actLoopState == audio::BusLoopState::WaitingForBar) ? 0xFFAE38FFu : 0x48F8FFFFu);
+		drawDeckPill(0, "1:FLT", t.busFilterLatched[actBus], 0xFFAE38FFu);
+		drawDeckPill(1, "2:PAD", t.busAltActive[actBus], 0x38FF9CFFu);
 		drawDeckPill(2, "3:FIL", t.fillArmed, 0xFF42D0FFu);
-		drawDeckPill(3, "SPC:LOOP", t.busLoopLocked[game_.ActiveBus()], 0x48F8FFFFu);
+		drawDeckPill(3, "SPC:LOOP", actLoopState != audio::BusLoopState::Idle, loopPillCol);
 
 		// Active .wav sample name for active bus
 		const audio::SampleCategory cat = CurrentCategoryForBus(game_.ActiveBus());

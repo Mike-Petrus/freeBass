@@ -156,7 +156,7 @@ namespace game {
 		static constexpr size_t kMaxPulseRings = 16;
 		static constexpr size_t kMaxEnemies = 48;
 		static constexpr size_t kMaxBonusOrbs = 256;
-		static constexpr size_t kMaxBossAttacks = 16;
+		static constexpr size_t kMaxBossAttacks = 32;
 
 		explicit DjStageGame(audio::DjAudioEngine& audioEngine);
 
@@ -228,6 +228,7 @@ namespace game {
 		void SpawnWaveForBar(uint32_t bar,
 							 music::StageSectionKind sec,
 							 const audio::DjTelemetry& telemetry) noexcept;
+		void SpawnIntroProjectileVolley(uint32_t bar, uint8_t subStep) noexcept;
 		void SpawnBonusOrb(float x,
 						   float y,
 						   DjBonusOrbKind kind,
@@ -239,6 +240,7 @@ namespace game {
 						   float waveFreq = 3.4f) noexcept;
 		void SpawnBonusConstellation(uint32_t waveIndex) noexcept;
 		void SpawnBonusStreamPulse(uint32_t pulseIndex) noexcept;
+		void ClearBonusOrbsWithFadeSparks(VfxRenderer& vfx) noexcept;
 		void StartBossEncounter(DjBossKind kind,
 								const audio::DjTelemetry& telemetry,
 								VfxRenderer& vfx) noexcept;
@@ -246,6 +248,11 @@ namespace game {
 						double bpm,
 						const audio::DjTelemetry& telemetry,
 						VfxRenderer& vfx) noexcept;
+		void UpdateIncomingAttacks(float dt, double bpm, VfxRenderer& vfx) noexcept;
+		void RenderScrollingBarLines(Framebuffer& fb,
+									 const VfxRenderer& vfx,
+									 const audio::DjTelemetry& telemetry,
+									 float railVisibility) const noexcept;
 		void DamageBoss(float baseDamage,
 						uint8_t weaponBus,
 						VfxRenderer& vfx) noexcept;
@@ -299,7 +306,8 @@ namespace game {
 		float shakeIntensity_ = 0.0f;
 		float sparkAccum_ = 0.0f;
 		float filterHoldAmount_ = 0.0f;
-		bool prevLiveFilterHeld_ = false;
+		bool prevPerfPadHeld_ = false;
+		uint8_t introBeatInBar_ = 0u;
 
 		uint32_t prevBar_ = 0u;
 		uint8_t prevBarInPhrase_ = 0u;
@@ -311,7 +319,7 @@ namespace game {
 		bool hasTriggeredBreakdownWing_ = false;
 
 		std::array<bool, audio::kDjBusCount> prevBusUnlocked_{ true, false, false, false };
-		std::array<bool, audio::kDjBusCount> prevBusCoolingDown_{ false, false, false, false };
+		std::array<bool, audio::kDjBusCount> prevBusOverheated_{ false, false, false, false };
 		std::array<uint32_t, audio::kDjBusCount> prevBusHitCounter_{ 0u, 0u, 0u, 0u };
 
 		uint32_t nextPierceId_ = 1u;

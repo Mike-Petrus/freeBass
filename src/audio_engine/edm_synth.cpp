@@ -191,10 +191,14 @@ namespace audio {
 		busUnlocked_ = { true, false, false, false };
 		busCoolingDown_ = { false, false, false, false };
 		busAltActive_ = { false, false, false, false };
+		busFilterLatched_ = { false, false, false, false };
+		busFilterSmooth_.fill(0.0f);
 		smoothedBusGain_ = { 0.65f, 0.0f, 0.0f, 0.0f };
 		smoothedBusDrive_.fill(0.0f);
 		bus0AltSmooth_ = 0.0f;
 		bus2AcidSmooth_ = 0.0f;
+		fxLfoPhase_ = 0.0f;
+		synthFillSweep_ = 0.0f;
 		activeBus_ = 0u;
 
 		isBreakdown_ = false;
@@ -238,6 +242,11 @@ namespace audio {
 		bus3MudEqL_.Reset();
 		bus3MudEqR_.Reset();
 		rumbleLpf_.Reset();
+		bus0LatchedLpf_.Reset();
+		bus1FxBpL_.Reset();
+		bus1FxBpR_.Reset();
+		bus3FxL_.Reset();
+		bus3FxR_.Reset();
 		masterDjHpfL_.Reset();
 		masterDjHpfR_.Reset();
 
@@ -323,6 +332,14 @@ namespace audio {
 			TriggerImpactPunch();
 		}
 		liveFilterHeld_ = held;
+	}
+
+	void EdmSynth::SetBusFilterLatched(const std::array<bool, kBusCount>& latched) noexcept {
+		busFilterLatched_ = latched;
+	}
+
+	void EdmSynth::SetSynthFillSweep(float sweep01) noexcept {
+		synthFillSweep_ = std::clamp(sweep01, 0.0f, 1.0f);
 	}
 
 	void EdmSynth::TriggerImpactPunch() noexcept {
@@ -488,15 +505,16 @@ namespace audio {
 		}
 		case SampleCategory::HatClosed:
 		case SampleCategory::HatOpen: {
-			const float decay = (v.category == SampleCategory::HatOpen) ? 10.2f : 58.0f;
+			const float decay = (v.category == SampleCategory::HatOpen) ? 8.8f : 56.0f;
 			v.phaseA += 540.0 * static_cast<double>(invSampleRate_);
 			v.phaseB += 813.0 * static_cast<double>(invSampleRate_);
 			if (v.phaseA >= 1.0) v.phaseA -= 1.0;
 			if (v.phaseB >= 1.0) v.phaseB -= 1.0;
-			const float metal = ((v.phaseA < 0.5 ? 1.0f : -1.0f) * (v.phaseB < 0.5 ? 1.0f : -1.0f)) * 0.36f + noise * 0.54f;
+			const float metal = ((v.phaseA < 0.5 ? 1.0f : -1.0f) * (v.phaseB < 0.5 ? 1.0f : -1.0f)) * 0.14f + noise * 0.64f;
 			float lp = 0.0f, bp = 0.0f, hp = 0.0f;
-			v.filter.Process(metal, 6400.0f, 0.95f, static_cast<float>(sampleRate_), lp, bp, hp);
-			sampleMono = hp * std::exp(-t * decay) * 0.68f;
+			v.filter.Process(metal, 7000.0f, 0.80f, static_cast<float>(sampleRate_), lp, bp, hp);
+			const float attRamp = std::min(1.0f, t / 0.002f);
+			sampleMono = hp * attRamp * std::exp(-t * decay) * 0.64f;
 			break;
 		}
 		case SampleCategory::Perc: {
@@ -513,11 +531,12 @@ namespace audio {
 		case SampleCategory::Cymbal: {
 			v.phaseA += 630.0 * static_cast<double>(invSampleRate_);
 			if (v.phaseA >= 1.0) v.phaseA -= 1.0;
-			const float src = noise * 0.68f + (v.phaseA < 0.5 ? 0.25f : -0.25f);
+			const float src = noise * 0.74f + (v.phaseA < 0.5 ? 0.12f : -0.12f);
 			float lp = 0.0f, bp = 0.0f, hp = 0.0f;
-			v.filter.Process(src, 4200.0f, 0.9f, static_cast<float>(sampleRate_), lp, bp, hp);
-			sampleMono = hp * std::exp(-t * 4.0f) * 0.64f;
-			stereoSpread = bp * std::exp(-t * 4.2f) * 0.12f;
+			v.filter.Process(src, 5200.0f, 0.82f, static_cast<float>(sampleRate_), lp, bp, hp);
+			const float attRamp = std::min(1.0f, t / 0.003f);
+			sampleMono = hp * attRamp * std::exp(-t * 4.2f) * 0.60f;
+			stereoSpread = bp * attRamp * std::exp(-t * 4.4f) * 0.12f;
 			break;
 		}
 		case SampleCategory::Riser: {
@@ -560,6 +579,7 @@ namespace audio {
 			bass_.currentFreqHz = freq;
 		}
 		bass_.targetFreqHz = freq;
+		bass_.glideTimeSec = 0.022f;
 		bass_.active = true;
 		bass_.gateOpen = true;
 		bass_.acidMode = acidMode;
@@ -571,6 +591,22 @@ namespace audio {
 		} else if (accent) {
 			bass_.filterEnv = std::max(bass_.filterEnv, 0.90f);
 		}
+	}
+
+	void EdmSynth::TriggerBassPitchDive(uint8_t startMidi,
+										uint8_t endMidi,
+										float velocity01,
+										float durationSec) noexcept {
+		bass_.currentFreqHz = MidiToFreqHz(startMidi);
+		bass_.targetFreqHz = MidiToFreqHz(endMidi);
+		bass_.glideTimeSec = std::clamp(durationSec * 0.42f, 0.08f, 0.35f);
+		bass_.active = true;
+		bass_.gateOpen = true;
+		bass_.acidMode = true;
+		bass_.accent = true;
+		bass_.velocity = std::clamp(velocity01, 0.0f, 1.2f);
+		bass_.gateRemainingSec = std::max(0.08f, durationSec);
+		bass_.filterEnv = 1.0f;
 	}
 
 	void EdmSynth::TriggerSynthNote(uint8_t midiNote,
@@ -654,6 +690,7 @@ namespace audio {
 		const float busGainAlpha = 1.0f - std::exp(-dt / 0.035f);
 		const float driveAlpha = 1.0f - std::exp(-dt / 0.28f);
 		const float altAlpha = 1.0f - std::exp(-dt / 0.12f);
+		const float busFilterAlpha = 1.0f - std::exp(-dt / 0.14f);
 		const float bdEnterAlpha = 1.0f - std::exp(-dt / 0.42f);
 		const float bdExitAlpha = 1.0f - std::exp(-dt / 0.65f);
 		const float tensionEnterAlpha = 1.0f - std::exp(-dt / 0.36f);
@@ -685,8 +722,15 @@ namespace audio {
 			reverbBoostSmooth_ += (targetReverbBoost_ - reverbBoostSmooth_) * revBoostAlpha;
 			bus0AltSmooth_ += (targetBus0Alt - bus0AltSmooth_) * altAlpha;
 			bus2AcidSmooth_ += (targetBus2Acid - bus2AcidSmooth_) * altAlpha;
+			fxLfoPhase_ += dt * 0.35f;
+			if (fxLfoPhase_ >= 1.0f) {
+				fxLfoPhase_ -= 1.0f;
+			}
+			const float fxLfo = 0.5f + 0.5f * std::sin(kTwoPi * fxLfoPhase_);
 
 			for (size_t b = 0u; b < kBusCount; ++b) {
+				const float targetFlt = busFilterLatched_[b] ? 1.0f : 0.0f;
+				busFilterSmooth_[b] += (targetFlt - busFilterSmooth_[b]) * busFilterAlpha;
 				float secFloor = 0.0f;
 				if (busUnlocked_[b]) {
 					secFloor = std::max(secFloor, 0.85f * heavyDropMixSmooth_);
@@ -817,17 +861,32 @@ namespace audio {
 				fx_->rumbleWritePos = (wPos + 1u) % kMaxRumbleDelayFrames;
 
 				float rLp = 0.0f, rBp = 0.0f, rHp = 0.0f;
-				const float rumbleCut = 118.0f + 12.0f * smoothedBusDrive_[0] + 16.0f * heavyDropMixSmooth_;
-				rumbleLpf_.Process(rumbleFb, rumbleCut, 0.80f, sr, rLp, rBp, rHp);
+				const float rumbleCut = 118.0f + 12.0f * smoothedBusDrive_[0] + 16.0f * heavyDropMixSmooth_ - 14.0f * busFilterSmooth_[0];
+				rumbleLpf_.Process(rumbleFb, rumbleCut, 0.80f + 0.25f * busFilterSmooth_[0], sr, rLp, rBp, rHp);
 				const float rumbleDuck = std::max(0.08f, 1.0f - sidechainEnv_ * 0.88f);
 				// Smart -2.5 dB cross-bus low-end carve when Bus 2 Acid/Drive is competing
 				const float bus2Compete = std::max(bus2AcidSmooth_, smoothedBusDrive_[2]) * std::clamp(smoothedBusGain_[2], 0.0f, 1.0f);
 				const float rumbleCrossCarve = 1.0f - 0.25f * bus2Compete;
-				const float rumbleBoost = (0.56f + 0.16f * bus0AltSmooth_ + 0.16f * heavyDropMixSmooth_) * rumbleCrossCarve;
+				const float rumbleBoost = (0.56f + 0.20f * bus0AltSmooth_ + 0.16f * heavyDropMixSmooth_ + 0.30f * busFilterSmooth_[0]) * rumbleCrossCarve;
 				const float rumbleOut = rLp * rumbleDuck * rumbleBoost;
 
 				bus0L += rumbleOut;
 				bus0R += rumbleOut;
+
+				// Bus 0 Latched FX (Key 1): Deep cavernous low-pass / sub-rumble filter sweep strictly on Bus 0
+				if (busFilterSmooth_[0] > 0.005f) {
+					const float b0Cut = 4200.0f * std::pow(155.0f / 4200.0f, busFilterSmooth_[0]);
+					float fLp = 0.0f, fBp = 0.0f, fHp = 0.0f;
+					bus0LatchedLpf_.Process(0.5f * (bus0L + bus0R), b0Cut, 1.6f, sr, fLp, fBp, fHp);
+					const float blend0 = busFilterSmooth_[0];
+					const float filtered0 = fLp * 1.12f;
+					bus0L = bus0L * (1.0f - blend0) + filtered0 * blend0;
+					bus0R = bus0R * (1.0f - blend0) + filtered0 * blend0;
+				} else {
+					float fLp = 0.0f, fBp = 0.0f, fHp = 0.0f;
+					bus0LatchedLpf_.Process(0.5f * (bus0L + bus0R), 6000.0f, 0.707f, sr, fLp, fBp, fHp);
+				}
+
 				const float driveAmt0 = 1.0f + 0.14f * smoothedBusDrive_[0] + 0.16f * heavyDropMixSmooth_;
 				if (driveAmt0 > 1.005f) {
 					bus0L = FastTanh(bus0L * driveAmt0) / driveAmt0 * (1.0f + 0.10f * heavyDropMixSmooth_);
@@ -835,13 +894,27 @@ namespace audio {
 				}
 			}
 
-			// 3. Bus 1 Anti-Mud EQ (strict ~128 Hz 2-pole HPF)
+			// 3. Bus 1 Anti-Mud EQ (strict ~128 Hz 2-pole HPF) + Latched Band-Pass & Stereo Dub-Delay Shimmer
 			{
 				float lp = 0.0f, bp = 0.0f, hpL = 0.0f, hpR = 0.0f;
 				bus1HpfL_.Process(bus1L, 128.0f, 0.707f, sr, lp, bp, hpL);
 				bus1HpfR_.Process(bus1R, 128.0f, 0.707f, sr, lp, bp, hpR);
 				bus1L = hpL;
 				bus1R = hpR;
+				if (busFilterSmooth_[1] > 0.005f) {
+					const float bpHz = 2800.0f + 1400.0f * fxLfo;
+					float bLpL = 0.0f, bBpL = 0.0f, bHpL = 0.0f;
+					float bLpR = 0.0f, bBpR = 0.0f, bHpR = 0.0f;
+					bus1FxBpL_.Process(bus1L, bpHz, 1.85f, sr, bLpL, bBpL, bHpL);
+					bus1FxBpR_.Process(bus1R, bpHz, 1.85f, sr, bLpR, bBpR, bHpR);
+					const float s1 = busFilterSmooth_[1];
+					bus1L = bus1L * (1.0f - 0.72f * s1) + bBpL * (1.25f * s1);
+					bus1R = bus1R * (1.0f - 0.72f * s1) + bBpR * (1.25f * s1);
+					delayInL += bus1L * (0.42f * s1) * smoothedBusGain_[1];
+					delayInR += bus1R * (0.42f * s1) * smoothedBusGain_[1];
+					reverbInL += bus1L * (0.24f * s1) * smoothedBusGain_[1];
+					reverbInR += bus1R * (0.24f * s1) * smoothedBusGain_[1];
+				}
 				if (smoothedBusDrive_[1] > 0.005f) {
 					const float d1 = 1.0f + 0.12f * smoothedBusDrive_[1];
 					bus1L = FastTanh(bus1L * d1);
@@ -858,7 +931,7 @@ namespace audio {
 					}
 				}
 
-				const float glideCoeff = 1.0f - std::exp(-dt / 0.022f);
+				const float glideCoeff = 1.0f - std::exp(-dt / std::max(0.012f, bass_.glideTimeSec));
 				bass_.currentFreqHz += (bass_.targetFreqHz - bass_.currentFreqHz) * glideCoeff;
 
 				const float ampTarget = bass_.gateOpen ? 1.0f : 0.0f;
@@ -875,17 +948,18 @@ namespace audio {
 					const float subSample = ReadWavetable(SampleCategory::SubWavetable, bass_.subPhase, subInc, false);
 					const float bassSample = ReadWavetable(SampleCategory::BassWavetable, bass_.bassPhase, bassInc, true);
 
-					const float rawMix = bass_.acidMode
-						? (subSample * 0.42f + bassSample * 0.74f)
-						: (subSample * 0.70f + bassSample * 0.46f);
+					const float acidMix = std::clamp((bass_.acidMode ? 1.0f : 0.0f) + busFilterSmooth_[2] * 0.85f, 0.0f, 1.0f);
+					const float rawMix = (subSample * 0.70f + bassSample * 0.46f) * (1.0f - acidMix) +
+										 (subSample * 0.40f + bassSample * 0.78f) * acidMix;
 
 					const float spotlightLift = (activeBus_ == 2u) ? 1.24f : 1.0f;
 					const float driveLift = (1.0f + 0.28f * smoothedBusDrive_[2]) * (1.0f + 0.28f * heavyDropMixSmooth_);
-					const float baseCut = bass_.acidMode ? 190.0f : 230.0f;
-					const float envSpan = bass_.acidMode ? 2600.0f : 680.0f;
+					const float baseCut = (bass_.acidMode ? 190.0f : 230.0f) + 95.0f * busFilterSmooth_[2] * fxLfo;
+					const float envSpan = (bass_.acidMode ? 2600.0f : 680.0f) + 1850.0f * busFilterSmooth_[2];
 					const float tensionSweep = 1100.0f * breakdownProgress01_ * tensionMixSmooth_;
 					const float cutoff = baseCut + envSpan * bass_.filterEnv * spotlightLift * driveLift + tensionSweep;
-					const float q = (bass_.acidMode ? (bass_.accent ? 4.6f : 3.4f) : 1.4f) + 0.6f * tensionMixSmooth_;
+					const float q = (bass_.acidMode ? (bass_.accent ? 4.6f : 3.4f) : 1.4f) +
+									2.6f * busFilterSmooth_[2] + 0.6f * tensionMixSmooth_;
 
 					float lp = 0.0f, bp = 0.0f, hp = 0.0f;
 					bass_.svf.Process(rawMix, cutoff, q, sr, lp, bp, hp);
@@ -896,6 +970,7 @@ namespace audio {
 					const float carvedLp = lp - mBp * 0.28f;
 
 					const float driveAmt = (bass_.acidMode ? 1.32f : 1.12f) *
+										   (1.0f + 0.38f * busFilterSmooth_[2]) *
 										   (1.0f + 0.16f * smoothedBusDrive_[2]) *
 										   (1.0f + 0.14f * heavyDropMixSmooth_);
 					const float shaped = FastTanh(carvedLp * driveAmt);
@@ -912,7 +987,7 @@ namespace audio {
 				}
 			}
 
-			// 5. Bus 3 Polyphonic Warehouse Stabs & Saw Arp
+			// 5. Bus 3 Polyphonic Hypnotic Filtered Pluck/Arp, Warehouse Chord Lift & Breakdown Pad
 			for (PolySynthVoice& sv : synths_) {
 				if (!sv.active) {
 					continue;
@@ -925,13 +1000,13 @@ namespace audio {
 					}
 				}
 
-				const float attackSec = sv.isPad ? 0.045f : 0.005f;
+				const float attackSec = sv.isPad ? 0.045f : (sv.isArp ? 0.003f : 0.005f);
 				const float releaseSec = sv.isPad ? 0.42f : (sv.isArp ? 0.11f : 0.19f);
 				const float ampTarget = sv.gateOpen ? 1.0f : 0.0f;
 				const float ampRate = sv.gateOpen ? (1.0f - std::exp(-dt / attackSec))
 												  : (1.0f - std::exp(-dt / releaseSec));
 				sv.ampEnv += (ampTarget - sv.ampEnv) * ampRate;
-				sv.filterEnv *= std::exp(-dt / (sv.isPad ? 0.55f : 0.16f));
+				sv.filterEnv *= std::exp(-dt / (sv.isPad ? 0.55f : (sv.isArp ? 0.13f : 0.16f)));
 
 				if (!sv.gateOpen && sv.ampEnv < 0.0005f) {
 					sv.active = false;
@@ -939,7 +1014,7 @@ namespace audio {
 				}
 
 				const SampleCategory wtCat = sv.isArp ? SampleCategory::LeadWavetable : SampleCategory::PadWavetable;
-				const float detune = sv.isArp ? 1.0038f : 1.0052f;
+				const float detune = sv.isArp ? 1.0032f : 1.0052f;
 				const double incA = static_cast<double>(sv.freqHz * detune) * static_cast<double>(dt);
 				const double incB = static_cast<double>(sv.freqHz / detune) * static_cast<double>(dt);
 
@@ -948,10 +1023,13 @@ namespace audio {
 
 				const float spotlightLift = (activeBus_ == 3u) ? 1.22f : 1.0f;
 				const float driveLift = (1.0f + 0.26f * smoothedBusDrive_[3]) * (1.0f + 0.26f * heavyDropMixSmooth_);
-				const float baseCut = (sv.isPad ? 500.0f : 420.0f) + 2300.0f * breakdownProgress01_ * breakdownProgress01_ * tensionMixSmooth_;
-				const float envSpan = (sv.isArp ? 3200.0f : 2300.0f) * spotlightLift * driveLift;
+				const float baseCut = (sv.isPad ? 500.0f : (sv.isArp ? 340.0f : 420.0f)) +
+									  1100.0f * synthFillSweep_ +
+									  2300.0f * breakdownProgress01_ * breakdownProgress01_ * tensionMixSmooth_;
+				const float envSpan = (sv.isArp ? (2150.0f + (sv.accent ? 1200.0f : 0.0f)) : 2300.0f) * spotlightLift * driveLift;
 				const float cutoff = baseCut + envSpan * sv.filterEnv;
-				const float q = (sv.accent ? 2.1f : 1.35f) + 0.8f * tensionMixSmooth_;
+				const float q = (sv.isArp ? (sv.accent ? 2.10f : 1.55f) : (sv.accent ? 2.1f : 1.35f)) +
+								1.8f * synthFillSweep_ + 0.8f * tensionMixSmooth_;
 
 				float lpL = 0.0f, bpL = 0.0f, hpL = 0.0f;
 				float lpR = 0.0f, bpR = 0.0f, hpR = 0.0f;
@@ -966,7 +1044,7 @@ namespace audio {
 				bus3R += outR;
 			}
 
-			// Bus 3 Anti-Mud EQ (~180 Hz HPF + 250 Hz low-mid carve), sidechain ducking, and smooth reverb/delay sends
+			// Bus 3 Anti-Mud EQ (~180 Hz HPF + 250 Hz low-mid carve), Latched Dub Wash, sidechain ducking, and reverb/delay sends
 			{
 				float lp = 0.0f, bp = 0.0f, hpL = 0.0f, hpR = 0.0f;
 				bus3HpfL_.Process(bus3L, 180.0f, 0.707f, sr, lp, bp, hpL);
@@ -980,6 +1058,20 @@ namespace audio {
 				const float duck = std::max(0.46f, 1.0f - sidechainEnv_ * 0.48f);
 				bus3L = (hpL - mBpL * 0.28f) * duck;
 				bus3R = (hpR - mBpR * 0.28f) * duck;
+
+				if (busFilterSmooth_[3] > 0.005f) {
+					const float washHz = 750.0f + 1650.0f * fxLfo;
+					float wLpL = 0.0f, wBpL = 0.0f, wHpL = 0.0f;
+					float wLpR = 0.0f, wBpR = 0.0f, wHpR = 0.0f;
+					bus3FxL_.Process(bus3L, washHz, 2.05f, sr, wLpL, wBpL, wHpL);
+					bus3FxR_.Process(bus3R, washHz, 2.05f, sr, wLpR, wBpR, wHpR);
+					const float s3 = busFilterSmooth_[3];
+					const float washL = wLpL * 0.70f + wBpL * 0.55f;
+					const float washR = wLpR * 0.70f + wBpR * 0.55f;
+					bus3L = bus3L * (1.0f - 0.55f * s3) + washL * (0.85f * s3);
+					bus3R = bus3R * (1.0f - 0.55f * s3) + washR * (0.85f * s3);
+				}
+
 				if (smoothedBusDrive_[3] > 0.005f) {
 					const float d3 = 1.0f + 0.12f * smoothedBusDrive_[3];
 					bus3L = FastTanh(bus3L * d3);
@@ -987,9 +1079,11 @@ namespace audio {
 				}
 
 				const float bdLift = std::max(0.24f * breakdownMixSmooth_, 0.26f * visualizerMergeSmooth_);
-				const float bus3RevBase = std::min(0.68f,
-					0.24f + bdLift + 0.34f * tensionMixSmooth_ + 0.28f * heavyDropMixSmooth_ + reverbBoostSmooth_);
-				const float bus3DelBase = 0.24f + 0.12f * breakdownMixSmooth_ + 0.10f * heavyDropMixSmooth_;
+				const float bus3RevBase = std::min(0.86f,
+					0.26f + bdLift + 0.34f * tensionMixSmooth_ + 0.28f * heavyDropMixSmooth_ +
+					reverbBoostSmooth_ + 0.34f * busFilterSmooth_[3]);
+				const float bus3DelBase = std::min(0.86f,
+					0.34f + 0.12f * breakdownMixSmooth_ + 0.10f * heavyDropMixSmooth_ + 0.44f * busFilterSmooth_[3]);
 				const float bus3WetRev = bus3RevBase * smoothedBusGain_[3];
 				const float bus3WetDel = bus3DelBase * smoothedBusGain_[3];
 				reverbInL += bus3L * bus3WetRev;

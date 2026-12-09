@@ -1106,14 +1106,14 @@ namespace game {
 						const float dx = (sx - shipNormX_) * screenAspect;
 						const float dy = sy - shipNormY_;
 						const float d2 = dx * dx + dy * dy;
-						if (d2 < 0.0484f) { // radius < 0.22
+						if (d2 < 0.0400f) { // radius < 0.20
 							const float dist = std::sqrt(d2) + 1e-4f;
-							const float fall = (1.0f - dist / 0.22f);
+							const float fall = (1.0f - dist / 0.20f);
 							const float fall2 = fall * fall;
-							const float swirl = 0.032f * fall2 * (0.45f + shipGlow_);
-							dispX += (-dy / dist) * swirl - shipVelX_ * 0.018f * fall2;
-							dispY += (dx / dist) * swirl - shipVelY_ * 0.018f * fall2;
-							const float aura = fall2 * (0.35f + 0.50f * shipGlow_);
+							const float swirl = 0.022f * fall2 * (0.45f + shipGlow_);
+							dispX += (-dy / dist) * swirl - shipVelX_ * 0.014f * fall2;
+							dispY += (dx / dist) * swirl - shipVelY_ * 0.014f * fall2;
+							const float aura = fall2 * std::min(0.09f, 0.045f + 0.035f * shipGlow_);
 							addR += shipR * aura;
 							addG += shipG * aura;
 							addB += shipB * aura;
@@ -1124,45 +1124,55 @@ namespace game {
 							const float wx = (sx - wp.normX) * screenAspect;
 							const float wy = sy - wp.normY;
 							const float wd2 = wx * wx + wy * wy;
-							if (wd2 >= 0.0196f) continue; // radius < 0.14
+							if (wd2 >= 0.0169f) continue; // radius < 0.13
 							const float ageFade = 1.0f - wp.age / 0.42f;
 							const float wDist = std::sqrt(wd2) + 1e-4f;
-							const float wFall = (1.0f - wDist / 0.14f) * ageFade;
-							dispX -= wp.velX * 0.014f * wFall;
-							dispY -= wp.velY * 0.014f * wFall;
-							addR += chargeR * wFall * 0.30f;
-							addG += chargeG * wFall * 0.30f;
-							addB += chargeB * wFall * 0.30f;
+							const float wFall = (1.0f - wDist / 0.13f) * ageFade;
+							dispX -= wp.velX * 0.012f * wFall;
+							dispY -= wp.velY * 0.012f * wFall;
+							const float wakeShimmer = wFall * 0.06f;
+							addR += chargeR * wakeShimmer;
+							addG += chargeG * wakeShimmer;
+							addB += chargeB * wakeShimmer;
 						}
 					}
 
+					// Subtle water-drop UV refraction: damped sine wave displacing procedural coordinates
+					// with whisper-subtle <= 0.12 luminance shimmer so underlying fractals stay crisp.
 					for (size_t ri = 0u; ri < activeRippleN; ++ri) {
 						const VisualizerRipple& rp = ripples_[activeRipples[ri]];
-						const float maxBox = rp.radius + 0.14f;
+						const float maxBox = rp.radius + 0.18f;
 						if (std::abs(sx - rp.normX) > maxBox || std::abs(sy - rp.normY) > maxBox) {
 							continue;
 						}
 						const float dx = (sx - rp.normX) * screenAspect;
 						const float dy = sy - rp.normY;
 						const float dist = std::sqrt(dx * dx + dy * dy) + 1e-4f;
-						const float bandW = 0.034f + 0.014f * rp.strength;
+						const float bandW = 0.055f + 0.015f * rp.strength;
 						const float delta = dist - rp.radius;
-						if (std::abs(delta) > bandW * 2.5f) {
+						if (std::abs(delta) > bandW * 2.6f) {
 							continue;
 						}
-						const float ringBand = std::exp(-(delta * delta) / (bandW * bandW));
-						const float lifeFade = 1.0f - std::clamp(rp.age / std::max(0.01f, rp.duration), 0.0f, 1.0f);
-						const float amp = 0.026f * rp.strength * ringBand * lifeFade;
-						dispX += (dx / dist) * amp;
-						dispY += (dy / dist) * amp;
+						const float lifeT = std::clamp(rp.age / std::max(0.01f, rp.duration), 0.0f, 1.0f);
+						const float lifeFade = (1.0f - lifeT) * (1.0f - lifeT);
+						const float envelope = std::exp(-(delta * delta) / (bandW * bandW)) * lifeFade;
+						const float wave = std::sin(dist * 46.0f - rp.age * 16.0f);
+						const float radialOffset = 0.022f * std::min(1.25f, rp.strength) * wave * envelope;
+						dispX += (dx / dist) * radialOffset;
+						dispY += (dy / dist) * radialOffset;
 
 						float rr = 0.0f, rg = 0.0f, rb = 0.0f;
 						UnpackColor(rp.colorRgb, rr, rg, rb);
-						const float lum = ringBand * lifeFade * (0.45f + 0.42f * rp.strength);
-						addR += rr * lum;
-						addG += rg * lum;
-						addB += rb * lum;
+						const float shimmer = std::max(0.0f, wave) * envelope * std::min(0.10f, 0.065f * rp.strength);
+						addR += rr * shimmer;
+						addG += rg * shimmer;
+						addB += rb * shimmer;
 					}
+
+					// Clamp total ripple/wake additive shimmer strictly <= 0.12 (30/255)
+					addR = std::min(addR, 30.0f);
+					addG = std::min(addG, 30.0f);
+					addB = std::min(addB, 30.0f);
 
 					const float srcScreenX = std::clamp(sx + dispX, 0.0f, 1.0f) * fbW;
 					const float srcScreenY = std::clamp(sy + dispY, 0.0f, 1.0f) * fbH;

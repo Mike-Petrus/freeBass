@@ -71,10 +71,10 @@ namespace game {
 		float volumeRate = 0.0f;        // [-1, 1], +1 raise / -1 lower (W/S, Up/Down, R2/L2)
 		float triggerVolumeRate = 0.0f; // [-1, 1], Gamepad R2/L2 only (conflict-free during 2D flight)
 		int8_t busCycleDelta = 0;       // -1 (Q/L1) or +1 (E/R1)
-		bool liveFilterHeld = false;  // Hold: 1 or Gamepad West (Square)
-		bool mutatorPressed = false;  // Tap: 2 or Gamepad North (Triangle)
-		bool fillPressed = false;     // Tap: 3 or Gamepad East (Circle)
-		bool loopLockPressed = false; // Tap: Space / 4 or Gamepad South (Cross)
+		bool filterTogglePressed = false; // Tap: 1 or Gamepad West (Square) -> per-bus latch filter/FX
+		bool perfPadHeld = false;         // Hold/Tap: 2 or Gamepad North (Triangle) -> momentary perf pad
+		bool fillPressed = false;         // Tap: 3 or Gamepad East (Circle) -> track-specific fill
+		bool loopLockPressed = false;     // Tap: Space / 4 or Gamepad South (Cross) -> count-in looper
 	};
 
 	// Unified Keyboard+Mouse and SDL_Gamepad (DualSense / standard) twin-stick input handler.
@@ -117,13 +117,14 @@ namespace game {
 		bool pendingSpecial_ = false;
 		bool pendingRestart_ = false;
 		int8_t pendingBusCycle_ = 0;
-		bool pendingMutator_ = false;
+		bool pendingFilterToggle_ = false;
 		bool pendingFill_ = false;
 		bool pendingLoopLock_ = false;
 		bool prevFireHeld_ = false;
 		bool prevLeftTriggerHeld_ = false;
 		bool prevSouthHeld_ = false;
 		bool prevNorthHeld_ = false;
+		bool prevWestHeld_ = false;
 		bool prevEastHeld_ = false;
 		bool prevLeftShoulderHeld_ = false;
 		bool prevRightShoulderHeld_ = false;

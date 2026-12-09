@@ -2126,7 +2126,7 @@ namespace {
 			CHECK(hitsAfterPeakDrop > hitsEndBreakdown + 8u);
 		}
 
-		// 4. DjAudioEngine BreakdownBonus when MidBoss defeated + Drive Zone -> PeakGauge -> Phrase Transition -> Cool-Off
+		// 4. DjAudioEngine Drive Zone -> PeakGauge -> Weapon-Only Overheat (uncapped DJ fader) -> Manual Cool-Off (<= 65%)
 		{
 			auto dj = std::make_unique<audio::DjAudioEngine>();
 			dj->InitOffline(7u, true);
@@ -2134,35 +2134,38 @@ namespace {
 			dj->SetBusVolume(2u, 1.0f); // Drive Zone
 
 			bool sawPeakFilling = false;
-			bool sawCooldownStart = false;
-			bool sawCooldownFinish = false;
-			uint8_t cooldownStartBarInPhrase = 255u;
+			bool sawOverheatStart = false;
+			bool stayedHotAboveThreshold = false;
+			bool sawOverheatCleared = false;
 
 			for (int barStep = 0; barStep < 14; ++barStep) {
 				for (int c = 0; c < 314; ++c) {
 					dj->RenderChunk(buf.data(), kChunkFrames);
 				}
 				const audio::DjTelemetry t = dj->ReadTelemetry();
-				if (t.busPeakGauge[2] > 0.25f && !t.busCoolingDown[2]) {
+				if (t.busPeakGauge[2] > 0.25f && !t.busWeaponOverheated[2]) {
 					sawPeakFilling = true;
 				}
-				if (t.busCoolingDown[2]) {
-					if (!sawCooldownStart) {
-						sawCooldownStart = true;
-						cooldownStartBarInPhrase = t.barInPhrase;
+				if (t.busWeaponOverheated[2]) {
+					if (!sawOverheatStart) {
+						sawOverheatStart = true;
+						CHECK(t.busVolume[2] > 0.99f); // Never auto-dropped or capped!
+					} else if (!stayedHotAboveThreshold) {
+						stayedHotAboveThreshold = true;
+						CHECK(t.busPeakGauge[2] > 0.98f); // Does not cool while volume > 65%
+						dj->SetBusVolume(2u, 0.65f);
 					}
-					CHECK(t.busVolume[2] <= 0.7501f);
-					CHECK(t.busPeakGauge[2] < 0.01f);
-				} else if (sawCooldownStart) {
-					sawCooldownFinish = true;
+				} else if (sawOverheatStart && stayedHotAboveThreshold) {
+					sawOverheatCleared = true;
 					CHECK(std::abs(t.busVolume[2] - 0.65f) < 0.02f);
+					CHECK(t.busPeakGauge[2] < 0.01f);
 				}
 			}
 
 			CHECK(sawPeakFilling);
-			CHECK(sawCooldownStart);
-			CHECK(cooldownStartBarInPhrase == 0u);
-			CHECK(sawCooldownFinish);
+			CHECK(sawOverheatStart);
+			CHECK(stayedHotAboveThreshold);
+			CHECK(sawOverheatCleared);
 		}
 
 		// 5. DjAudioEngine BreakdownBonus when MidBoss is defeated before Bar 32:
@@ -2443,93 +2446,193 @@ namespace {
 		CHECK(breathRms < buildRms * 0.72);
 	}
 
-	void TestPhase5PerBusRetroactiveLoopLock(int& failures) {
+	void TestPhase6ACountInLooperAndTrackFx(int& failures) {
 		constexpr uint32_t kChunkFrames = audio::DjAudioEngine::kRenderChunkFrames;
 		std::array<float, kChunkFrames * 2u> buf{};
 
-		// ~78 chunks per quarter-note beat at 132 BPM / 44.1 kHz
-		auto advanceQuarterBeat = [&](audio::DjAudioEngine& engine) {
-			for (int c = 0; c < 79; ++c) {
-				engine.RenderChunk(buf.data(), kChunkFrames);
-			}
-		};
+		// 1. Per-bus latching Key 1 Filter/FX and momentary Key 2 Performance Pad
+		{
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(5u, true);
+			dj->UnlockAllBuses();
 
-		auto dj = std::make_unique<audio::DjAudioEngine>();
-		dj->InitOffline(5u, true);
-		dj->UnlockAllBuses();
-
-		// Test all 4 buses: record an A/B alternation with Mutator (2), lock it, switch bus, verify playback continues!
-		for (uint8_t bus = 0u; bus < audio::kDjBusCount; ++bus) {
-			dj->SetActiveBus(bus);
+			dj->SetActiveBus(0u);
+			dj->ToggleActiveBusFilter();
 			dj->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(dj->ReadTelemetry().busFilterLatched[0]);
+			CHECK(!dj->ReadTelemetry().busFilterLatched[1]);
 
-			// Create distinct A/B pattern over 4 quarter beats (A, B, A, B)
-			std::array<bool, 4> recordedHalf{};
-			for (int beat = 0; beat < 4; ++beat) {
-				if (beat % 2 == 1) {
-					dj->ToggleActiveBusMutator();
-					dj->RenderChunk(buf.data(), kChunkFrames);
-				} else if (beat == 2) {
-					dj->ToggleActiveBusMutator();
-					dj->RenderChunk(buf.data(), kChunkFrames);
-				}
-				recordedHalf[static_cast<size_t>(beat)] = dj->ReadTelemetry().busAltActive[bus];
-				advanceQuarterBeat(*dj);
-			}
-			(void)recordedHalf;
-
-			// Lock the active bus's retroactive 2-bar loop
-			dj->ToggleActiveBusLoopLock();
+			dj->SetActiveBus(2u);
+			dj->ToggleActiveBusFilter();
 			dj->RenderChunk(buf.data(), kChunkFrames);
-			CHECK(dj->ReadTelemetry().busLoopLocked[bus]);
+			CHECK(dj->ReadTelemetry().busFilterLatched[0]);
+			CHECK(dj->ReadTelemetry().busFilterLatched[2]);
 
-			// Switch to a different active bus and verify locked bus STILL alternates between true and false!
-			const uint8_t otherBus = static_cast<uint8_t>((bus + 1u) % audio::kDjBusCount);
-			dj->SetActiveBus(otherBus);
+			// Toggle Bus 0 back off while Bus 2 remains latched
+			dj->SetActiveBus(0u);
+			dj->ToggleActiveBusFilter();
 			dj->RenderChunk(buf.data(), kChunkFrames);
-			bool sawTrue = false;
-			bool sawFalse = false;
-			for (int beat = 0; beat < 8; ++beat) {
-				const audio::DjTelemetry t = dj->ReadTelemetry();
-				CHECK(t.activeBus == otherBus);
-				CHECK(t.busLoopLocked[bus]);
-				if (t.busAltActive[bus]) sawTrue = true;
-				else sawFalse = true;
-				advanceQuarterBeat(*dj);
-			}
-			CHECK(sawTrue && sawFalse);
+			CHECK(!dj->ReadTelemetry().busFilterLatched[0]);
+			CHECK(dj->ReadTelemetry().busFilterLatched[2]);
 
-			// Switch back and unlock cleanly
-			dj->SetActiveBus(bus);
-			dj->ToggleActiveBusLoopLock();
+			// Momentary Key 2 responds immediately on hold/release
+			dj->SetActiveBusPerfPadHeld(true);
 			dj->RenderChunk(buf.data(), kChunkFrames);
-			CHECK(!dj->ReadTelemetry().busLoopLocked[bus]);
+			CHECK(dj->ReadTelemetry().busAltActive[0]);
+			dj->SetActiveBusPerfPadHeld(false);
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(!dj->ReadTelemetry().busAltActive[0]);
 		}
 
-		// Uniform history smart fallback: locking a bus without prior taps still produces alternating A/B loop!
+		// 2. 4-Beat Count-In 2-Bar Looper state machine:
+		//    Idle -> WaitingForBar -> CountIn (beats 1..4) -> Recording (2 bars / 32 steps) -> Playing
 		{
-			auto dj2 = std::make_unique<audio::DjAudioEngine>();
-			dj2->InitOffline(9u, true);
-			dj2->UnlockAllBuses();
-			dj2->SetActiveBus(0u);
-			dj2->RenderChunk(buf.data(), kChunkFrames);
-			dj2->ToggleActiveBusLoopLock();
-			dj2->RenderChunk(buf.data(), kChunkFrames);
-			CHECK(dj2->ReadTelemetry().busLoopLocked[0]);
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(5u, true);
+			dj->UnlockAllBuses();
+			dj->SetActiveBus(0u);
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(dj->ReadTelemetry().busLoopState[0] == audio::BusLoopState::Idle);
 
-			bool sawA = false;
-			bool sawB = false;
-			for (int beat = 0; beat < 8; ++beat) {
-				if (dj2->ReadTelemetry().busAltActive[0]) sawB = true;
-				else sawA = true;
-				advanceQuarterBeat(*dj2);
+			dj->PressActiveBusLooper();
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(dj->ReadTelemetry().busLoopState[0] == audio::BusLoopState::WaitingForBar);
+
+			bool sawCountIn1 = false;
+			bool sawCountIn2 = false;
+			bool sawCountIn3 = false;
+			bool sawCountIn4 = false;
+			bool sawRecording = false;
+			bool sawPlaying = false;
+			float maxRecProg = 0.0f;
+
+			// Render up to 5 bars (~1600 chunks) to step through WaitingForBar -> CountIn -> Recording -> Playing
+			for (int c = 0; c < 1600; ++c) {
+				const audio::DjTelemetry tBefore = dj->ReadTelemetry();
+				if (tBefore.busLoopState[0] == audio::BusLoopState::Recording) {
+					// Perform a rhythmic Key 2 groove: hold on beats 0..1 (progress < 0.25 or 0.5..0.75), release on 2..3
+					const bool hold = (tBefore.beatPhase < 0.5f);
+					dj->SetActiveBusPerfPadHeld(hold);
+				} else if (tBefore.busLoopState[0] == audio::BusLoopState::Playing) {
+					dj->SetActiveBusPerfPadHeld(false);
+				}
+
+				dj->RenderChunk(buf.data(), kChunkFrames);
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				const auto st = t.busLoopState[0];
+				if (st == audio::BusLoopState::CountIn) {
+					if (t.activeLoopCountInBeat == 1u) sawCountIn1 = true;
+					if (t.activeLoopCountInBeat == 2u) sawCountIn2 = true;
+					if (t.activeLoopCountInBeat == 3u) sawCountIn3 = true;
+					if (t.activeLoopCountInBeat == 4u) sawCountIn4 = true;
+				} else if (st == audio::BusLoopState::Recording) {
+					sawRecording = true;
+					maxRecProg = std::max(maxRecProg, t.activeLoopRecProgress01);
+				} else if (st == audio::BusLoopState::Playing) {
+					sawPlaying = true;
+					break;
+				}
 			}
-			CHECK(sawA && sawB);
 
-			// Manual Mutator tap on a locked bus cleanly unlocks it back to manual control
-			dj2->ToggleActiveBusMutator();
-			dj2->RenderChunk(buf.data(), kChunkFrames);
-			CHECK(!dj2->ReadTelemetry().busLoopLocked[0]);
+			CHECK(sawCountIn1 && sawCountIn2 && sawCountIn3 && sawCountIn4);
+			CHECK(sawRecording);
+			CHECK(maxRecProg > 0.85f);
+			CHECK(sawPlaying);
+			CHECK(dj->ReadTelemetry().busLoopLocked[0]);
+
+			// Switch to another active bus and verify looped Bus 0 replays BOTH true & false steps!
+			dj->SetActiveBus(3u);
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			bool sawLoopTrue = false;
+			bool sawLoopFalse = false;
+			for (int c = 0; c < 650; ++c) {
+				dj->RenderChunk(buf.data(), kChunkFrames);
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				CHECK(t.activeBus == 3u);
+				CHECK(t.busLoopState[0] == audio::BusLoopState::Playing);
+				if (t.busAltActive[0]) sawLoopTrue = true;
+				else sawLoopFalse = true;
+			}
+			CHECK(sawLoopTrue && sawLoopFalse);
+
+			// Switch back and press Space/Cross to cancel loop cleanly back to Idle
+			dj->SetActiveBus(0u);
+			dj->PressActiveBusLooper();
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(dj->ReadTelemetry().busLoopState[0] == audio::BusLoopState::Idle);
+			CHECK(!dj->ReadTelemetry().busLoopLocked[0]);
+		}
+	}
+
+	void TestPhase6ATrackSpecificAudioAndOverheat(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::DjAudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		// 1. Render offline audio across all 4 buses with latched 1, held 2, and armed track-specific 3 fills
+		//    (including Bus 3's replaced hypnotic base arp!) asserting finite, bounded [-1.0, 1.0] output.
+		for (uint8_t bus = 0u; bus < audio::kDjBusCount; ++bus) {
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(11u + bus, true);
+			dj->UnlockAllBuses();
+			for (uint8_t b = 0u; b < audio::kDjBusCount; ++b) {
+				dj->SetBusVolume(b, (b == bus) ? 0.85f : 0.45f);
+			}
+			dj->SetActiveBus(bus);
+			dj->ToggleActiveBusFilter();
+			dj->ArmQuantizedFillForActiveBus();
+
+			double sumSq = 0.0;
+			uint32_t totalSamples = 0u;
+			// Render 4 bars (covering normal groove + perf pad + Bar-4 track-specific fill)
+			for (int barStep = 0; barStep < 4; ++barStep) {
+				dj->SetActiveBusPerfPadHeld((barStep % 2) == 1);
+				for (int c = 0; c < 314; ++c) {
+					dj->RenderChunk(buf.data(), kChunkFrames);
+					for (float s : buf) {
+						CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+						sumSq += static_cast<double>(s * s);
+						++totalSamples;
+					}
+				}
+			}
+			const float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(totalSamples)));
+			CHECK(rms > 0.02f);
+		}
+
+		// 2. Verify Weapon-Only Overheat never lowers/caps busVolume and requires <= 0.65f to cool
+		{
+			auto dj = std::make_unique<audio::DjAudioEngine>();
+			dj->InitOffline(19u, true);
+			dj->UnlockAllBuses();
+			dj->SetBusVolume(3u, 0.96f);
+
+			bool overheated = false;
+			for (int c = 0; c < 2500; ++c) {
+				dj->RenderChunk(buf.data(), kChunkFrames);
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				if (t.busWeaponOverheated[3]) {
+					overheated = true;
+					CHECK(t.busVolume[3] > 0.94f);
+					break;
+				}
+			}
+			CHECK(overheated);
+
+			// Holding at 0.72f (> 0.65f) must NOT cool overheat
+			dj->SetBusVolume(3u, 0.72f);
+			for (int c = 0; c < 700; ++c) {
+				dj->RenderChunk(buf.data(), kChunkFrames);
+			}
+			CHECK(dj->ReadTelemetry().busWeaponOverheated[3]);
+			CHECK(dj->ReadTelemetry().busPeakGauge[3] > 0.98f);
+
+			// Lowering to 0.62f (<= 0.65f) for ~2.2 bars drains gauge and clears overheat
+			dj->SetBusVolume(3u, 0.62f);
+			for (int c = 0; c < 750; ++c) {
+				dj->RenderChunk(buf.data(), kChunkFrames);
+			}
+			CHECK(!dj->ReadTelemetry().busWeaponOverheated[3]);
+			CHECK(dj->ReadTelemetry().busPeakGauge[3] < 0.01f);
 		}
 	}
 
@@ -2564,7 +2667,8 @@ int main() {
 	TestPhase2EdmSynthAndDjAudioEngine(failures);
 	TestPhase4BreakdownSubPhasesAndFallback(failures);
 	TestPhase5SmoothTransitionsAndMixDeClutter(failures);
-	TestPhase5PerBusRetroactiveLoopLock(failures);
+	TestPhase6ACountInLooperAndTrackFx(failures);
+	TestPhase6ATrackSpecificAudioAndOverheat(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

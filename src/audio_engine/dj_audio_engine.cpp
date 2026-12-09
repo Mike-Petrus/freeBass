@@ -114,8 +114,9 @@ namespace audio {
 		playing_ = true;
 		midBossDefeated_ = false;
 		manualUnlockAll_ = false;
-		liveFilterHeld_ = false;
 		fillArmed_ = false;
+		fillTargetBus_ = 0u;
+		activeFillBus_ = 0u;
 		fillActiveThisBar_ = false;
 		riserTriggeredThisFill_ = false;
 
@@ -128,14 +129,17 @@ namespace audio {
 		busVolume_ = { kDefaultBusVolume, 0.0f, 0.0f, 0.0f };
 		busPeakGauge_.fill(0.0f);
 		busUnlocked_ = { true, false, false, false };
-		busCoolingDown_.fill(false);
-		cooldownBarsRemaining_.fill(0u);
+		busWeaponOverheated_.fill(false);
 		peakTransitionArmed_.fill(false);
+		busFilterLatched_.fill(false);
+		busPerfPadHeld_.fill(false);
 		busAltActive_.fill(false);
-		busLoopLocked_.fill(false);
-		for (auto& h : beatHistory_) h.fill(false);
-		for (auto& p : lockedPattern_) p.fill(false);
-		lastQuarterSlot_ = 255u;
+		busLoopState_.fill(BusLoopState::Idle);
+		for (auto& rec : recordedPerfSteps_) rec.fill(false);
+		busLoopRecordStartBar_.fill(0u);
+		busLoopRecStep_.fill(0u);
+		busLoopPlayStep_.fill(0u);
+		lastSixteenthInBar_ = 255u;
 		breathCutTriggeredThisBar_ = false;
 		activeContour_ = nullptr;
 		busHitCounter_.fill(0u);
@@ -143,7 +147,9 @@ namespace audio {
 
 		edmSynth_.Reset();
 		edmSynth_.SetBpm(blueprint_.bpm);
-		edmSynth_.SetBusStates(busVolume_, busUnlocked_, busCoolingDown_, busAltActive_, activeBus_);
+		edmSynth_.SetBusFilterLatched(busFilterLatched_);
+		edmSynth_.SetSynthFillSweep(0.0f);
+		edmSynth_.SetBusStates(busVolume_, busUnlocked_, busWeaponOverheated_, busAltActive_, activeBus_);
 
 		if (const music::StageSectionSpan* sec = blueprint_.FindSectionAtBar(0u, midBossDefeated_)) {
 			activeSectionKind_ = sec->kind;
@@ -199,28 +205,28 @@ namespace audio {
 		commandQueue_.Push(cmd);
 	}
 
-	void DjAudioEngine::SetLiveFilterHeld(bool held) noexcept {
+	void DjAudioEngine::ToggleActiveBusFilter() noexcept {
 		DjCommand cmd{};
-		cmd.type = DjCommandType::SetLiveFilterHeld;
+		cmd.type = DjCommandType::ToggleActiveBusFilter;
+		commandQueue_.Push(cmd);
+	}
+
+	void DjAudioEngine::SetActiveBusPerfPadHeld(bool held) noexcept {
+		DjCommand cmd{};
+		cmd.type = DjCommandType::SetActiveBusPerfPadHeld;
 		cmd.flag = held;
 		commandQueue_.Push(cmd);
 	}
 
-	void DjAudioEngine::ToggleActiveBusMutator() noexcept {
+	void DjAudioEngine::PressActiveBusLooper() noexcept {
 		DjCommand cmd{};
-		cmd.type = DjCommandType::ToggleActiveBusMutator;
+		cmd.type = DjCommandType::PressActiveBusLooper;
 		commandQueue_.Push(cmd);
 	}
 
-	void DjAudioEngine::ToggleActiveBusLoopLock() noexcept {
+	void DjAudioEngine::ArmQuantizedFillForActiveBus() noexcept {
 		DjCommand cmd{};
-		cmd.type = DjCommandType::ToggleActiveBusLoopLock;
-		commandQueue_.Push(cmd);
-	}
-
-	void DjAudioEngine::ArmQuantizedFill() noexcept {
-		DjCommand cmd{};
-		cmd.type = DjCommandType::ArmQuantizedFill;
+		cmd.type = DjCommandType::ArmQuantizedFillForActiveBus;
 		commandQueue_.Push(cmd);
 	}
 
@@ -295,15 +301,23 @@ namespace audio {
 				playing_ = cmd.flag;
 				break;
 
-			case DjCommandType::SetActiveBus:
-				activeBus_ = std::min<uint8_t>(cmd.busIdx, static_cast<uint8_t>(kDjBusCount - 1u));
+			case DjCommandType::SetActiveBus: {
+				const uint8_t nextBus = std::min<uint8_t>(cmd.busIdx, static_cast<uint8_t>(kDjBusCount - 1u));
+				if (nextBus != activeBus_) {
+					busPerfPadHeld_[activeBus_] = false;
+					if (busLoopState_[activeBus_] != BusLoopState::Playing) {
+						busAltActive_[activeBus_] = false;
+					}
+					activeBus_ = nextBus;
+				}
 				break;
+			}
 
 			case DjCommandType::SetBusVolume: {
 				const uint8_t b = std::min<uint8_t>(cmd.busIdx, static_cast<uint8_t>(kDjBusCount - 1u));
 				if (busUnlocked_[b]) {
-					const float cap = busCoolingDown_[b] ? kDriveZoneThreshold : 1.0f;
-					busVolume_[b] = std::clamp(cmd.floatValue, 0.0f, cap);
+					// DJ always keeps 100% manual fader control (weapon-only overheat)
+					busVolume_[b] = std::clamp(cmd.floatValue, 0.0f, 1.0f);
 				}
 				break;
 			}
@@ -311,59 +325,54 @@ namespace audio {
 			case DjCommandType::NudgeActiveBusVolume: {
 				const uint8_t b = activeBus_;
 				if (busUnlocked_[b]) {
-					const float cap = busCoolingDown_[b] ? kDriveZoneThreshold : 1.0f;
-					busVolume_[b] = std::clamp(busVolume_[b] + cmd.floatValue, 0.0f, cap);
+					// DJ always keeps 100% manual fader control (weapon-only overheat)
+					busVolume_[b] = std::clamp(busVolume_[b] + cmd.floatValue, 0.0f, 1.0f);
 				}
 				break;
 			}
 
-			case DjCommandType::SetLiveFilterHeld:
-				liveFilterHeld_ = cmd.flag;
-				edmSynth_.SetLiveFilterHeld(liveFilterHeld_);
-				break;
-
-			case DjCommandType::ToggleActiveBusMutator:
+			case DjCommandType::ToggleActiveBusFilter:
 				if (busUnlocked_[activeBus_]) {
-					busLoopLocked_[activeBus_] = false;
-					busAltActive_[activeBus_] = !busAltActive_[activeBus_];
-					const uint8_t beatInBar = static_cast<uint8_t>(std::clamp(static_cast<int>(barBeatCursor_), 0, 3));
-					const uint8_t slot8 = static_cast<uint8_t>(((currentAbsBar_ & 1u) * 4u) + beatInBar);
-					beatHistory_[activeBus_][slot8] = busAltActive_[activeBus_];
+					busFilterLatched_[activeBus_] = !busFilterLatched_[activeBus_];
+					edmSynth_.SetBusFilterLatched(busFilterLatched_);
 				}
 				break;
 
-			case DjCommandType::ToggleActiveBusLoopLock:
+			case DjCommandType::SetActiveBusPerfPadHeld:
 				if (busUnlocked_[activeBus_]) {
-					if (busLoopLocked_[activeBus_]) {
-						busLoopLocked_[activeBus_] = false;
-					} else {
-						const auto& hist = beatHistory_[activeBus_];
-						bool hasVariation = false;
-						for (size_t s = 1u; s < kLoopSlotsPerBus; ++s) {
-							if (hist[s] != hist[0]) {
-								hasVariation = true;
-								break;
-							}
-						}
-						if (hasVariation) {
-							lockedPattern_[activeBus_] = hist;
-						} else {
-							const bool base = busAltActive_[activeBus_];
-							lockedPattern_[activeBus_] = {
-								base, base, !base, !base,
-								base, base, !base, !base
-							};
-						}
-						busLoopLocked_[activeBus_] = true;
-						const uint8_t beatInBar = static_cast<uint8_t>(std::clamp(static_cast<int>(barBeatCursor_), 0, 3));
-						const uint8_t slot8 = static_cast<uint8_t>(((currentAbsBar_ & 1u) * 4u) + beatInBar);
-						busAltActive_[activeBus_] = lockedPattern_[activeBus_][slot8];
+					busPerfPadHeld_[activeBus_] = cmd.flag;
+					if (busLoopState_[activeBus_] != BusLoopState::Playing) {
+						busAltActive_[activeBus_] = cmd.flag;
+					}
+					if (busLoopState_[activeBus_] == BusLoopState::Recording && cmd.flag) {
+						const uint8_t recIdx = std::min<uint8_t>(busLoopRecStep_[activeBus_], static_cast<uint8_t>(kLoopStepsPerBus - 1u));
+						recordedPerfSteps_[activeBus_][recIdx] = true;
 					}
 				}
 				break;
 
-			case DjCommandType::ArmQuantizedFill:
+			case DjCommandType::PressActiveBusLooper:
+				if (busUnlocked_[activeBus_]) {
+					if (busLoopState_[activeBus_] == BusLoopState::Idle) {
+						busLoopState_[activeBus_] = BusLoopState::WaitingForBar;
+						busLoopRecordStartBar_[activeBus_] = currentAbsBar_ + 2u;
+						recordedPerfSteps_[activeBus_].fill(false);
+						busLoopRecStep_[activeBus_] = 0u;
+						busLoopPlayStep_[activeBus_] = 0u;
+					} else {
+						// Cancel / clear loop cleanly back to Idle
+						busLoopState_[activeBus_] = BusLoopState::Idle;
+						recordedPerfSteps_[activeBus_].fill(false);
+						busLoopRecStep_[activeBus_] = 0u;
+						busLoopPlayStep_[activeBus_] = 0u;
+						busAltActive_[activeBus_] = busPerfPadHeld_[activeBus_];
+					}
+				}
+				break;
+
+			case DjCommandType::ArmQuantizedFillForActiveBus:
 				fillArmed_ = true;
+				fillTargetBus_ = activeBus_;
 				break;
 
 			case DjCommandType::NotifyMidBossDefeated:
@@ -460,20 +469,45 @@ namespace audio {
 		edmSynth_.SetBreakdownState(isBreakdown, breakdownMergeActive_, breakdownSubPhase_, breakdownProgress01_);
 	}
 
-	void DjAudioEngine::OnQuarterBeatBoundary(uint8_t slot8) noexcept {
-		const uint8_t slot = static_cast<uint8_t>(slot8 % kLoopSlotsPerBus);
-		if (slot == lastQuarterSlot_) {
+	void DjAudioEngine::OnSixteenthStepBoundary(uint8_t stepInBar) noexcept {
+		const uint8_t step = std::min<uint8_t>(stepInBar, 15u);
+		if (step == lastSixteenthInBar_) {
 			return;
 		}
-		lastQuarterSlot_ = slot;
+		lastSixteenthInBar_ = step;
+
 		for (size_t b = 0u; b < kDjBusCount; ++b) {
 			if (!busUnlocked_[b]) {
 				continue;
 			}
-			if (busLoopLocked_[b]) {
-				busAltActive_[b] = lockedPattern_[b][slot];
-			} else {
-				beatHistory_[b][slot] = busAltActive_[b];
+			switch (busLoopState_[b]) {
+			case BusLoopState::Recording: {
+				const uint32_t barOffset = (currentAbsBar_ >= busLoopRecordStartBar_[b])
+					? (currentAbsBar_ - busLoopRecordStartBar_[b])
+					: 0u;
+				if (barOffset < 2u) {
+					const uint8_t recIdx = static_cast<uint8_t>(barOffset * 16u + step);
+					recordedPerfSteps_[b][recIdx] = busPerfPadHeld_[b];
+					busLoopRecStep_[b] = recIdx;
+				}
+				busAltActive_[b] = busPerfPadHeld_[b];
+				break;
+			}
+			case BusLoopState::Playing: {
+				const uint32_t barOffset = (currentAbsBar_ >= busLoopRecordStartBar_[b])
+					? ((currentAbsBar_ - busLoopRecordStartBar_[b]) & 1u)
+					: (currentAbsBar_ & 1u);
+				const uint8_t playIdx = static_cast<uint8_t>(barOffset * 16u + step);
+				busLoopPlayStep_[b] = playIdx;
+				busAltActive_[b] = recordedPerfSteps_[b][playIdx];
+				break;
+			}
+			case BusLoopState::Idle:
+			case BusLoopState::WaitingForBar:
+			case BusLoopState::CountIn:
+			default:
+				busAltActive_[b] = busPerfPadHeld_[b];
+				break;
 			}
 		}
 	}
@@ -485,8 +519,35 @@ namespace audio {
 		barMod_ = static_cast<uint8_t>(absoluteBar % static_cast<uint32_t>(totalBars));
 		barInPhrase_ = static_cast<uint8_t>(barMod_ % 4u);
 		breathCutTriggeredThisBar_ = false;
+		lastSixteenthInBar_ = 255u;
 
-		OnQuarterBeatBoundary(static_cast<uint8_t>((absoluteBar & 1u) * 4u));
+		// Advance Count-In Looper state transitions on exact bar downbeats
+		for (size_t b = 0u; b < kDjBusCount; ++b) {
+			switch (busLoopState_[b]) {
+			case BusLoopState::WaitingForBar:
+				busLoopState_[b] = BusLoopState::CountIn;
+				busLoopRecordStartBar_[b] = absoluteBar + 1u;
+				break;
+			case BusLoopState::CountIn:
+				busLoopState_[b] = BusLoopState::Recording;
+				busLoopRecordStartBar_[b] = absoluteBar;
+				recordedPerfSteps_[b].fill(false);
+				busLoopRecStep_[b] = 0u;
+				break;
+			case BusLoopState::Recording:
+				if (absoluteBar >= busLoopRecordStartBar_[b] + 2u) {
+					busLoopState_[b] = BusLoopState::Playing;
+					busLoopPlayStep_[b] = 0u;
+				}
+				break;
+			case BusLoopState::Idle:
+			case BusLoopState::Playing:
+			default:
+				break;
+			}
+		}
+
+		OnSixteenthStepBoundary(0u);
 
 		// Auto-unlock buses cleanly on bar downbeat when reaching their unlockBar
 		for (size_t b = 0u; b < kDjBusCount; ++b) {
@@ -525,34 +586,13 @@ namespace audio {
 			edmSynth_.SetTransitionEnvelope(1.0f, 0.0f, exitSmooth);
 		}
 
-		// Decrement active 4-bar Cool-Off counters on every bar downbeat
-		for (size_t b = 0u; b < kDjBusCount; ++b) {
-			if (busCoolingDown_[b]) {
-				if (cooldownBarsRemaining_[b] > 0u) {
-					--cooldownBarsRemaining_[b];
-				}
-				if (cooldownBarsRemaining_[b] == 0u) {
-					busCoolingDown_[b] = false;
-					busVolume_[b] = kDefaultBusVolume;
-				} else {
-					const float t = static_cast<float>(4u - cooldownBarsRemaining_[b]) / 4.0f;
-					busVolume_[b] = std::min(busVolume_[b],
-											 kDriveZoneThreshold - (kDriveZoneThreshold - kDefaultBusVolume) * t);
-				}
-			}
-		}
-
-		// Phrase boundary (Bar 0 of every 4-bar phrase): land armed Overdrive transitions + start 4-bar Cool-Off
+		// Phrase boundary (Bar 0 of every 4-bar phrase): land armed Overdrive transitions without capping DJ volume
 		bool firedBoundaryImpact = false;
 		if (barInPhrase_ == 0u && absoluteBar > 0u) {
 			bool anyTransitionLanded = fillActiveThisBar_;
 			for (size_t b = 0u; b < kDjBusCount; ++b) {
 				if (peakTransitionArmed_[b]) {
 					peakTransitionArmed_[b] = false;
-					busPeakGauge_[b] = 0.0f;
-					busCoolingDown_[b] = true;
-					cooldownBarsRemaining_[b] = 4u;
-					busVolume_[b] = std::min(busVolume_[b], kDriveZoneThreshold);
 					++grooveShiftCount_[b];
 					anyTransitionLanded = true;
 				}
@@ -564,6 +604,7 @@ namespace audio {
 			}
 			fillActiveThisBar_ = false;
 			riserTriggeredThisFill_ = false;
+			edmSynth_.SetSynthFillSweep(0.0f);
 		}
 
 		// Phase 4: Breakdown Bonus & Fallback dramatic riser/drop cues
@@ -583,18 +624,25 @@ namespace audio {
 			edmSynth_.TriggerOneShot(SampleCategory::Cymbal, 0.72f, 1u, 1.0f, 0.45f, 0.20f);
 		}
 
-		// Final bar of 4-bar phrase: activate quantized fill & riser if armed by Overdrive or Deck Slot 3
+		// Final bar of 4-bar phrase: activate track-specific quantized fill & riser if armed by Overdrive or Deck Slot 3
 		if (barInPhrase_ == 3u) {
 			bool anyArmed = fillArmed_;
-			for (size_t b = 0u; b < kDjBusCount; ++b) {
-				if (peakTransitionArmed_[b]) {
-					anyArmed = true;
+			uint8_t chosenFillBus = fillTargetBus_;
+			if (!fillArmed_) {
+				for (size_t b = 0u; b < kDjBusCount; ++b) {
+					if (peakTransitionArmed_[b]) {
+						anyArmed = true;
+						chosenFillBus = static_cast<uint8_t>(b);
+						break;
+					}
 				}
 			}
 			if (activeSectionKind_ == music::StageSectionKind::BreakdownBonus && barMod_ == 39u) {
 				fillActiveThisBar_ = true;
+				activeFillBus_ = 1u;
 			} else if (anyArmed) {
 				fillActiveThisBar_ = true;
+				activeFillBus_ = chosenFillBus;
 				fillArmed_ = false;
 				if (!riserTriggeredThisFill_) {
 					riserTriggeredThisFill_ = true;
@@ -606,6 +654,7 @@ namespace audio {
 		} else {
 			fillActiveThisBar_ = false;
 			riserTriggeredThisFill_ = false;
+			edmSynth_.SetSynthFillSweep(0.0f);
 		}
 	}
 
@@ -615,15 +664,17 @@ namespace audio {
 				continue;
 			}
 
-			if (busCoolingDown_[b]) {
-				busVolume_[b] = std::min(busVolume_[b], kDriveZoneThreshold);
-				const float target = kDefaultBusVolume;
-				busVolume_[b] += (target - busVolume_[b]) * std::min(1.0f, barsElapsed * 0.65f);
-				continue;
-			}
-
-			if (peakTransitionArmed_[b]) {
-				busPeakGauge_[b] = 1.0f;
+			if (busWeaponOverheated_[b]) {
+				// Weapon-only overheat: audio stays 100% under DJ manual fader control;
+				// heat drains smoothly over ~2 bars ONLY while volume <= 65%.
+				if (busVolume_[b] <= kOverheatCoolThreshold + 1e-5f) {
+					busPeakGauge_[b] = std::max(0.0f, busPeakGauge_[b] - barsElapsed / kOverheatCoolBars);
+					if (busPeakGauge_[b] <= 0.0f) {
+						busPeakGauge_[b] = 0.0f;
+						busWeaponOverheated_[b] = false;
+						peakTransitionArmed_[b] = false;
+					}
+				}
 				continue;
 			}
 
@@ -633,16 +684,20 @@ namespace audio {
 				const float ratePerBar = 0.165f + 0.065f * std::clamp(driveNorm, 0.0f, 1.0f);
 				busPeakGauge_[b] = std::min(1.0f, busPeakGauge_[b] + barsElapsed * ratePerBar);
 				if (busPeakGauge_[b] >= 1.0f) {
+					busPeakGauge_[b] = 1.0f;
+					busWeaponOverheated_[b] = true;
 					peakTransitionArmed_[b] = true;
 					// If already inside bar 3 of phrase before beat 2, trigger riser right away
 					if (barInPhrase_ == 3u && !riserTriggeredThisFill_ && barBeatCursor_ < 2.0) {
 						fillActiveThisBar_ = true;
+						activeFillBus_ = static_cast<uint8_t>(b);
 						riserTriggeredThisFill_ = true;
 						edmSynth_.TriggerOneShot(SampleCategory::Riser, 0.85f, 3u, 1.0f, 0.45f, 0.25f);
 					}
 				}
 			} else if (busPeakGauge_[b] > 0.0f) {
-				busPeakGauge_[b] = std::max(0.0f, busPeakGauge_[b] - barsElapsed * 0.05f);
+				const float drainRate = (busVolume_[b] <= kOverheatCoolThreshold + 1e-5f) ? 0.25f : 0.05f;
+				busPeakGauge_[b] = std::max(0.0f, busPeakGauge_[b] - barsElapsed * drainRate);
 			}
 		}
 	}
@@ -922,10 +977,10 @@ namespace audio {
 							continue;
 						}
 						const int shifted = std::clamp(static_cast<int>(n.midiNote) + octaveShift3, 48, 96);
-						const float vel = (static_cast<float>(n.velocity) / 127.0f) * 0.92f;
-						const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * 0.85);
-						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(shifted), vel, gateSec, true, false, false);
-						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(std::min(96, shifted + 7)), vel * 0.75f, gateSec, true, false, false);
+						const float vel = (static_cast<float>(n.velocity) / 127.0f) * 0.85f;
+						const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * 0.80);
+						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(shifted), vel, gateSec, true, true, false);
+						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(std::min(96, shifted + 7)), vel * 0.65f, gateSec, true, true, false);
 						++busHitCounter_[3];
 					}
 				}
@@ -937,32 +992,58 @@ namespace audio {
 										activeContour_->kind == music::TransitionContourKind::PreBreakdownTaper);
 		const float taperBeat = preBreakdownTaper ? activeContour_->densityTaperStartBeat : 4.0f;
 
-		// Bus 0: Kick & Rumble
+		// Bus 0: Kick & Rumble (2: Rolling Sub momentary layer, 3: Industrial kick-stutter + snare build)
 		if (busAllowed(0u)) {
-			const music::BarPattern& pat = blueprint_.kickRumblePattern.bars[barInPhrase_];
-			for (uint8_t i = 0u; i < pat.count && i < 32u; ++i) {
-				const music::ScoredNote& n = pat.events[i];
-				if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
-					continue;
+			if (fillActiveThisBar_ && barInPhrase_ == 3u && activeFillBus_ == 0u && !preBreakdownTaper) {
+				static constexpr std::array<float, 11> kKickStutterBeats = {
+					0.0f, 1.0f, 1.5f, 2.0f, 2.25f, 2.5f, 2.75f, 3.0f, 3.25f, 3.5f, 3.75f
+				};
+				static constexpr std::array<float, 11> kKickStutterVels = {
+					1.05f, 1.05f, 0.92f, 0.98f, 0.78f, 0.98f, 0.80f, 1.02f, 0.86f, 1.04f, 0.92f
+				};
+				for (size_t k = 0u; k < kKickStutterBeats.size(); ++k) {
+					if (inWindow(kKickStutterBeats[k])) {
+						edmSynth_.TriggerOneShot(SampleCategory::Kick, kKickStutterVels[k], 0u,
+												 0.96f + 0.015f * static_cast<float>(k), 0.0f, 0.0f);
+						++busHitCounter_[0];
+					}
 				}
-				if (preBreakdownTaper && n.startBeat >= 2.75f) {
-					continue;
+				static constexpr std::array<float, 6> kKickFillSnares = { 2.0f, 2.5f, 3.0f, 3.25f, 3.5f, 3.75f };
+				static constexpr std::array<float, 6> kKickFillSnareVels = { 0.56f, 0.64f, 0.74f, 0.82f, 0.90f, 0.98f };
+				const uint8_t snareBus = busUnlocked_[1] ? 1u : 0u;
+				for (size_t s = 0u; s < kKickFillSnares.size(); ++s) {
+					if (inWindow(kKickFillSnares[s])) {
+						edmSynth_.TriggerOneShot(SampleCategory::Snare, kKickFillSnareVels[s], snareBus,
+												 0.96f + 0.03f * static_cast<float>(s), 0.24f, 0.14f);
+					}
 				}
-				if (n.accent) {
-					const float vel = std::min(1.1f, (static_cast<float>(n.velocity) / 127.0f) * grooveAccentShift0);
-					edmSynth_.TriggerOneShot(SampleCategory::Kick, vel, 0u, 1.0f, 0.0f, 0.0f);
-					++busHitCounter_[0];
-				} else if (busAltActive_[0]) {
-					// RumbleSub alt mode adds subtle low ghost thump on off-steps
-					const float vel = (static_cast<float>(n.velocity) / 127.0f) * 0.36f;
-					edmSynth_.TriggerOneShot(SampleCategory::Kick, vel, 0u, 0.78f, 0.0f, 0.0f);
-					++busHitCounter_[0];
+			} else {
+				const music::BarPattern& pat = blueprint_.kickRumblePattern.bars[barInPhrase_];
+				for (uint8_t i = 0u; i < pat.count && i < 32u; ++i) {
+					const music::ScoredNote& n = pat.events[i];
+					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+						continue;
+					}
+					if (preBreakdownTaper && n.startBeat >= 2.75f) {
+						continue;
+					}
+					if (n.accent) {
+						const float vel = std::min(1.1f, (static_cast<float>(n.velocity) / 127.0f) * grooveAccentShift0);
+						edmSynth_.TriggerOneShot(SampleCategory::Kick, vel, 0u, 1.0f, 0.0f, 0.0f);
+						++busHitCounter_[0];
+					} else if (busAltActive_[0]) {
+						// Rolling Sub performance layer alternating cleanly with 4-on-floor kick
+						const float vel = std::min(0.62f, (static_cast<float>(n.velocity) / 127.0f) * 0.68f);
+						edmSynth_.TriggerOneShot(SampleCategory::Kick, vel, 0u, 0.78f, 0.0f, 0.0f);
+						++busHitCounter_[0];
+					}
 				}
 			}
 		}
 
-		// Bus 1: Hats & Perc (+ backbeat Clap & Fill snare rolls)
+		// Bus 1: Hats & Perc (2: Open-Hat Lift + Offbeat 16th Ride/Shaker Accent, 3: 32nd-note hi-hat + clap snare-rush)
 		if (busAllowed(1u)) {
+			const bool isBus1Fill = (fillActiveThisBar_ && barInPhrase_ == 3u && activeFillBus_ == 1u && !preBreakdownTaper);
 			const music::FourBarPhrase& phrase = busAltActive_[1]
 				? blueprint_.hatsPercAltPattern
 				: blueprint_.hatsPercPattern;
@@ -975,12 +1056,21 @@ namespace audio {
 				if (preBreakdownTaper && n.startBeat >= taperBeat) {
 					continue;
 				}
+				if (isBus1Fill && n.startBeat >= 2.0f) {
+					continue;
+				}
 				const float vel = std::min(1.1f, (static_cast<float>(n.velocity) / 127.0f) * grooveAccentShift1);
 				if (n.accent) {
-					if (busAltActive_[1] && n.midiNote < 78u) {
-						edmSynth_.TriggerOneShot(SampleCategory::Perc, vel * 0.85f, 1u, 1.0f, 0.14f, 0.08f);
-					} else {
-						edmSynth_.TriggerOneShot(SampleCategory::HatOpen, vel * 0.78f, 1u, 1.0f, 0.16f, 0.04f);
+					const float openPitch = busAltActive_[1] ? 1.04f : 1.0f;
+					const float openVel = busAltActive_[1] ? vel * 0.86f : vel * 0.78f;
+					edmSynth_.TriggerOneShot(SampleCategory::HatOpen, openVel, 1u, openPitch,
+											 busAltActive_[1] ? 0.22f : 0.16f,
+											 busAltActive_[1] ? 0.12f : 0.04f);
+				} else if (busAltActive_[1]) {
+					// Clean crisp offbeat 16th ride/shaker accent (zero harsh perc clank)
+					edmSynth_.TriggerOneShot(SampleCategory::HatClosed, vel * 0.64f, 1u, 1.14f, 0.10f, 0.08f);
+					if (n.velocity >= 76u) {
+						edmSynth_.TriggerOneShot(SampleCategory::Cymbal, vel * 0.22f, 1u, 1.28f, 0.16f, 0.10f);
 					}
 				} else {
 					edmSynth_.TriggerOneShot(SampleCategory::HatClosed, vel * 0.72f, 1u, 1.0f, 0.06f, 0.0f);
@@ -988,11 +1078,11 @@ namespace audio {
 				++busHitCounter_[1];
 			}
 
-			// Warehouse Clap on Beats 2 and 4 (1.0f and 3.0f) when out of Intro/Outro or alt active
+			// Warehouse Clap on Beats 2 and 4 (1.0f and 3.0f) when out of Intro/Outro or perf pad active
 			const bool enableClap = (activeSectionKind_ != music::StageSectionKind::Intro &&
 									 activeSectionKind_ != music::StageSectionKind::Outro) ||
 									busAltActive_[1];
-			if (enableClap) {
+			if (enableClap && !isBus1Fill) {
 				if (inWindow(1.0f) || (!preBreakdownTaper && inWindow(3.0f))) {
 					edmSynth_.TriggerOneShot(SampleCategory::Clap, 0.82f, 1u, 1.0f, 0.34f, 0.22f);
 					++busHitCounter_[1];
@@ -1010,46 +1100,81 @@ namespace audio {
 						++busHitCounter_[1];
 					}
 				}
-			} else if (fillActiveThisBar_ && barInPhrase_ == 3u) {
-				// Quantized Bar-4 transition fill snare/perc roll on Bus 1
-				const music::BarPattern& fill = blueprint_.bar4TransitionFill;
-				for (uint8_t i = 0u; i < fill.count && i < 32u; ++i) {
-					const music::ScoredNote& n = fill.events[i];
-					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+			} else if (isBus1Fill) {
+				// Bus 1 Track Fill: Tight accelerating 32nd-note hi-hat + clap snare-rush turnaround
+				for (uint8_t s = 0u; s < 16u; ++s) {
+					const float beat = 2.0f + static_cast<float>(s) * 0.125f;
+					if (!inWindow(beat)) {
 						continue;
 					}
-					const float vel = (static_cast<float>(n.velocity) / 127.0f) * 0.88f;
-					edmSynth_.TriggerOneShot(SampleCategory::Snare, vel, 1u, 0.96f + 0.02f * static_cast<float>(i % 4u), 0.28f, 0.18f);
+					const float frac = static_cast<float>(s) / 15.0f;
+					edmSynth_.TriggerOneShot(SampleCategory::HatClosed, 0.52f + 0.36f * frac, 1u,
+											 1.02f + 0.18f * frac, 0.16f, 0.10f);
+					if ((s % 2u) == 0u || s >= 10u) {
+						edmSynth_.TriggerOneShot(SampleCategory::Snare, 0.48f + 0.44f * frac, 1u,
+												 0.98f + 0.12f * frac, 0.26f, 0.16f);
+					}
+					if (s == 0u || s == 8u || s == 12u || s == 14u) {
+						edmSynth_.TriggerOneShot(SampleCategory::Clap, 0.72f + 0.24f * frac, 1u, 1.04f, 0.38f, 0.24f);
+					}
 					++busHitCounter_[1];
 				}
 			}
 		}
 
-		// Bus 2: Acid / Rolling Sub Bass
+		// Bus 2: Acid / Rolling Sub Bass (2: Octave-Jump / Acid Slide Accent bursts, 3: Deep resonant bass pitch-dive & sub-drop)
 		if (busAllowed(2u)) {
-			const bool acidMode = busAltActive_[2];
-			const music::FourBarPhrase& phrase = acidMode
-				? blueprint_.bassAcidAltPattern
-				: blueprint_.bassMainPattern;
-			const music::BarPattern& pat = phrase.bars[barInPhrase_];
-			for (uint8_t i = 0u; i < pat.count && i < 32u; ++i) {
-				const music::ScoredNote& n = pat.events[i];
-				if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
-					continue;
+			const bool isBus2Fill = (fillActiveThisBar_ && barInPhrase_ == 3u && activeFillBus_ == 2u && !preBreakdownTaper);
+			if (isBus2Fill) {
+				const music::BarPattern& basePat = blueprint_.bassMainPattern.bars[barInPhrase_];
+				const uint8_t baseRoot = (basePat.count > 0u) ? basePat.events[0].midiNote : 38u;
+				const uint8_t highRoot = static_cast<uint8_t>(std::clamp(static_cast<int>(baseRoot) + 12, 36, 72));
+				const uint8_t subRoot = static_cast<uint8_t>(std::clamp(static_cast<int>(baseRoot) - 12, 24, 48));
+
+				for (uint8_t s = 0u; s < 4u; ++s) {
+					const float beat = static_cast<float>(s) * 0.5f;
+					if (inWindow(beat)) {
+						edmSynth_.TriggerBassNote(highRoot, 0.92f, static_cast<float>(0.40 * secPerBeat), true, s > 0u, true);
+						++busHitCounter_[2];
+					}
 				}
-				if (preBreakdownTaper && n.startBeat >= taperBeat) {
-					continue;
+				if (inWindow(2.0f)) {
+					edmSynth_.TriggerBassPitchDive(highRoot, subRoot, 1.06f, static_cast<float>(1.65 * secPerBeat));
+					++busHitCounter_[2];
 				}
-				const int shifted = std::clamp(static_cast<int>(n.midiNote) + (acidMode ? octaveShift2 : 0), 24, 72);
-				const float vel = static_cast<float>(n.velocity) / 127.0f;
-				const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * 0.88);
-				edmSynth_.TriggerBassNote(static_cast<uint8_t>(shifted), vel, gateSec, n.accent, n.slide, acidMode);
-				++busHitCounter_[2];
+				if (inWindow(3.5f)) {
+					edmSynth_.TriggerBassNote(subRoot, 1.08f, static_cast<float>(0.48 * secPerBeat), true, false, true);
+					++busHitCounter_[2];
+				}
+			} else {
+				const bool perfPad = busAltActive_[2];
+				const bool acidTone = perfPad || busFilterLatched_[2];
+				const music::FourBarPhrase& phrase = perfPad
+					? blueprint_.bassAcidAltPattern
+					: blueprint_.bassMainPattern;
+				const music::BarPattern& pat = phrase.bars[barInPhrase_];
+				for (uint8_t i = 0u; i < pat.count && i < 32u; ++i) {
+					const music::ScoredNote& n = pat.events[i];
+					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+						continue;
+					}
+					if (preBreakdownTaper && n.startBeat >= taperBeat) {
+						continue;
+					}
+					const int octJump = perfPad ? ((n.accent || n.slide) ? 12 : 0) : 0;
+					const int shifted = std::clamp(static_cast<int>(n.midiNote) + octJump + (perfPad ? octaveShift2 : 0), 24, 76);
+					const float vel = std::min(1.12f, (static_cast<float>(n.velocity) / 127.0f) * (perfPad ? 1.06f : 1.0f));
+					const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * 0.88);
+					const bool doSlide = perfPad ? (n.slide || ((i & 1u) != 0u)) : n.slide;
+					edmSynth_.TriggerBassNote(static_cast<uint8_t>(shifted), vel, gateSec, n.accent || perfPad, doSlide, acidTone);
+					++busHitCounter_[2];
+				}
 			}
 		}
 
-		// Bus 3: Warehouse Synth (Stabs / Saw Arp / Breakdown Pad)
+		// Bus 3: Warehouse Synth (Base: Warm Hypnotic Filtered Pluck/Arp, 2: Octave-up Dark Warehouse Chord Accent / Arp Lift, 3: Ascending resonant arp climax cascade)
 		if (busAllowed(3u)) {
+			const bool isBus3Fill = (fillActiveThisBar_ && barInPhrase_ == 3u && activeFillBus_ == 3u && !preBreakdownTaper);
 			if (preBreakdownTaper) {
 				if (activeContour_->cadenceChord.count > 0u && inWindow(2.0f)) {
 					const float gateSec = static_cast<float>(2.4 * secPerBeat);
@@ -1080,22 +1205,31 @@ namespace audio {
 				}
 			}
 
-			if (fillActiveThisBar_ && barInPhrase_ == 3u) {
-				const music::BarPattern& fill = blueprint_.bar4TransitionFill;
-				for (uint8_t i = 0u; i < fill.count && i < 32u; ++i) {
-					const music::ScoredNote& n = fill.events[i];
-					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
+			if (isBus3Fill) {
+				const music::Chord& ch = blueprint_.mainProgression[barInPhrase_];
+				const uint8_t chordSize = std::max<uint8_t>(1u, ch.count);
+				for (uint8_t step = 0u; step < 16u; ++step) {
+					const float beat = static_cast<float>(step) * 0.25f;
+					if (!inWindow(beat)) {
 						continue;
 					}
-					const int shifted = std::clamp(static_cast<int>(n.midiNote) + octaveShift3, 48, 96);
-					const float vel = static_cast<float>(n.velocity) / 127.0f;
-					const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * 0.82);
-					edmSynth_.TriggerSynthNote(static_cast<uint8_t>(shifted), vel, gateSec, n.accent, true, false);
+					const float frac = static_cast<float>(step) / 15.0f;
+					edmSynth_.SetSynthFillSweep(frac);
+					const uint8_t baseNote = ch.notes[step % chordSize];
+					const int climbSemitones = (step / chordSize) * 12;
+					const int shifted = std::clamp(static_cast<int>(baseNote) + climbSemitones, 52, 96);
+					const float vel = 0.68f + 0.40f * frac;
+					const float gateSec = static_cast<float>(0.22 * secPerBeat);
+					edmSynth_.TriggerSynthNote(static_cast<uint8_t>(shifted), vel, gateSec, step >= 8u, true, false);
+					if (step >= 12u) {
+						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(std::min(96, shifted + 7)), vel * 0.72f, gateSec, true, true, false);
+					}
 					++busHitCounter_[3];
 				}
 			} else if (!isBreakdown || busAltActive_[3]) {
-				const bool isArp = busAltActive_[3];
-				const music::FourBarPhrase& phrase = isArp
+				edmSynth_.SetSynthFillSweep(0.0f);
+				const bool perfLift = busAltActive_[3];
+				const music::FourBarPhrase& phrase = perfLift
 					? blueprint_.leadArpAltPattern
 					: blueprint_.leadStabPattern;
 				const music::BarPattern& pat = phrase.bars[barInPhrase_];
@@ -1104,13 +1238,15 @@ namespace audio {
 					if (n.isRest || n.velocity == 0u || !inWindow(n.startBeat)) {
 						continue;
 					}
-					const int shifted = std::clamp(static_cast<int>(n.midiNote) + octaveShift3, 48, 96);
+					const int liftSemis = perfLift ? (n.accent ? 12 : 0) : 0;
+					const int shifted = std::clamp(static_cast<int>(n.midiNote) + liftSemis + octaveShift3, 48, 96);
 					const float vel = (static_cast<float>(n.velocity) / 127.0f) * (isBreakdown ? 0.65f : 1.0f);
-					const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * (isArp ? 0.72 : 0.85));
-					edmSynth_.TriggerSynthNote(static_cast<uint8_t>(shifted), vel, gateSec, n.accent, isArp, false);
-					if (!isArp && n.accent) {
-						// Warehouse chord stab fifth layering
-						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(std::min(96, shifted + 7)), vel * 0.72f, gateSec, true, false, false);
+					const float gateSec = static_cast<float>(static_cast<double>(n.durationBeats) * secPerBeat * (perfLift ? 0.72 : 0.78));
+					// Base track uses warm hypnotic filtered arp/pluck (isArp=true, isPad=false)
+					edmSynth_.TriggerSynthNote(static_cast<uint8_t>(shifted), vel, gateSec, n.accent, true, false);
+					if (perfLift && n.accent) {
+						// Punchy dark warehouse chord accent burst
+						edmSynth_.TriggerSynthNote(static_cast<uint8_t>(std::min(96, shifted + 7)), vel * 0.72f, gateSec, true, true, false);
 					}
 					++busHitCounter_[3];
 				}
@@ -1161,9 +1297,8 @@ namespace audio {
 				}
 				const double prevBeat = barBeatCursor_;
 				const double nextBeat = std::min(beatsPerBar, prevBeat + static_cast<double>(sliceFrames) * beatsPerFrame);
-				const uint8_t beatInBar = static_cast<uint8_t>(std::clamp(static_cast<int>(prevBeat), 0, 3));
-				const uint8_t slot8 = static_cast<uint8_t>(((currentAbsBar_ & 1u) * 4u) + beatInBar);
-				OnQuarterBeatBoundary(slot8);
+				const uint8_t stepInBar = static_cast<uint8_t>(std::clamp(static_cast<int>(prevBeat * 4.0 + 1e-6), 0, 15));
+				OnSixteenthStepBoundary(stepInBar);
 
 				TriggerEventsInBeatWindow(static_cast<float>(prevBeat), static_cast<float>(nextBeat), prevBeat <= 1e-6);
 				barBeatCursor_ = nextBeat;
@@ -1172,7 +1307,8 @@ namespace audio {
 				UpdatePeakAndCooldown(barsElapsed);
 				UpdateBreakdownSubPhase();
 
-				edmSynth_.SetBusStates(busVolume_, busUnlocked_, busCoolingDown_, busAltActive_, activeBus_);
+				edmSynth_.SetBusFilterLatched(busFilterLatched_);
+				edmSynth_.SetBusStates(busVolume_, busUnlocked_, busWeaponOverheated_, busAltActive_, activeBus_);
 				edmSynth_.ProcessStereo(sliceOut, sliceFrames);
 			};
 
@@ -1263,7 +1399,13 @@ namespace audio {
 		t.beatPhase = static_cast<float>(clock_.BeatPhase());
 		t.sixteenthPhase = static_cast<float>(clock_.SixteenthPhase());
 
+		const double beatsPerBar = std::max(1.0,
+			static_cast<double>(blueprint_.meter.numerator) *
+			(4.0 / static_cast<double>(blueprint_.meter.denominator)));
+
 		t.currentBar = static_cast<uint32_t>(barMod_);
+		t.absoluteBar = currentAbsBar_;
+		t.barProgress01 = std::clamp(static_cast<float>(barBeatCursor_ / beatsPerBar), 0.0f, 1.0f);
 		t.barInPhrase = barInPhrase_;
 		t.totalBars = blueprint_.totalBars;
 		t.bpm = blueprint_.bpm;
@@ -1272,8 +1414,9 @@ namespace audio {
 		t.breakdownSubPhase = breakdownSubPhase_;
 		t.breakdownProgress01 = breakdownProgress01_;
 		t.breakdownMergeActive = breakdownMergeActive_;
-		t.liveFilterActive = edmSynth_.LiveFilterActive();
+		t.liveFilterActive = busFilterLatched_[activeBus_];
 		t.fillArmed = fillArmed_ || fillActiveThisBar_;
+		t.fillTargetBus = fillActiveThisBar_ ? activeFillBus_ : fillTargetBus_;
 		t.midBossDefeated = midBossDefeated_;
 		t.playing = playing_;
 		t.activeBus = activeBus_;
@@ -1281,12 +1424,33 @@ namespace audio {
 		t.keyRoot = static_cast<uint8_t>(blueprint_.key.root);
 		t.keyScale = static_cast<uint8_t>(blueprint_.key.scale);
 
+		const BusLoopState activeLState = busLoopState_[activeBus_];
+		t.activeLoopCountInBeat = (activeLState == BusLoopState::CountIn)
+			? static_cast<uint8_t>(std::clamp(static_cast<int>(barBeatCursor_) + 1, 1, 4))
+			: 0u;
+		if (activeLState == BusLoopState::Recording) {
+			const float barOff = static_cast<float>(
+				(currentAbsBar_ >= busLoopRecordStartBar_[activeBus_])
+					? (currentAbsBar_ - busLoopRecordStartBar_[activeBus_])
+					: 0u);
+			t.activeLoopRecProgress01 = std::clamp((barOff + t.barProgress01) * 0.5f, 0.0f, 1.0f);
+		} else {
+			t.activeLoopRecProgress01 = 0.0f;
+		}
+		t.activeLoopRecordStartBar = busLoopRecordStartBar_[activeBus_];
+		t.activeLoopRecordEndBar = busLoopRecordStartBar_[activeBus_] + 2u;
+
 		t.busVolume = busVolume_;
 		t.busPeakGauge = busPeakGauge_;
 		t.busUnlocked = busUnlocked_;
-		t.busCoolingDown = busCoolingDown_;
+		t.busCoolingDown = busWeaponOverheated_;
+		t.busWeaponOverheated = busWeaponOverheated_;
+		t.busFilterLatched = busFilterLatched_;
 		t.busAltActive = busAltActive_;
-		t.busLoopLocked = busLoopLocked_;
+		t.busLoopState = busLoopState_;
+		for (size_t b = 0u; b < kDjBusCount; ++b) {
+			t.busLoopLocked[b] = (busLoopState_[b] == BusLoopState::Playing);
+		}
 		t.busHitCounter = busHitCounter_;
 		t.waveform = orderedWave;
 		t.spectrum = smoothedSpectrum_;

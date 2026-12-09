@@ -43,7 +43,7 @@ namespace game {
 		uint8_t selectedBus_ = 0u;
 		uint32_t currentSeed_ = 1u;
 		bool playing_ = true;
-		bool filterKeyHeld_ = false;
+		bool perfPadHeld_ = false;
 
 		std::array<size_t, audio::kDjBusCount> busCatCursor_{ 0u, 0u, 0u, 0u };
 		std::array<uint32_t, audio::kDjBusCount> prevHitCounts_{ 0u, 0u, 0u, 0u };

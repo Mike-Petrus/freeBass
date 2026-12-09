@@ -48,6 +48,9 @@ namespace audio {
 								   float smoothSeconds) noexcept;
 		void FadeOutRisers(float fadeSeconds = 0.06f) noexcept;
 		void SetLiveFilterHeld(bool held) noexcept;
+		void SetBusFilterLatched(const std::array<bool, kBusCount>& latched) noexcept;
+		void TriggerBassPitchDive(uint8_t startMidi, uint8_t endMidi, float velocity01, float durationSec) noexcept;
+		void SetSynthFillSweep(float sweep01) noexcept;
 
 		// Triggers a drum or FX one-shot (falls back to native DSP if SampleCategory is empty).
 		void TriggerOneShot(SampleCategory cat,
@@ -127,6 +130,7 @@ namespace audio {
 			bool accent = false;
 			float currentFreqHz = 55.0f;
 			float targetFreqHz = 55.0f;
+			float glideTimeSec = 0.022f;
 			double subPhase = 0.0;
 			double bassPhase = 0.0;
 			float ampEnv = 0.0f;
@@ -142,6 +146,7 @@ namespace audio {
 				accent = false;
 				currentFreqHz = 55.0f;
 				targetFreqHz = 55.0f;
+				glideTimeSec = 0.022f;
 				subPhase = 0.0;
 				bassPhase = 0.0;
 				ampEnv = 0.0f;
@@ -208,10 +213,14 @@ namespace audio {
 		std::array<bool, kBusCount> busUnlocked_{ true, false, false, false };
 		std::array<bool, kBusCount> busCoolingDown_{ false, false, false, false };
 		std::array<bool, kBusCount> busAltActive_{ false, false, false, false };
+		std::array<bool, kBusCount> busFilterLatched_{ false, false, false, false };
+		std::array<float, kBusCount> busFilterSmooth_{ 0.0f, 0.0f, 0.0f, 0.0f };
 		std::array<float, kBusCount> smoothedBusGain_{ 0.65f, 0.0f, 0.0f, 0.0f };
 		std::array<float, kBusCount> smoothedBusDrive_{ 0.0f, 0.0f, 0.0f, 0.0f };
 		float bus0AltSmooth_ = 0.0f;
 		float bus2AcidSmooth_ = 0.0f;
+		float fxLfoPhase_ = 0.0f;
+		float synthFillSweep_ = 0.0f;
 		uint8_t activeBus_ = 0u;
 
 		bool isBreakdown_ = false;
@@ -256,8 +265,13 @@ namespace audio {
 		SvfFilter bus3MudEqL_{};
 		SvfFilter bus3MudEqR_{};
 
-		// Warehouse kick rumble LPF
+		// Warehouse kick rumble LPF & per-bus latched FX filters
 		SvfFilter rumbleLpf_{};
+		SvfFilter bus0LatchedLpf_{};
+		SvfFilter bus1FxBpL_{};
+		SvfFilter bus1FxBpR_{};
+		SvfFilter bus3FxL_{};
+		SvfFilter bus3FxR_{};
 
 		// Master resonant DJ HPF (Deck Slot 1)
 		SvfFilter masterDjHpfL_{};

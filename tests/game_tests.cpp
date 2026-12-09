@@ -1895,21 +1895,22 @@ namespace {
 		CHECK(stage->ActivePulseRingCount() == 0u);
 		CHECK(stage->ActiveProjectileCount() == 0u);
 
-		// 3. Raising busVolume measurably increases ship glow, weapon damage, and AoE radius
+		// 3. Raising Bus 0 volume scales ship glow & defensive AoE radius (0 offensive damage);
+		//    Raising Bus 1-3 volume scales damage & spawns projectiles.
 		tel.busVolume[0] = 0.35f;
 		tel.busHitCounter[0] = 2u;
 		stage->Update(0.016f, input, tel, *vfx);
 		CHECK(stage->ActivePulseRingCount() == 1u);
 		CHECK(stage->LastSpawnedWeapon() == game::DjWeaponKind::AoEPulseRing);
+		CHECK(Near(stage->LastSpawnedDamage(), 0.0f));
 		const float lowEmissive = stage->LastShipEmissive();
-		const float lowDmg = stage->LastSpawnedDamage();
 		const float lowAoE = stage->LastSpawnedAoERadius();
 
 		tel.busVolume[0] = 0.90f;
 		tel.busHitCounter[0] = 3u;
 		stage->Update(0.016f, input, tel, *vfx);
 		CHECK(stage->LastShipEmissive() > lowEmissive);
-		CHECK(stage->LastSpawnedDamage() > lowDmg);
+		CHECK(Near(stage->LastSpawnedDamage(), 0.0f));
 		CHECK(stage->LastSpawnedAoERadius() > lowAoE);
 
 		// 4. Verify Buses 1, 2, 3 spawn RapidPinpointStream, PiercingBassBeam, WaveformZigZag
@@ -2114,7 +2115,7 @@ namespace {
 		CHECK(reachedTopCorridor);
 		CHECK(stage->ActiveBossAttackCount() == 0u);
 		CHECK(stage->Score() >= scoreBefore + game::kDjShockwaveCrushScore);
-		CHECK(stage->Boss().hp < bossHpBefore);
+		CHECK(Near(stage->Boss().hp, bossHpBefore));
 	}
 
 	void TestPhase4FullScreenVisualizerMergeAnd2DBonusFlight(int& failures) {
@@ -2252,7 +2253,7 @@ namespace {
 	}
 
 	void TestPhase5KickRebalanceAndInteractiveBreakdown(int& failures) {
-		// 1. Rebalanced Bus 0 Kick Shockwave width & Rolling Sub damage / projectile-crush scaling
+		// 1. Rebalanced Bus 0 Kick Shockwave width & Rolling Sub defensive projectile-crush scaling
 		{
 			const float maxDriveHalfW = game::ComputeAoERadius(1.0f, false);
 			const float totalWidth = maxDriveHalfW * 2.0f;
@@ -2260,8 +2261,7 @@ namespace {
 			CHECK(maxDriveHalfW < game::kArenaHalfW * 0.5f);
 
 			const float kickDmg = game::ComputeWeaponDamage(game::DjWeaponKind::AoEPulseRing, 0.85f, false, false);
-			const float rollingSubDmg = game::ComputeWeaponDamage(game::DjWeaponKind::AoEPulseRing, 0.85f, true, false);
-			CHECK(Near(rollingSubDmg, kickDmg * 0.60f, 1e-3f));
+			CHECK(Near(kickDmg, 0.0f));
 
 			auto djAudio = std::make_unique<audio::DjAudioEngine>();
 			djAudio->InitOffline(1u, false);
@@ -2276,8 +2276,8 @@ namespace {
 			tel.busVolume = { 1.0f, 0.65f, 0.65f, 0.65f };
 			tel.activeBus = 0u;
 
-			// Centered kick wave at x = 0 must NOT hit a far-flank enemy at x = 4.6
-			CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::SwarmCluster, 4.6f, 0.0f, 5.0f));
+			// Defensive-only kick wave at x = 0 must NOT damage even a centered enemy
+			CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::SwarmCluster, 0.0f, 0.0f, 2.0f));
 			tel.busHitCounter[0] = 1u;
 			game::InputState input{};
 			stage->Update(0.016f, input, tel, *vfx);
@@ -2301,7 +2301,7 @@ namespace {
 			CHECK(stage->ActiveBossAttackCount() == 1u);
 		}
 
-		// 2. Massive 4-tier orb flood, dynamic 2D ship rotation, visualizer ripples, and Bar 40 reset
+		// 2. Massive 4-tier orb flood, continuous Breakdown ship spin, subtle water-drop ripples, and Bar 40 orb clear
 		{
 			auto djAudio = std::make_unique<audio::DjAudioEngine>();
 			djAudio->InitOffline(3u, false);
@@ -2339,13 +2339,10 @@ namespace {
 			CHECK(stage->ActiveBonusOrbCountByKind(game::DjBonusOrbKind::HyperStar) >= 1u);
 			CHECK(stage->ActiveBonusOrbCountByKind(game::DjBonusOrbKind::NovaCore) >= 1u);
 
-			// Fly diagonally right-up -> ShipHeadingAngle rotates cleanly into movement vector
-			game::InputState flyDiag{};
-			flyDiag.railMoveX = 1.0f;
-			flyDiag.bonusMoveY = 1.0f;
-			for (int i = 0; i < 36; ++i) {
+			// Even while stationary (idle), ShipHeadingAngle rotates continuously during HeavyDrop!
+			for (int i = 0; i < 16; ++i) {
 				vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
-				stage->Update(0.03f, flyDiag, tel, *vfx);
+				stage->Update(0.03f, idle, tel, *vfx);
 			}
 			CHECK(std::abs(stage->ShipHeadingAngle()) > 0.35f);
 
@@ -2362,16 +2359,19 @@ namespace {
 			CHECK(vfx->ActiveVisualizerRippleCount() > 0u);
 			CHECK(stage->Score() > 0);
 
-			// Render full-screen interactive visualizer + ripples + rotated ship safely
+			// Render full-screen interactive visualizer + water-drop refraction + spinning ship safely
 			vfx->BeginFrame(fb, db, 0.84f);
 			vfx->RenderBackdrop(fb, game::ToVisualTelemetry(tel), 0.0f, 0.0f);
 			stage->Render(fb, db, *vfx, tel, 2.0f);
 
-			// Return to PeakDrop at Bar 40 -> ship heading smoothly resets upright (0.0f)
+			// Return to PeakDrop at Bar 40 -> orbs clear instantly on frame 1, ship heading resets upright
 			tel.currentBar = 40u;
 			tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::PeakDrop);
 			tel.breakdownSubPhase = audio::BreakdownSubPhase::None;
 			tel.breakdownMergeActive = false;
+			vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
+			stage->Update(0.03f, idle, tel, *vfx);
+			CHECK(stage->ActiveBonusOrbCount() == 0u);
 			for (int i = 0; i < 45; ++i) {
 				vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
 				stage->Update(0.03f, idle, tel, *vfx);
@@ -2379,7 +2379,7 @@ namespace {
 			CHECK(!stage->IsBonusFlightActive());
 			CHECK(Near(stage->ShipHeadingAngle(), 0.0f, 0.05f));
 
-			// 3. Input loopLockPressed propagates to DjAudioEngine cleanly
+			// 3. Input loopLockPressed propagates to DjAudioEngine Count-In Looper (WaitingForBar)
 			djAudio->UnlockAllBuses();
 			djAudio->SetActiveBus(stage->ActiveBus());
 			djAudio->RenderChunk(std::array<float, 512>{}.data(), 256u);
@@ -2388,8 +2388,78 @@ namespace {
 			stage->Update(0.016f, lockInput, tel, *vfx);
 			std::array<float, 512> pcm{};
 			djAudio->RenderChunk(pcm.data(), 256u);
-			CHECK(djAudio->ReadTelemetry().busLoopLocked[stage->ActiveBus()]);
+			CHECK(djAudio->ReadTelemetry().busLoopState[stage->ActiveBus()] == audio::BusLoopState::WaitingForBar);
 		}
+	}
+
+	void TestPhase6ADefensiveKickOverheatAndBreakdownPolish(int& failures) {
+		auto djAudio = std::make_unique<audio::DjAudioEngine>();
+		djAudio->InitOffline(12u, false);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+		stage->Reset(*vfx);
+
+		Framebuffer fb(1280, 720);
+		Depthbuffer db(1280, 720);
+
+		// 1. Boss stem vulnerability excludes Bus 0 (Kick) across all Boss bars
+		const std::array<bool, audio::kDjBusCount> allUnlocked{ true, true, true, true };
+		for (uint32_t bar = 24u; bar < 32u; ++bar) {
+			const uint8_t vuln = game::ComputeBossVulnerableBus(bar, 24u, allUnlocked);
+			CHECK(vuln >= 1u && vuln <= 3u);
+		}
+		for (uint32_t bar = 48u; bar < 56u; ++bar) {
+			const uint8_t vuln = game::ComputeBossVulnerableBus(bar, 48u, allUnlocked);
+			CHECK(vuln >= 1u && vuln <= 3u);
+		}
+
+		// 2. Projectile-focused Kick-only Intro (Bars 0-7): spawns OrbBolt projectiles, ZERO enemy hulls
+		audio::DjTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.totalBars = 64u;
+		tel.busUnlocked = { true, false, false, false };
+		tel.busVolume = { 0.85f, 0.0f, 0.0f, 0.0f };
+		tel.activeBus = 0u;
+		tel.currentBar = 0u;
+		tel.absoluteBar = 0u;
+		tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::Intro);
+
+		game::InputState idle{};
+		stage->Update(0.016f, idle, tel, *vfx);
+		tel.currentBar = 1u;
+		tel.absoluteBar = 1u;
+		stage->Update(0.016f, idle, tel, *vfx);
+		CHECK(stage->ActiveEnemyCount() == 0u);
+		CHECK(stage->ActiveBossAttackCount() >= 3u);
+
+		// 3. Weapon-Only Overheat lockout: stops weapon firing while overheated, resumes when cleared
+		tel.busUnlocked = allUnlocked;
+		tel.busVolume = { 0.85f, 0.90f, 0.85f, 0.85f };
+		tel.activeBus = 1u;
+		tel.currentBar = 12u;
+		tel.absoluteBar = 12u;
+		stage->Update(0.016f, idle, tel, *vfx);
+		CHECK(stage->ActiveBus() == 1u);
+
+		tel.busWeaponOverheated[1] = true;
+		const size_t projBeforeOverheat = stage->ActiveProjectileCount();
+		tel.busHitCounter[1] = 1u;
+		stage->Update(0.016f, idle, tel, *vfx);
+		CHECK(stage->ActiveProjectileCount() == projBeforeOverheat);
+
+		tel.busWeaponOverheated[1] = false;
+		tel.busHitCounter[1] = 2u;
+		stage->Update(0.016f, idle, tel, *vfx);
+		CHECK(stage->ActiveProjectileCount() > projBeforeOverheat);
+
+		// 4. Scrolling bar lines + red recording band render cleanly
+		tel.busLoopState[1] = audio::BusLoopState::Recording;
+		tel.activeLoopRecordStartBar = 12u;
+		tel.activeLoopRecordEndBar = 14u;
+		tel.barProgress01 = 0.5f;
+		vfx->BeginFrame(fb, db, 0.84f);
+		vfx->RenderBackdrop(fb, game::ToVisualTelemetry(tel), 0.0f, 0.0f);
+		stage->Render(fb, db, *vfx, tel, 1.0f);
 	}
 
 } // namespace
@@ -2431,6 +2501,7 @@ int main() {
 	TestPhase4FullScreenVisualizerMergeAnd2DBonusFlight(failures);
 	TestPhase4BossDurabilityRebalance(failures);
 	TestPhase5KickRebalanceAndInteractiveBreakdown(failures);
+	TestPhase6ADefensiveKickOverheatAndBreakdownPolish(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

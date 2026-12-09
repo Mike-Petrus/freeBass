@@ -56,10 +56,10 @@ namespace game {
 
 		const char* BusMutatorLabel(uint8_t busIdx, bool altActive) noexcept {
 			switch (busIdx) {
-			case 0u: return altActive ? "MODE: RUMBLE SUB+" : "MODE: 909 KICK";
-			case 1u: return altActive ? "MODE: IND PERC" : "MODE: 909 HATS";
-			case 2u: return altActive ? "MODE: ACID 303" : "MODE: ROLLING SUB";
-			case 3u: return altActive ? "MODE: 16TH SAW ARP" : "MODE: STABS";
+			case 0u: return altActive ? "PAD: ROLLING SUB" : "MODE: 909 KICK";
+			case 1u: return altActive ? "PAD: OPEN HAT LIFT" : "MODE: 909 HATS";
+			case 2u: return altActive ? "PAD: ACID SLIDE" : "MODE: ROLLING SUB";
+			case 3u: return altActive ? "PAD: CHORD LIFT" : "MODE: HYPNOTIC ARP";
 			default: return "MODE: DEFAULT";
 			}
 		}
@@ -173,17 +173,19 @@ namespace game {
 				selectedBus_ = static_cast<uint8_t>((selectedBus_ + 1u) % 4u);
 				audio_.SetActiveBus(selectedBus_);
 			} else if (event.gbutton.button == SDL_GAMEPAD_BUTTON_WEST) {
-				audio_.ToggleActiveBusMutator();
-			} else if (event.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) {
-				audio_.ArmQuantizedFill();
+				audio_.ToggleActiveBusFilter();
+			} else if (event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) {
+				audio_.ArmQuantizedFillForActiveBus();
+			} else if (event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) {
+				audio_.PressActiveBusLooper();
 			}
 			return;
 		}
 
 		if (event.type == SDL_EVENT_KEY_UP) {
-			if (event.key.key == SDLK_1) {
-				filterKeyHeld_ = false;
-				audio_.SetLiveFilterHeld(false);
+			if (event.key.key == SDLK_2) {
+				perfPadHeld_ = false;
+				audio_.SetActiveBusPerfPadHeld(false);
 			}
 			return;
 		}
@@ -212,20 +214,27 @@ namespace game {
 
 		case SDLK_1:
 			if (!isRepeat) {
-				filterKeyHeld_ = true;
-				audio_.SetLiveFilterHeld(true);
+				audio_.ToggleActiveBusFilter();
 			}
 			break;
 
 		case SDLK_2:
 			if (!isRepeat) {
-				audio_.ToggleActiveBusMutator();
+				perfPadHeld_ = true;
+				audio_.SetActiveBusPerfPadHeld(true);
 			}
 			break;
 
 		case SDLK_3:
 			if (!isRepeat) {
-				audio_.ArmQuantizedFill();
+				audio_.ArmQuantizedFillForActiveBus();
+			}
+			break;
+
+		case SDLK_SPACE:
+		case SDLK_4:
+			if (!isRepeat) {
+				audio_.PressActiveBusLooper();
 			}
 			break;
 
@@ -303,10 +312,12 @@ namespace game {
 			if (l2 > 0.15f) {
 				volDelta -= l2 * 0.70f * dt;
 			}
-			const bool padFilterHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_SOUTH);
-			if (padFilterHeld != filterKeyHeld_) {
-				filterKeyHeld_ = padFilterHeld;
-				audio_.SetLiveFilterHeld(padFilterHeld);
+			const bool key2Held = (keyState != nullptr) && keyState[SDL_SCANCODE_2];
+			const bool padNorthHeld = SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_NORTH);
+			const bool nextPerfHeld = key2Held || padNorthHeld;
+			if (nextPerfHeld != perfPadHeld_) {
+				perfPadHeld_ = nextPerfHeld;
+				audio_.SetActiveBusPerfPadHeld(perfPadHeld_);
 			}
 		}
 
@@ -395,9 +406,9 @@ namespace game {
 			DrawRectOutline2D(fb, px, py, pw, 18, active ? activeCol : 0x2B4058FFu);
 			DrawPixelText(fb, px + 8, py + 5, label, 1, active ? 0xFFFFFFFFu : 0x6A829EFFu, false);
 		};
-		drawPill(w - 436, 62, 130, "[1] LIVE FILTER", t.liveFilterActive, 0xFFAE38FFu);
-		drawPill(w - 298, 62, 130, "[2] MUTATOR", t.busAltActive[selectedBus_], 0x38FF9CFFu);
-		drawPill(w - 160, 62, 124, "[3] BAR4 FILL", t.fillArmed, 0xFF42D0FFu);
+		drawPill(w - 436, 62, 130, "[1] BUS FX LATCH", t.busFilterLatched[selectedBus_], 0xFFAE38FFu);
+		drawPill(w - 298, 62, 130, "[2] PERF PAD", t.busAltActive[selectedBus_], 0x38FF9CFFu);
+		drawPill(w - 160, 62, 124, "[3] TRACK FILL", t.fillArmed, 0xFF42D0FFu);
 
 		// Spectrum & Waveform Row (y: 100..250)
 		const int specX = 24;
@@ -461,7 +472,7 @@ namespace game {
 			const int by = deckTop;
 			const bool isSelected = (b == selectedBus_);
 			const bool unlocked = t.busUnlocked[b];
-			const bool cooling = t.busCoolingDown[b];
+			const bool overheated = t.busWeaponOverheated[b];
 			const float vol = std::clamp(t.busVolume[b], 0.0f, 1.0f);
 			const float peak = std::clamp(t.busPeakGauge[b], 0.0f, 1.0f);
 			const uint32_t busCol = kBusColors[b];
@@ -483,18 +494,20 @@ namespace game {
 				DrawPixelText(fb, bx + busW - 54, by + 12, "[ACTIVE]", 1, 0xFFFFFFFFu, false);
 			}
 
-			// Mutator / Lock Status
+			// Mutator / Filter / Overheat / Lock Status
 			const uint8_t unlockBar = audio_.CurrentBlueprint().mixer.buses[b].unlockBar;
 			char statusBuf[48]{};
 			if (!unlocked) {
 				std::snprintf(statusBuf, sizeof(statusBuf), "LOCKED (BAR %u)", static_cast<unsigned>(unlockBar + 1u));
-			} else if (cooling) {
-				std::snprintf(statusBuf, sizeof(statusBuf), "COOL-OFF (CAPPED 75%%)");
+			} else if (overheated) {
+				std::snprintf(statusBuf, sizeof(statusBuf), "OVERHEAT (COOL <=65%%)");
 			} else {
-				std::snprintf(statusBuf, sizeof(statusBuf), "%s", BusMutatorLabel(b, t.busAltActive[b]));
+				std::snprintf(statusBuf, sizeof(statusBuf), "%s%s",
+							  BusMutatorLabel(b, t.busAltActive[b]),
+							  t.busFilterLatched[b] ? " +FX" : "");
 			}
 			const uint32_t statusCol = !unlocked ? 0x5E6E82FFu
-				: (cooling ? 0xFFAE38FFu : (t.busAltActive[b] ? 0x38FF9CFFu : 0xA8C8E0FFu));
+				: (overheated ? 0xFFAE38FFu : (t.busAltActive[b] ? 0x38FF9CFFu : 0xA8C8E0FFu));
 			DrawPixelText(fb, bx + 12, by + 28, statusBuf, 1, statusCol, false);
 
 			// Beat Hit Flash LED + Hit Counter
@@ -531,7 +544,7 @@ namespace game {
 
 			if (unlocked && vol > 0.0f) {
 				const int fillH = static_cast<int>(vol * static_cast<float>(meterH - 2));
-				const uint32_t faderCol = (vol >= 0.75f && !cooling)
+				const uint32_t faderCol = (vol >= 0.75f && !overheated)
 					? LerpColor(busCol, 0xFFFFFFFFu, 0.35f)
 					: busCol;
 				FillRectAdditive2D(fb, faderX + 2, meterBottom - 1 - fillH, faderW - 4, fillH, faderCol);
@@ -549,7 +562,7 @@ namespace game {
 			DrawRectOutline2D(fb, peakX, meterTop, peakW, meterH, 0x263A54FFu);
 			if (unlocked && peak > 0.0f) {
 				const int pFillH = static_cast<int>(peak * static_cast<float>(meterH - 2));
-				const uint32_t pCol = cooling ? 0xFFAE38FFu : 0xFF42D0FFu;
+				const uint32_t pCol = overheated ? 0xFFAE38FFu : 0xFF42D0FFu;
 				FillRectAdditive2D(fb, peakX + 2, meterBottom - 1 - pFillH, peakW - 4, pFillH, pCol);
 			}
 			DrawPixelText(fb, peakX - 2, meterBottom + 8, "PEAK", 1, 0xFF42D0FFu, false);
@@ -576,7 +589,7 @@ namespace game {
 		DrawPixelText(fb,
 					  26,
 					  h - 42,
-					  "Q/E:BUS  W/S:VOL  1:FILTER(HOLD)  2:MUTATE  3:FILL  B:BOSS  U:UNLOCK  N:SEED  [/]:SAMPLE  TAB:CAT  P:PAUSE  F1:MODE",
+					  "Q/E:BUS  W/S:VOL  1:FX(LATCH)  2:PERF(HOLD)  3:FILL  SPC:LOOP  B:BOSS  U:UNLOCK  N:SEED  [/]:SAMPLE  P:PAUSE  F1:MODE",
 					  1,
 					  0x84B4D8FFu,
 					  false);

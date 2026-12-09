@@ -132,11 +132,11 @@ namespace music {
 			return phrase;
 		}
 
-		FourBarPhrase BuildHatsPercPhrase(Key key, bool industrialAlt, uint32_t& rng) noexcept {
+		FourBarPhrase BuildHatsPercPhrase(Key key, bool altPerfLayer, uint32_t& rng) noexcept {
 			FourBarPhrase phrase{};
 			const uint8_t hatPitch = ClampScaleAndLane(key, DegreeToMidi(key, 4, 5), RegisterLane::Lead);
 			const uint8_t openPitch = ClampScaleAndLane(key, DegreeToMidi(key, 0, 5), RegisterLane::Lead);
-			const uint8_t percPitch = ClampScaleAndLane(key, DegreeToMidi(key, 1, 4), RegisterLane::Lead);
+			const uint8_t ridePitch = ClampScaleAndLane(key, DegreeToMidi(key, 2, 5), RegisterLane::Lead);
 			const uint8_t grooveStyle = static_cast<uint8_t>(NextRng(rng) % 3u);
 
 			for (uint8_t barIdx = 0u; barIdx < 4u; ++barIdx) {
@@ -147,12 +147,12 @@ namespace music {
 				for (uint8_t step = 0u; step < 16u; ++step) {
 					const float beat = static_cast<float>(step) * 0.25f;
 					const bool isOffEighth = ((step % 4u) == 2u);
-					const bool isBeat = ((step % 4u) == 0u);
+					const bool isOddSixteenth = ((step % 2u) == 1u);
 
 					if (isOffEighth) {
 						bar.AddEvent(ScoredNote{
 							openPitch,
-							industrialAlt ? uint8_t{ 114u } : uint8_t{ 106u },
+							altPerfLayer ? uint8_t{ 112u } : uint8_t{ 104u },
 							beat,
 							0.25f,
 							NoteDivision::Sixteenth,
@@ -161,20 +161,23 @@ namespace music {
 							true,
 							false
 						});
-					} else if (industrialAlt) {
-						const bool hit = ((step % 2u) == 1u) || (barIdx == 3u && step >= 12u) ||
-										 (grooveStyle == 1u && isBeat && step >= 8u);
-						if (hit) {
-							const bool usePerc = (step == 3u || step == 11u || step == 15u);
+					} else if (altPerfLayer) {
+						// Clean club-authentic Open-Hat Lift + Crisp Offbeat 16th Ride/Shaker Accent (zero harsh perc)
+						const bool rideAccent = isOddSixteenth || (barIdx == 3u && step >= 12u && step != 14u);
+						if (rideAccent) {
+							const bool useRide = (step == 3u || step == 7u || step == 11u || step == 15u);
+							const uint8_t vel = useRide
+								? static_cast<uint8_t>(76u + (NextRng(rng) % 16u))
+								: static_cast<uint8_t>(64u + (NextRng(rng) % 14u));
 							bar.AddEvent(ScoredNote{
-								usePerc ? percPitch : hatPitch,
-								static_cast<uint8_t>(78u + (NextRng(rng) % 28u)),
+								useRide ? ridePitch : hatPitch,
+								vel,
 								beat,
 								0.25f,
 								NoteDivision::Sixteenth,
 								RhythmModifier::Normal,
 								false,
-								usePerc,
+								false,
 								false
 							});
 						}
@@ -274,6 +277,65 @@ namespace music {
 							false
 						});
 					}
+				}
+			}
+
+			EnforcePhraseScaleAndLane(key, phrase);
+			return phrase;
+		}
+
+		FourBarPhrase BuildHypnoticBaseArpPhrase(Key key,
+												 const std::array<Chord, 4>& prog,
+												 uint32_t& rng) noexcept {
+			FourBarPhrase phrase{};
+			const std::array<ArpMode, 3> modes = { ArpMode::Up, ArpMode::UpDown, ArpMode::Down };
+			const ArpMode mode = modes[NextRng(rng) % modes.size()];
+			const uint32_t arpSeed = NextRng(rng);
+			const uint8_t grooveVariant = static_cast<uint8_t>(NextRng(rng) % 3u);
+
+			// Clean hypnotic dark-techno rhythmic pluck/arp groove (~8-9 active notes per bar, 32-36 total)
+			for (uint8_t barIdx = 0u; barIdx < 4u; ++barIdx) {
+				BarPattern& bar = phrase.bars[barIdx];
+				bar.meter = TimeSignature{ 4u, 4u };
+				bar.lane = RegisterLane::Chords;
+
+				const Chord chord = FitChordToLane(prog[barIdx], RegisterLane::Chords);
+				Arpeggiator arp(chord, mode, 1u, arpSeed + static_cast<uint32_t>(barIdx));
+
+				for (uint8_t step = 0u; step < 16u; ++step) {
+					bool active = false;
+					if (grooveVariant == 0u) {
+						// Rolling dotted-8th + 8th hypnotic pulse
+						active = (step == 0u || step == 3u || step == 6u || step == 8u ||
+								  step == 10u || step == 12u || step == 14u || (barIdx == 3u && step == 15u));
+					} else if (grooveVariant == 1u) {
+						// Offbeat dark techno pluck weave
+						active = (step == 0u || step == 2u || step == 5u || step == 6u ||
+								  step == 8u || step == 11u || step == 14u || (barIdx >= 2u && step == 13u));
+					} else {
+						// Driving 8th-note foundation with tasteful 16th pickup
+						active = ((step % 2u) == 0u && step != 4u) || step == 3u || (barIdx == 3u && step == 11u);
+					}
+					if (!active) {
+						continue;
+					}
+
+					const float beat = static_cast<float>(step) * 0.25f;
+					const uint8_t rawNote = arp.NextNote();
+					const uint8_t pitch = ClampScaleAndLane(key, rawNote, RegisterLane::Chords);
+					const bool isAccent = (step == 0u || step == 6u || step == 12u);
+
+					bar.AddEvent(ScoredNote{
+						pitch,
+						isAccent ? uint8_t{ 106u } : uint8_t{ 82u },
+						beat,
+						0.25f,
+						NoteDivision::Sixteenth,
+						RhythmModifier::Normal,
+						false,
+						isAccent,
+						false
+					});
 				}
 			}
 
@@ -577,15 +639,8 @@ namespace music {
 		bp.bassMainPattern = BuildBassPhrase(bp.key, bp.mainProgression, false, rng);
 		bp.bassAcidAltPattern = BuildBassPhrase(bp.key, bp.mainProgression, true, rng);
 
-		// Sparse Warehouse Stabs in Chords lane vs Dense 16th Saw Arp in Lead lane
-		bp.leadStabPattern = ComposeCallAndResponsePhrase(
-			bp.key,
-			bp.mainProgression,
-			RegisterLane::Chords,
-			NextRng(rng),
-			0.45f);
-		EnforcePhraseScaleAndLane(bp.key, bp.leadStabPattern);
-
+		// Hypnotic filtered rhythmic Arpeggiator / Pluck base track in Chords lane vs Octave-up Arp Lift in Lead lane
+		bp.leadStabPattern = BuildHypnoticBaseArpPhrase(bp.key, bp.mainProgression, rng);
 		bp.leadArpAltPattern = BuildLeadArpPhrase(bp.key, bp.mainProgression, rng);
 
 		bp.bar4TransitionFill = BuildBar4TransitionFill(bp.key, bp.mainProgression[3], rng);

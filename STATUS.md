@@ -1,11 +1,12 @@
-# Project Status (v2.0 Clean Reboot — Phase 5 Complete)
+# Project Status (v2.0 Clean Reboot — Phase 6A Complete)
 
 ## v2.0 Clean Reboot Roadmap
 - **Phase 1 (Complete):** Universal C++20 Music Theory Core (`timing_theory`, `harmony_theory`, `motif_composer`), decoupled **Ship-as-Mixer 4-Bus Contract** (`stage_blueprint`), **World 1 / Stage 1 Dark Techno** 64-bar macro blueprint (`dark_techno_stage`, 132 BPM, 4/4, `Intro -> GrooveBuild -> MidBoss -> BreakdownBonus/BreakdownFallback -> PeakDrop -> ApexBoss -> Outro`), and the drop-in `.wav` sample directory structure (`assets/samples/`, `FREEBASS_SAMPLES_DIR`).
 - **Phase 2 (Complete):** Role-based `.wav` sample bank & single-cycle wavetable loader (`sample_bank`), dedicated allocation-free EDM synthesizer & studio FX core (`edm_synth` with Freeverb stereo reverb, dotted-8th ping-pong delay, kick sidechain ducking, warehouse kick rumble, anti-mud EQ, dynamic spotlight mixing, and resonant master DJ HPF), 4-Bus Ship-as-Mixer real-time engine with Overdrive Peak transitions & 4-bar Cool-Off (`dj_audio_engine`, `dj_telemetry`), and the interactive Dark Techno Audition Scene (`dj_audition_scene`, `--audition`).
 - **Phase 3 (Complete):** Playable Ship-as-Mixer Dark Techno Stage (`dj_stage_rules`, `dj_stage_game`, `dj_stage_scene`, `--dj` default) — locked 1D horizontal rail inside the 3:4 corridor flanked by mirrored `WingVisualizer` wings, 4 ship forms with `0.16s` barrel-roll morphing, volume-linked glow & Overdrive sparks, 4 beat-synced auto-firing stem weapons, 3 untimed deck modifiers (`LiveFilter`, `Mutator`, `QuantizedFill`), 3-shield fail state with zero penalty for missed enemies, 3 channel-matched enemy archetypes, and Mid-Boss / Apex Boss encounters with non-punitive Breakdown Fallback.
-- **Phase 4 (Complete):** 2-Bar `TensionRiser` (kick strip, stereo reverb bloom, riser sweep, accelerating 909 snare/clap roll + 1-beat breath) into 6-Bar `HeavyDrop` (`BreakdownBonus` half-time/industrial warehouse drop, plus Bars 38–39 `TensionRiser` in `BreakdownFallback`), zero-allocation full-screen `WingVisualizer` merge & unlocked 2D bonus flight with `GoldPrism` (`3x`) / `HyperStar` (`6x`) constellations, reworked Bus 0 traveling seismic shockwave arc (damaging Bosses & crushing incoming `OrbBolt` projectiles), shorter/rounder bright neon-green Bus 2 bass plasma orbs, clean high-glow solid 3D Blinn-Phong ship silhouettes with rail glow strips, and `~2.85x` rebalanced Boss durability (`132` / `204` HP).
-- **Phase 5 (Complete):** Music-theory `TransitionContour` grammar (`PreBreakdownTaper` at Bar 31, Phrygian `bII`/Dominant `TensionCadenceBreath` with 2-beat breath pocket & smooth riser fade-out at Bar 33/39, and `PostBreakdownBridge` resolution turnaround at Bar 39 -> Bar 40), sample-rate-invariant exponential audio smoothing (~280ms–1.1s across seams) + mix de-noising (`6.5 kHz` reverb return LPF, `180–350 Hz` mud carve, `-2.5 dB` Bus 0/2 cross-carve, trimmed saturation & limiter glue), per-bus retroactive 2-bar A/B Loop Locking (`Space` / `4` / DualSense `Cross`) across all 4 tracks with `LOOP` HUD badges, narrower skill-aimed Bus 0 Kick shockwaves (`~1.8–3.2` span) & `0.60x` Rolling Sub balance, and an interactive Breakdown Bonus round featuring 4 orb tiers (`PulseOrb` `1x`, `GoldPrism` `3x`, `HyperStar` `6x`, `NovaCore` `10x`) in a 256-slot fixed pool, dynamic 2D ship heading rotation & banking, and live `WingVisualizer` flight wakes + expanding chromatic ripples.
+- **Phase 4 (Complete):** 2-Bar `TensionRiser` (kick strip, stereo reverb bloom, riser sweep, accelerating 909 snare/clap roll + 1-beat breath) into 6-Bar `HeavyDrop` (`BreakdownBonus` half-time/industrial warehouse drop, plus Bars 38–39 `TensionRiser` in `BreakdownFallback`), zero-allocation full-screen `WingVisualizer` merge & unlocked 2D bonus flight with `GoldPrism` (`3x`) / `HyperStar` (`6x`) constellations, reworked Bus 0 traveling seismic shockwave arc (crushing incoming `OrbBolt` projectiles), shorter/rounder bright neon-green Bus 2 bass plasma orbs, clean high-glow solid 3D Blinn-Phong ship silhouettes with rail glow strips, and `~2.85x` rebalanced Boss durability (`132` / `204` HP).
+- **Phase 5 (Complete):** Music-theory `TransitionContour` grammar (`PreBreakdownTaper`, Phrygian `bII`/Dominant `TensionCadenceBreath`, `PostBreakdownBridge`), sample-rate-invariant exponential audio smoothing + mix de-noising, interactive Breakdown Bonus round with 4 orb tiers (`PulseOrb` `1x`, `GoldPrism` `3x`, `HyperStar` `6x`, `NovaCore` `10x`) in a 256-slot pool, and `WingVisualizer` flight wakes + ripples.
+- **Phase 6A (Complete):** Swapped `1`/`2` ergonomics (`1`/West = per-bus latching filter/FX toggle `busFilterLatched`, `2`/North = momentary hold/tap performance pad, `3`/East = track-specific Bar-4 fill), track-specific `1/2/3` audio overhaul across all 4 buses (including clean club Open-Hat Lift + 16th Ride/Shaker Accent on Bus 1 and a new warm hypnotic filtered rhythmic Pluck/Arp base track on Bus 3), scrolling horizontal bar grid with 4-beat count-in 2-bar `BusLoopState` looper (`Idle -> WaitingForBar -> CountIn -> Recording -> Playing`) & crimson recording zone highlight, defensive-only Kick shockwave parry (`0` enemy/boss damage, projectile-focused Intro Bars `0–7`, Boss vulnerability exclusively across Buses `1..3`), Weapon-Only Overheat (`busWeaponOverheated`, DJ retains 100% manual fader control; cool to `<= 65%` over `~2` bars to restore weapon), and Breakdown polish (continual ship spin during `HeavyDrop`, subtle damped-sine water-drop UV refraction `<= 0.12` tint, and instant bonus orb clear on Bar `40` `PeakDrop`).
 
 ## CMake Targets & Module Boundaries
 - `music_core` (`STATIC` library) — Pure C++20 (`cxx_std_20`, extensions off). Zero dependencies on SDL3, `third_party/`, `renderer/`, `scene/`, or `math/`.
@@ -41,33 +42,34 @@
 - **Untouched Core:** `external/`, `math/`, `renderer/`, `scene/`, `src/music_core/`
 
 ## Controls & Hotkeys
-- **v2.0 Phase 3, 4 & 5 Ship-as-Mixer Dark Techno Stage (`--dj`, default):**
+- **v2.0 Phase 6A Ship-as-Mixer Dark Techno Stage (`--dj`, default):**
   - `A` / `D`, `Left` / `Right` (or Gamepad Left Stick X / D-Pad): Move along 1D horizontal rail (and across full screen during unlocked `BreakdownBonus` 2D flight)
   - `Q` / `E` (or `L1` / `R1`): Cycle unlocked mixer bus & trigger `0.16s` 3D barrel-roll ship flip
-  - `W` / `S`, `Up` / `Down` (or `R2` / `L2`): Raise / lower active bus volume (`0% -> 100%`; `>= 75%` enters Drive Zone); during unlocked `BreakdownBonus` `HeavyDrop` 2D flight, `W`/`S`, `Up`/`Down`, and Left Stick Y move freely up/down (`R2`/`L2` remain available for volume)
-  - `1` (Hold) or Gamepad `West` (`Square`): Live Master DJ High-Pass Filter sweep + inward lane warp + release pulse
-  - `2` (Tap) or Gamepad `North` (`Triangle`): Toggle untimed Pattern / Arp Mutator on active bus
-  - `3` (Tap) or Gamepad `East` (`Circle`): Arm quantized Bar-4 Fill (executes corridor-clearing wave on Bar 4)
-  - `Space` / `4` (Tap) or Gamepad `South` (`Cross`): Lock / unlock retroactive 2-bar A/B mutator loop on active bus (continues alternating automatically after switching buses)
+  - `W` / `S`, `Up` / `Down` (or `R2` / `L2`): Raise / lower active bus volume (`0% -> 100%`; `>= 75%` enters Drive Zone; DJ always retains 100% manual fader control; cool overheated weapon to `<= 65%` over `~2` bars); during unlocked `BreakdownBonus` `HeavyDrop` 2D flight, `W`/`S`, `Up`/`Down`, and Left Stick Y move freely up/down (`R2`/`L2` remain available for volume)
+  - `1` (Tap) or Gamepad `West` (`Square`): Toggle per-bus latching Filter/FX (`Bus 0` sub-rumble LPF, `Bus 1` band-pass + dub shimmer, `Bus 2` Acid 303 overdrive/Q, `Bus 3` wide dub-delay + filter wash)
+  - `2` (Hold / Tap) or Gamepad `North` (`Triangle`): Momentary performance pad (`Bus 0` Rolling Sub, `Bus 1` Open-Hat Lift + 16th Ride/Shaker Accent, `Bus 2` Octave-Jump/Acid Slide, `Bus 3` Dark Warehouse Chord Accent / Arp Lift)
+  - `3` (Tap) or Gamepad `East` (`Circle`): Arm track-specific quantized Bar-4 fill (`Bus 0` kick-stutter + snare build, `Bus 1` 32nd hi-hat + clap/snare rush, `Bus 2` bass pitch-dive & sub-drop, `Bus 3` ascending resonant arp climax cascade)
+  - `Space` / `4` (Tap) or Gamepad `South` (`Cross`): Arm / cancel 4-beat count-in 2-bar performance looper (`Idle -> WaitingForBar -> CountIn -> Recording -> Playing`) on active bus
   - `R`: Restart current stage seed; `N`: New seeded stage; `U`: Unlock all 4 buses immediately; `P`: Play / pause
   - `[` / `]`: Cycle loaded `.wav` sample for active bus; `Tab`: Cycle sample category; `V`: Cycle wing visualizer; `C`: Cycle palette
   - `F1`: Cycle modes (`Ship-as-Mixer Stage` -> `Dark Techno Audition` -> `v1 Visualizer Arena` -> `Demo Sandbox`)
-- **v2.0 Phase 2 Dark Techno Audition (`--audition`):**
+- **v2.0 Phase 6A Dark Techno Audition (`--audition`):**
   - `Q` / `E` (or `L1` / `R1`): Cycle active mixer bus (`0..3`)
-  - `W` / `S` or `Up` / `Down` (or `R2` / `L2`): Raise / lower active bus fader volume (`0% -> 100%`; `>= 75%` enters Drive Zone)
-  - `1` (Hold) or Gamepad `South`: Live Master DJ High-Pass Filter sweep (`~36 Hz -> 2.6 kHz`, sub-impact punch on release)
-  - `2` (Tap) or Gamepad `West`: Toggle untimed Pattern/Arp Mutator on active bus (`Rolling Sub <-> Acid 303`, `Stabs <-> 16th Saw Arp`, `909 Hats <-> Ind Perc`, `909 Kick <-> Rumble Sub+`)
-  - `3` (Tap) or Gamepad `North`: Arm quantized Bar-4 Drum Fill + Riser
+  - `W` / `S` or `Up` / `Down` (or `R2` / `L2`): Raise / lower active bus fader volume (`0% -> 100%`)
+  - `1` (Tap) or Gamepad `West` (`Square`): Toggle per-bus latching Filter/FX
+  - `2` (Hold / Tap) or Gamepad `North` (`Triangle`): Hold/tap momentary performance pad on active bus
+  - `3` (Tap) or Gamepad `East` (`Circle`): Arm track-specific Bar-4 fill
+  - `Space` / `4` (Tap) or Gamepad `South` (`Cross`): Arm / cancel 4-beat count-in 2-bar performance looper on active bus
   - `B`: Simulate Mid-Boss Defeated (arms `BreakdownBonus` visualizer merge for Bars 32–39)
   - `U`: Unlock all 4 buses immediately for instant auditioning
   - `N`: Seed and start a fresh Dark Techno stage (`seed + 1`)
   - `[` / `]`: Cycle loaded `.wav` sample variants for active bus's selected category
-  - `Tab`: Cycle sample category on active bus (`Kick`/`Riser`/`Impact`, `Snare`/`Clap`/`HatClosed`/`HatOpen`/`Perc`/`Cymbal`, `SubWavetable`/`BassWavetable`, `PadWavetable`/`LeadWavetable`)
+  - `Tab`: Cycle sample category on active bus
   - `P`: Play / pause audio
   - `F1`: Cycle modes (`v2.0 Dark Techno Mixer Audition` -> `v1 Visualizer Arena` -> `Demo Sandbox`)
   - `ESC`: Quit
 
 ## Build & Test Status
-- Configured and clean-built in Release (`MSVC x64`, `/W4`, zero warnings) across `music_core`, `music_core_tests`, `audio_engine_tests`, `game_tests`, and `freebass`.
-- `ctest --test-dir build -C Release --output-on-failure`: 3/3 test suites passing (`music_core_tests`, `audio_engine_tests`, `game_tests` including Phase 3, Phase 4 & Phase 5 suites).
-- `freebass.exe` (default `--dj` stage) smoke-tested launching cleanly.
+- Configured and built in Release (`MSVC x64`, `/W4`, zero warnings) across `music_core`, `music_core_tests`, `audio_engine_tests`, `game_tests`, and `freebass`.
+- `ctest --test-dir build -C Release --output-on-failure`: 3/3 test suites passing (`music_core_tests`, `audio_engine_tests`, `game_tests` including Phase 6A count-in looper, track-specific `1/2/3` audio, weapon-only overheat, defensive-only Kick parry, and Breakdown polish suites).
+- `freebass.exe` (`--dj`) and `freebass.exe --audition` smoke-tested launching cleanly.
