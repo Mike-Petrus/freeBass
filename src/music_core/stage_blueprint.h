@@ -16,6 +16,7 @@ namespace music {
 	inline constexpr size_t kMixerBusCount = 4;
 	inline constexpr size_t kDefaultFxDeckSlots = 3;
 	inline constexpr size_t kMaxStageSections = 8;
+	inline constexpr size_t kMaxTransitionContours = 8;
 
 	enum class MixerBusId : uint8_t {
 		Bus0 = 0,
@@ -95,6 +96,29 @@ namespace music {
 		}
 	};
 
+	enum class TransitionContourKind : uint8_t {
+		None = 0,
+		PreBreakdownTaper,
+		TensionCadenceBreath,
+		PostBreakdownBridge
+	};
+
+	struct TransitionContour {
+		uint8_t bar = 0u;
+		TransitionContourKind kind = TransitionContourKind::None;
+		bool appliesToBreakdownBonus = true;
+		bool appliesToBreakdownFallback = true;
+		float densityTaperStartBeat = 4.0f;
+		float breathStartBeat = 4.0f;
+		float breathEndBeat = 4.0f;
+		float targetGainMul = 1.0f;
+		float reverbSendBoost = 0.0f;
+		float exitSmoothSeconds = 0.45f;
+		bool triggerTurnaroundFill = false;
+		bool triggerDownbeatImpactNextBar = false;
+		Chord cadenceChord{};
+	};
+
 	struct StageBlueprint {
 		// Locked Stage DNA
 		const char* worldName = "WORLD 1: DARK TECHNO";
@@ -120,10 +144,14 @@ namespace music {
 		FourBarPhrase leadArpAltPattern{};
 		BarPattern bar4TransitionFill{};
 		BarPattern breakdownPadPattern{};
+		std::array<TransitionContour, kMaxTransitionContours> transitionContours{};
+		uint8_t transitionContourCount = 0u;
 
 		const StageSectionSpan* FindSectionAtBar(uint8_t bar,
 												 bool midBossDefeated = true) const noexcept;
 		const StageSectionSpan* FindSectionByKind(StageSectionKind kind) const noexcept;
+		const TransitionContour* FindTransitionContourAtBar(uint8_t bar,
+															  bool midBossDefeated = true) const noexcept;
 		bool IsBusUnlockedAtBar(MixerBusId bus, uint8_t bar) const noexcept;
 		bool ValidateTimelineContinuity() const noexcept;
 	};
@@ -134,6 +162,8 @@ namespace music {
 				  "StageMixerConfig must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<StageSectionSpan>,
 				  "StageSectionSpan must be trivially copyable");
+	static_assert(std::is_trivially_copyable_v<TransitionContour>,
+				  "TransitionContour must be trivially copyable");
 	static_assert(std::is_trivially_copyable_v<StageBlueprint>,
 				  "StageBlueprint must be trivially copyable");
 

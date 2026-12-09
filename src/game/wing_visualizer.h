@@ -70,6 +70,19 @@ namespace game {
 	public:
 		static constexpr int kBlockSize = 4;
 		static constexpr float kTransitionDuration = 0.80f;
+		static constexpr size_t kMaxRipples = 16;
+
+		struct VisualizerRipple {
+			float normX = 0.5f;
+			float normY = 0.5f;
+			float radius = 0.0f;
+			float maxRadius = 0.45f;
+			float strength = 1.0f;
+			float age = 0.0f;
+			float duration = 0.85f;
+			uint32_t colorRgb = 0xFFFFFFFFu;
+			bool active = false;
+		};
 
 		WingVisualizer(int screenWidth, int screenHeight, const LaneRect& initialLane);
 
@@ -82,6 +95,17 @@ namespace game {
 			mergeAmount01_ = targetMergeAmount01_ = std::clamp(amount01, 0.0f, 1.0f);
 		}
 		float MergeAmount() const noexcept { return mergeAmount01_; }
+		void SetShipInteraction(bool active,
+								float normX,
+								float normY,
+								float velX,
+								float velY,
+								float glowIntensity) noexcept;
+		void TriggerVisualizerRipple(float normX,
+									   float normY,
+									   float strength,
+									   uint32_t colorRgb) noexcept;
+		size_t ActiveRippleCount() const noexcept;
 		void TriggerTransition(WingMode nextMode) noexcept;
 		void TriggerNextNormalMode() noexcept;
 		void TriggerBreakdownMode() noexcept;
@@ -105,6 +129,15 @@ namespace game {
 			uint8_t g = 0;
 			uint8_t b = 0;
 			uint8_t a = 255;
+		};
+
+		struct ShipWakePoint {
+			float normX = 0.5f;
+			float normY = 0.5f;
+			float velX = 0.0f;
+			float velY = 0.0f;
+			float age = 0.0f;
+			bool active = false;
 		};
 
 		void RenderModeToBuffer(WingMode mode,
@@ -199,6 +232,17 @@ namespace game {
 
 		std::array<float, 32> peakHold_{};
 		std::array<float, 32> peakHoldTimers_{};
+
+		std::array<VisualizerRipple, kMaxRipples> ripples_{};
+		std::array<ShipWakePoint, 8> shipWake_{};
+		size_t shipWakeWritePos_ = 0u;
+		float shipWakeAccum_ = 0.0f;
+		bool shipActive_ = false;
+		float shipNormX_ = 0.5f;
+		float shipNormY_ = 0.5f;
+		float shipVelX_ = 0.0f;
+		float shipVelY_ = 0.0f;
+		float shipGlow_ = 0.0f;
 	};
 
 } // namespace game

@@ -153,6 +153,21 @@ namespace game {
 		void SetVisualizerMergeTarget(float target01) noexcept { wings_.SetMergeTarget(target01); }
 		void SetVisualizerMergeImmediate(float amount01) noexcept { wings_.SetMergeAmountImmediate(amount01); }
 		float VisualizerMergeAmount() const noexcept { return wings_.MergeAmount(); }
+		void SetVisualizerShipInteraction(bool active,
+										  float normX,
+										  float normY,
+										  float velX,
+										  float velY,
+										  float glowIntensity) noexcept {
+			wings_.SetShipInteraction(active, normX, normY, velX, velY, glowIntensity);
+		}
+		void TriggerVisualizerRipple(float normX,
+									   float normY,
+									   float strength,
+									   uint32_t colorRgb) noexcept {
+			wings_.TriggerVisualizerRipple(normX, normY, strength, colorRgb);
+		}
+		size_t ActiveVisualizerRippleCount() const noexcept { return wings_.ActiveRippleCount(); }
 		void TriggerBreakdownDropImpact() noexcept;
 		void TriggerBreakdownExhale() noexcept;
 

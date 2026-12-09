@@ -39,6 +39,33 @@ namespace game {
 			}
 		}
 
+		const char* LoopLockCalloutForBus(uint8_t busIdx, bool locked) noexcept {
+			if (locked) {
+				switch (busIdx) {
+				case 0u: return "KICK LOOP LOCKED";
+				case 1u: return "HATS LOOP LOCKED";
+				case 2u: return "BASS LOOP LOCKED";
+				case 3u: return "SYNTH LOOP LOCKED";
+				default: return "LOOP LOCKED";
+				}
+			}
+			switch (busIdx) {
+			case 0u: return "KICK LOOP UNLOCKED";
+			case 1u: return "HATS LOOP UNLOCKED";
+			case 2u: return "BASS LOOP UNLOCKED";
+			case 3u: return "SYNTH LOOP UNLOCKED";
+			default: return "LOOP UNLOCKED";
+			}
+		}
+
+		float WrapAnglePi(float angle) noexcept {
+			float a = std::fmod(angle + kPi, kTwoPi);
+			if (a < 0.0f) {
+				a += kTwoPi;
+			}
+			return a - kPi;
+		}
+
 	} // namespace
 
 	DjStageGame::DjStageGame(audio::DjAudioEngine& audioEngine)
@@ -72,8 +99,13 @@ namespace game {
 		shipX_ = 0.0f;
 		shipY_ = kDjRailY;
 		shipTilt_ = 0.0f;
+		shipHeadingAngle_ = 0.0f;
+		shipBankRoll_ = 0.0f;
+		shipVx_ = 0.0f;
+		shipVy_ = 0.0f;
 		bonusFlightActive_ = false;
 		midBarBonusWaveSpawned_ = false;
+		bonusBeatInBar_ = 0u;
 		prevBreakdownSubPhase_ = audio::BreakdownSubPhase::None;
 		activeBus_ = 0u;
 		prevShipBus_ = 0u;
@@ -109,6 +141,7 @@ namespace game {
 		lastSpawnedWeapon_ = DjWeaponKind::AoEPulseRing;
 		lastSpawnedDamage_ = 0.0f;
 		lastSpawnedAoERadius_ = 0.0f;
+		lastSpawnedPulseRollingSub_ = false;
 		bannerText_[0] = '\0';
 		bannerTimer_ = 0.0f;
 		calloutText_[0] = '\0';
@@ -118,6 +151,7 @@ namespace game {
 		vfx.Camera().SetShake(0.0f, 0.0f);
 		vfx.SetBreakdownState(audio::kBreakdownPhaseNone, 0.0f);
 		vfx.SetVisualizerMergeImmediate(0.0f);
+		vfx.SetVisualizerShipInteraction(false, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f);
 		vfx.SetPalette(PaletteId::CyberNeon);
 		vfx.TriggerWingMode(WingMode::SpectrumBars);
 	}
@@ -186,7 +220,9 @@ namespace game {
 									bool fullScreen,
 									float vx,
 									float vy,
-									float waveAmp) noexcept {
+									float waveAmp,
+									float waveAmpY,
+									float waveFreq) noexcept {
 		const float boundX = fullScreen ? kDjBonusHalfW : kDjRailHalfWidth;
 		for (DjBonusOrb& orb : bonusOrbs_) {
 			if (!orb.active) {
@@ -195,16 +231,19 @@ namespace game {
 				orb.x = std::clamp(x, -boundX, boundX);
 				orb.anchorX = orb.x;
 				orb.y = y;
+				orb.anchorY = y;
 				orb.vx = vx;
 				orb.vy = vy;
 				orb.waveAmp = waveAmp;
+				orb.waveAmpY = waveAmpY;
+				orb.waveFreq = waveFreq;
 				orb.phase = NextRand01() * kTwoPi;
 				orb.rotAngle = NextRand01() * kTwoPi;
 				orb.fullScreen = fullScreen;
 				switch (kind) {
-				case DjBonusOrbKind::GoldPrism:
-					orb.value = kDjBonusGoldPrismPoints;
-					orb.color = 0xFFD840FFu;
+				case DjBonusOrbKind::NovaCore:
+					orb.value = kDjBonusNovaCorePoints;
+					orb.color = 0xFFF498FFu;
 					orb.highValue = true;
 					break;
 				case DjBonusOrbKind::HyperStar:
@@ -212,10 +251,15 @@ namespace game {
 					orb.color = 0xFF54E8FFu;
 					orb.highValue = true;
 					break;
-				case DjBonusOrbKind::Standard:
+				case DjBonusOrbKind::GoldPrism:
+					orb.value = kDjBonusGoldPrismPoints;
+					orb.color = 0xFFD840FFu;
+					orb.highValue = true;
+					break;
+				case DjBonusOrbKind::PulseOrb:
 				default:
-					orb.value = kDjBonusStandardPoints;
-					orb.color = 0x48E8FFFFu;
+					orb.value = kDjBonusPulseOrbPoints;
+					orb.color = 0x38FFD4FFu;
 					orb.highValue = false;
 					break;
 				}
@@ -226,38 +270,97 @@ namespace game {
 	}
 
 	void DjStageGame::SpawnBonusConstellation(uint32_t waveIndex) noexcept {
-		const float maxW = kDjBonusHalfW * 0.86f;
-		const uint32_t pattern = waveIndex % 3u;
+		const float maxW = kDjBonusHalfW * 0.88f;
+		const uint32_t pattern = waveIndex % 4u;
+
 		if (pattern == 0u) {
-			// Sweeping curved arc of 7 Gold Prisms + 1 central Hyper Star apex
-			constexpr int kCount = 7;
-			for (int i = 0; i < kCount; ++i) {
-				const float u = static_cast<float>(i) / static_cast<float>(kCount - 1) * 2.0f - 1.0f;
+			// Spiral Galaxy Curtain: NovaCore centerpiece + 4 HyperStars + 8 GoldPrisms + 18 PulseOrbs
+			SpawnBonusOrb(0.0f, kArenaHalfH + 1.5f, DjBonusOrbKind::NovaCore, true, 0.0f, -3.1f, 0.25f, 0.15f, 2.8f);
+			constexpr int kPrisms = 8;
+			for (int i = 0; i < kPrisms; ++i) {
+				const float u = static_cast<float>(i) / static_cast<float>(kPrisms - 1) * 2.0f - 1.0f;
 				const float ox = u * maxW;
-				const float oy = kArenaHalfH + 0.6f + (1.0f - u * u) * 2.1f;
-				const DjBonusOrbKind kind = (i == 3) ? DjBonusOrbKind::HyperStar : DjBonusOrbKind::GoldPrism;
-				SpawnBonusOrb(ox, oy, kind, true, 0.0f, -3.5f, 0.35f);
+				const float oy = kArenaHalfH + 0.6f + (1.0f - u * u) * 2.4f;
+				const DjBonusOrbKind kind = (i == 1 || i == 6) ? DjBonusOrbKind::HyperStar : DjBonusOrbKind::GoldPrism;
+				SpawnBonusOrb(ox, oy, kind, true, 0.0f, -3.4f, 0.42f, 0.10f, 3.2f);
+			}
+			constexpr int kPulseCount = 18;
+			for (int i = 0; i < kPulseCount; ++i) {
+				const float frac = static_cast<float>(i) / static_cast<float>(kPulseCount - 1);
+				const float ang = frac * kTwoPi * 1.5f;
+				const float ox = std::sin(ang) * (maxW * 0.85f);
+				const float oy = kArenaHalfH + 0.4f + frac * 3.8f;
+				SpawnBonusOrb(ox, oy, DjBonusOrbKind::PulseOrb, true, std::cos(ang) * 0.35f, -3.7f, 0.48f, 0.12f, 4.0f);
 			}
 		} else if (pattern == 1u) {
-			// Dual diagonal ribbons of Gold Prisms + 2 flanking Hyper Stars
-			constexpr int kSideCount = 4;
+			// Intersecting Figure-Eight Ribbons: 20 PulseOrbs + 8 GoldPrisms + 2 HyperStars
+			constexpr int kSideCount = 5;
 			for (int i = 0; i < kSideCount; ++i) {
 				const float frac = static_cast<float>(i) / static_cast<float>(kSideCount - 1);
-				const float offset = 2.0f + frac * (maxW - 2.0f);
-				const float oy = kArenaHalfH + 0.5f + frac * 2.2f;
-				SpawnBonusOrb(-offset, oy, (i == 3) ? DjBonusOrbKind::HyperStar : DjBonusOrbKind::GoldPrism, true, 0.35f, -3.4f, 0.45f);
-				SpawnBonusOrb(offset, oy, (i == 3) ? DjBonusOrbKind::HyperStar : DjBonusOrbKind::GoldPrism, true, -0.35f, -3.4f, 0.45f);
+				const float offset = 1.6f + frac * (maxW - 1.6f);
+				const float oy = kArenaHalfH + 0.5f + frac * 2.6f;
+				const DjBonusOrbKind k = (i == 4) ? DjBonusOrbKind::HyperStar : DjBonusOrbKind::GoldPrism;
+				SpawnBonusOrb(-offset, oy, k, true, 0.42f, -3.45f, 0.55f, 0.08f, 3.6f);
+				SpawnBonusOrb(offset, oy, k, true, -0.42f, -3.45f, 0.55f, 0.08f, 3.6f);
 			}
-		} else {
-			// Diamond ring constellation with Hyper Star core
-			SpawnBonusOrb(0.0f, kArenaHalfH + 1.8f, DjBonusOrbKind::HyperStar, true, 0.0f, -3.2f, 0.25f);
-			constexpr int kRing = 6;
+			constexpr int kFigure8 = 20;
+			for (int i = 0; i < kFigure8; ++i) {
+				const float frac = static_cast<float>(i) / static_cast<float>(kFigure8 - 1);
+				const float t = frac * kTwoPi;
+				const float ox = std::sin(t) * (maxW * 0.78f);
+				const float oy = kArenaHalfH + 0.5f + frac * 3.6f + std::sin(2.0f * t) * 0.35f;
+				SpawnBonusOrb(ox, oy, DjBonusOrbKind::PulseOrb, true, 0.0f, -3.65f, 0.42f, 0.18f, 3.8f);
+			}
+		} else if (pattern == 2u) {
+			// Concentric Diamond Mandala: NovaCore apex + 2 HyperStars + 8 GoldPrisms + 18 PulseOrbs
+			SpawnBonusOrb(0.0f, kArenaHalfH + 2.0f, DjBonusOrbKind::NovaCore, true, 0.0f, -3.15f, 0.20f, 0.12f, 2.6f);
+			SpawnBonusOrb(-4.8f, kArenaHalfH + 2.0f, DjBonusOrbKind::HyperStar, true, 0.25f, -3.25f, 0.30f);
+			SpawnBonusOrb(4.8f, kArenaHalfH + 2.0f, DjBonusOrbKind::HyperStar, true, -0.25f, -3.25f, 0.30f);
+			constexpr int kRing = 8;
 			for (int i = 0; i < kRing; ++i) {
 				const float ang = static_cast<float>(i) * (kTwoPi / static_cast<float>(kRing));
-				const float ox = std::cos(ang) * 4.8f;
-				const float oy = kArenaHalfH + 1.8f + std::sin(ang) * 1.4f;
-				SpawnBonusOrb(ox, oy, DjBonusOrbKind::GoldPrism, true, 0.0f, -3.2f, 0.30f);
+				const float ox = std::cos(ang) * 5.2f;
+				const float oy = kArenaHalfH + 2.0f + std::sin(ang) * 1.6f;
+				SpawnBonusOrb(ox, oy, DjBonusOrbKind::GoldPrism, true, 0.0f, -3.25f, 0.32f, 0.14f, 3.4f);
 			}
+			constexpr int kOuterCurtain = 18;
+			for (int i = 0; i < kOuterCurtain; ++i) {
+				const float u = static_cast<float>(i) / static_cast<float>(kOuterCurtain - 1) * 2.0f - 1.0f;
+				const float ox = u * maxW;
+				const float oy = kArenaHalfH + 0.4f + std::abs(std::sin(u * kPi)) * 2.8f;
+				SpawnBonusOrb(ox, oy, DjBonusOrbKind::PulseOrb, true, -u * 0.25f, -3.75f, 0.38f, 0.10f, 4.2f);
+			}
+		} else {
+			// Twin Helix Cascade: 3 HyperStars + 6 GoldPrisms + 22 PulseOrbs
+			SpawnBonusOrb(0.0f, kArenaHalfH + 1.6f, DjBonusOrbKind::HyperStar, true, 0.0f, -3.3f, 0.35f);
+			SpawnBonusOrb(-6.4f, kArenaHalfH + 2.4f, DjBonusOrbKind::HyperStar, true, 0.30f, -3.4f, 0.35f);
+			SpawnBonusOrb(6.4f, kArenaHalfH + 2.4f, DjBonusOrbKind::HyperStar, true, -0.30f, -3.4f, 0.35f);
+			for (int i = 0; i < 6; ++i) {
+				const float u = static_cast<float>(i) / 5.0f * 2.0f - 1.0f;
+				SpawnBonusOrb(u * (maxW * 0.85f), kArenaHalfH + 1.0f + std::abs(u) * 1.6f,
+							  DjBonusOrbKind::GoldPrism, true, 0.0f, -3.5f, 0.45f);
+			}
+			for (int i = 0; i < 22; ++i) {
+				const float frac = static_cast<float>(i) / 21.0f;
+				const float side = (i % 2 == 0) ? 1.0f : -1.0f;
+				const float ox = side * std::sin(frac * kPi * 2.0f) * (maxW * 0.90f);
+				const float oy = kArenaHalfH + 0.4f + frac * 4.0f;
+				SpawnBonusOrb(ox, oy, DjBonusOrbKind::PulseOrb, true, -side * 0.22f, -3.85f, 0.50f, 0.14f, 4.4f);
+			}
+		}
+	}
+
+	void DjStageGame::SpawnBonusStreamPulse(uint32_t pulseIndex) noexcept {
+		const float maxW = kDjBonusHalfW * 0.86f;
+		const float dir = (pulseIndex & 1u) ? 1.0f : -1.0f;
+		constexpr int kRibbon = 12;
+		for (int i = 0; i < kRibbon; ++i) {
+			const float frac = static_cast<float>(i) / static_cast<float>(kRibbon - 1);
+			const float u = (frac * 2.0f - 1.0f) * dir;
+			const float ox = u * maxW;
+			const float oy = kArenaHalfH + 0.45f + frac * 1.85f;
+			const DjBonusOrbKind kind = (i == 5 || i == 6) ? DjBonusOrbKind::GoldPrism : DjBonusOrbKind::PulseOrb;
+			SpawnBonusOrb(ox, oy, kind, true, -dir * 0.30f, -3.8f, 0.36f, 0.10f, 3.8f);
 		}
 	}
 
@@ -659,6 +762,7 @@ namespace game {
 					ClearActiveHazards();
 					bonusFlightActive_ = true;
 					midBarBonusWaveSpawned_ = false;
+					bonusBeatInBar_ = 0u;
 					vfx.SetVisualizerMergeTarget(1.0f);
 					if (!IsBreakdownWingMode(vfx.CurrentWingMode())) {
 						vfx.TriggerBreakdownWingMode();
@@ -710,6 +814,7 @@ namespace game {
 		if (telemetry.currentBar != prevBar_) {
 			fillExecutedThisBar_ = false;
 			midBarBonusWaveSpawned_ = false;
+			bonusBeatInBar_ = 0u;
 			SpawnWaveForBar(telemetry.currentBar, sec, telemetry);
 			if (boss_.active && !boss_.retreating) {
 				const uint8_t newVuln = ComputeBossVulnerableBus(telemetry.currentBar, boss_.startBar, telemetry.busUnlocked);
@@ -718,12 +823,16 @@ namespace game {
 					SetCallout(GetBusVisualTheme(newVuln).shortName, GetBusVisualTheme(newVuln).primaryColor, 1.1f);
 				}
 			}
-		} else if (bonusFlightActive_ && !midBarBonusWaveSpawned_ &&
+		} else if (bonusFlightActive_ &&
 				   effectiveSubPhase == audio::BreakdownSubPhase::HeavyDrop &&
 				   telemetry.beatPhase < prevBeatPhase_) {
-			// Mid-bar constellation wave during 2D bonus flight
-			midBarBonusWaveSpawned_ = true;
-			SpawnBonusConstellation(telemetry.currentBar * 2u + 1u);
+			++bonusBeatInBar_;
+			if (bonusBeatInBar_ == 2u) {
+				midBarBonusWaveSpawned_ = true;
+				SpawnBonusConstellation(telemetry.currentBar * 2u + 1u);
+			} else if (bonusBeatInBar_ == 1u || bonusBeatInBar_ == 3u) {
+				SpawnBonusStreamPulse(telemetry.currentBar * 4u + bonusBeatInBar_);
+			}
 		}
 
 		prevBar_ = telemetry.currentBar;
@@ -753,12 +862,26 @@ namespace game {
 			const float moveVx = input.railMoveX * kDjBonusShipSpeed;
 			const float rawY = (std::abs(input.bonusMoveY) > 1e-4f) ? input.bonusMoveY : input.moveY;
 			const float moveVy = rawY * kDjBonusShipSpeed;
+			shipVx_ = moveVx;
+			shipVy_ = moveVy;
 			shipX_ = std::clamp(shipX_ + moveVx * dt, -kDjBonusHalfW, kDjBonusHalfW);
 			shipY_ = std::clamp(shipY_ + moveVy * dt, kDjBonusMinY, kDjBonusMaxY);
-			const float targetTilt = -input.railMoveX * 0.34f;
-			shipTilt_ += (targetTilt - shipTilt_) * std::min(1.0f, dt * 14.0f);
+
+			const float speed2D = std::hypot(moveVx, moveVy);
+			if (speed2D > 0.25f) {
+				const float targetHeading = std::atan2(-moveVx, moveVy);
+				const float diff = WrapAnglePi(targetHeading - shipHeadingAngle_);
+				shipHeadingAngle_ = WrapAnglePi(shipHeadingAngle_ + diff * std::min(1.0f, dt * 11.5f));
+				const float targetBank = std::clamp(-diff * 0.55f, -0.52f, 0.52f);
+				shipBankRoll_ += (targetBank - shipBankRoll_) * std::min(1.0f, dt * 12.0f);
+			} else {
+				shipBankRoll_ += (0.0f - shipBankRoll_) * std::min(1.0f, dt * 10.0f);
+			}
+			shipTilt_ += (0.0f - shipTilt_) * std::min(1.0f, dt * 12.0f);
 		} else {
 			const float moveVx = input.railMoveX * kDjShipSpeed;
+			shipVx_ = moveVx;
+			shipVy_ = 0.0f;
 			shipX_ = std::clamp(shipX_ + moveVx * dt, -kDjRailHalfWidth, kDjRailHalfWidth);
 			const float dy = kDjRailY - shipY_;
 			if (std::abs(dy) <= 0.02f) {
@@ -766,6 +889,13 @@ namespace game {
 			} else {
 				shipY_ += dy * std::min(1.0f, dt * 8.5f);
 			}
+			const float headingDiff = WrapAnglePi(0.0f - shipHeadingAngle_);
+			if (std::abs(headingDiff) <= 0.005f) {
+				shipHeadingAngle_ = 0.0f;
+			} else {
+				shipHeadingAngle_ = WrapAnglePi(shipHeadingAngle_ + headingDiff * std::min(1.0f, dt * 9.0f));
+			}
+			shipBankRoll_ += (0.0f - shipBankRoll_) * std::min(1.0f, dt * 12.0f);
 			const float targetTilt = -input.railMoveX * 0.28f;
 			shipTilt_ += (targetTilt - shipTilt_) * std::min(1.0f, dt * 14.0f);
 		}
@@ -819,7 +949,15 @@ namespace game {
 			SetCallout(MutatorCalloutForBus(activeBus_, nextAlt), 0x38FF9CFFu, 1.3f);
 		}
 
-		// 6. Deck Slot 3: Quantized Bar-4 Fill (Tap to Arm)
+		// 6. Per-Bus Retroactive A/B Loop Lock (Space / 4 / Gamepad South)
+		if (input.loopLockPressed && telemetry.busUnlocked[activeBus_]) {
+			audio_.ToggleActiveBusLoopLock();
+			const bool nextLocked = !telemetry.busLoopLocked[activeBus_];
+			SetCallout(LoopLockCalloutForBus(activeBus_, nextLocked),
+					   nextLocked ? 0x48F8FFFFu : 0xA8C8E0FFu, 1.5f);
+		}
+
+		// 7. Deck Slot 3: Quantized Bar-4 Fill (Tap to Arm)
 		if (input.fillPressed) {
 			audio_.ArmQuantizedFill();
 			SetCallout("BAR-4 FILL ARMED", 0xFF42D0FFu, 1.4f);
@@ -863,8 +1001,11 @@ namespace game {
 
 		switch (weapon) {
 		case DjWeaponKind::AoEPulseRing: {
-			const float maxHalfW = ComputeAoERadius(vol, cooling);
-			lastSpawnedAoERadius_ = maxHalfW;
+			const float baseMaxHalfW = ComputeAoERadius(vol, cooling);
+			const float effectiveMaxHalfW = baseMaxHalfW * (alt ? 0.84f : 1.0f);
+			const float startHalfW = std::min(0.68f, effectiveMaxHalfW);
+			lastSpawnedAoERadius_ = effectiveMaxHalfW;
+			lastSpawnedPulseRollingSub_ = alt;
 			DjPulseRing* slot = &pulseRings_[0];
 			for (DjPulseRing& r : pulseRings_) {
 				if (!r.active) {
@@ -877,11 +1018,11 @@ namespace game {
 			slot->y = shipY_ + 0.35f;
 			slot->startY = slot->y;
 			slot->speedY = 15.0f + vol * 4.5f;
-			slot->halfWidth = std::min(1.15f, maxHalfW);
-			slot->maxHalfWidth = maxHalfW;
-			slot->radius = slot->halfWidth;
-			slot->maxRadius = maxHalfW;
-			slot->thickness = 0.42f + vol * 0.28f;
+			slot->halfWidth = startHalfW;
+			slot->maxHalfWidth = effectiveMaxHalfW;
+			slot->radius = startHalfW;
+			slot->maxRadius = effectiveMaxHalfW;
+			slot->thickness = 0.40f + vol * 0.24f;
 			slot->age = 0.0f;
 			slot->duration = 1.25f;
 			slot->damage = dmg;
@@ -889,6 +1030,8 @@ namespace game {
 			slot->ringId = nextRingId_++;
 			slot->weaponBus = 0u;
 			slot->inDriveZone = inDrive;
+			slot->rollingSubAlt = alt;
+			slot->crushRadiusScale = alt ? 0.60f : 1.0f;
 			slot->active = true;
 
 			vfx.TriggerRailFlash(projColor, 0.35f + vol * 0.45f);
@@ -1128,13 +1271,33 @@ namespace game {
 			}
 		}
 
-		// Engine thruster trail scaled by busVolume
+		// Update interactive WingVisualizer ship wake while unlocked in BreakdownBonus 2D flight
+		if (bonusFlightActive_ && outcome_ == StageOutcome::Playing) {
+			math::Vec3f shipScr{};
+			if (vfx.Camera().WorldToScreen(math::Vec3f{ shipX_, shipY_, 0.0f }, shipScr)) {
+				const float invW = 1.0f / static_cast<float>(std::max(1, vfx.Camera().ScreenWidth()));
+				const float invH = 1.0f / static_cast<float>(std::max(1, vfx.Camera().ScreenHeight()));
+				vfx.SetVisualizerShipInteraction(
+					true,
+					shipScr.x * invW,
+					shipScr.y * invH,
+					shipVx_ / kDjBonusShipSpeed,
+					-shipVy_ / kDjBonusShipSpeed,
+					lastShipGlow_.emissive01);
+			}
+		} else {
+			vfx.SetVisualizerShipInteraction(false, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f);
+		}
+
+		// Engine thruster trail scaled by busVolume (oriented behind dynamic ship heading)
 		if (outcome_ == StageOutcome::Playing && telemetry.playing) {
 			const BusVisualTheme& theme = GetBusVisualTheme(curBus);
 			const uint32_t trailCol = LerpColor(theme.primaryColor, theme.overdriveColor, lastShipGlow_.trailIntensity01 * 0.5f);
 			if (NextRand01() < 0.35f + lastShipGlow_.trailIntensity01 * 0.65f) {
-				vfx.Particles().SpawnDirectional(shipX_, shipY_ - 0.62f,
-												 0.0f, -1.0f,
+				const float fwdX = -std::sin(shipHeadingAngle_);
+				const float fwdY = std::cos(shipHeadingAngle_);
+				vfx.Particles().SpawnDirectional(shipX_ - fwdX * 0.62f, shipY_ - fwdY * 0.62f,
+												 -fwdX, -fwdY,
 												 0.28f, 1,
 												 2.5f, 4.5f + lastShipGlow_.trailIntensity01 * 3.5f,
 												 0.16f + lastShipGlow_.trailIntensity01 * 0.10f,
@@ -1201,7 +1364,7 @@ namespace game {
 			r.y += r.speedY * clampedDt;
 			const float expandT = std::min(1.0f, r.age / 0.34f);
 			const float ease = 1.0f - (1.0f - expandT) * (1.0f - expandT);
-			const float startW = std::min(1.15f, r.maxHalfWidth);
+			const float startW = std::min(0.68f, r.maxHalfWidth);
 			r.halfWidth = startW + (r.maxHalfWidth - startW) * ease;
 			r.radius = r.halfWidth;
 
@@ -1229,10 +1392,17 @@ namespace game {
 				}
 			}
 
-			// Crush/vaporize intersecting incoming enemy/boss projectiles
+			// Crush/vaporize intersecting incoming enemy/boss projectiles (scaled by Rolling Sub cadence)
 			for (DjBossAttack& a : bossAttacks_) {
 				if (!a.active || a.kind != DjBossAttack::Kind::OrbBolt) continue;
-				if (hitsCrescent(a.x, a.y, a.halfWidth + 0.16f)) {
+				const float crushHalfW = r.halfWidth * r.crushRadiusScale + a.halfWidth * r.crushRadiusScale;
+				if (std::abs(a.x - r.x) > crushHalfW) {
+					continue;
+				}
+				const float dxNorm = (a.x - r.x) / std::max(0.15f, r.halfWidth);
+				const float waveFrontY = r.y - 0.38f * dxNorm * dxNorm;
+				const float crushThick = (r.thickness + a.halfWidth + 0.14f) * r.crushRadiusScale;
+				if (std::abs(a.y - waveFrontY) <= crushThick) {
 					a.active = false;
 					score_ += kDjShockwaveCrushScore;
 					vfx.Particles().SpawnBurst(a.x, a.y, 14, 2.2f, 7.0f, 0.28f, 0xFFF6DCFFu, 2, 3.2f);
@@ -1348,31 +1518,57 @@ namespace game {
 		// Update Bonus Orbs (Breakdown Bonus / Fallback)
 		for (DjBonusOrb& orb : bonusOrbs_) {
 			if (!orb.active) continue;
-			orb.phase += clampedDt * 3.4f;
-			orb.rotAngle += clampedDt * (orb.kind == DjBonusOrbKind::HyperStar ? 3.2f : 2.2f);
+			orb.phase += clampedDt * orb.waveFreq;
+			orb.rotAngle += clampedDt * (orb.kind == DjBonusOrbKind::NovaCore ? 2.4f
+										 : (orb.kind == DjBonusOrbKind::HyperStar ? 3.2f : 2.2f));
 			orb.anchorX += orb.vx * clampedDt;
-			orb.y += orb.vy * clampedDt;
+			orb.anchorY += orb.vy * clampedDt;
 			const float boundX = orb.fullScreen ? kDjBonusHalfW : kDjRailHalfWidth;
 			const float ox = std::clamp(orb.anchorX + std::sin(orb.phase) * orb.waveAmp, -boundX, boundX);
+			const float oy = orb.anchorY + std::cos(orb.phase * 1.15f) * orb.waveAmpY;
 			orb.x = ox;
+			orb.y = oy;
+			const float pickupR = (orb.kind == DjBonusOrbKind::NovaCore) ? 1.38f : 1.12f;
 			if (outcome_ == StageOutcome::Playing &&
-				DistanceSq(ox, orb.y, shipX_, shipY_) <= 1.08f * 1.08f) {
+				DistanceSq(ox, oy, shipX_, shipY_) <= pickupR * pickupR) {
 				score_ += orb.value;
 				orb.active = false;
-				if (orb.kind == DjBonusOrbKind::HyperStar) {
-					vfx.Particles().SpawnBurst(ox, orb.y, 26, 2.2f, 8.0f, 0.42f, 0xFF54E8FFu, 2, 2.6f);
-					vfx.Particles().SpawnBurst(ox, orb.y, 16, 1.5f, 6.0f, 0.34f, 0xFFFFFFFFu, 2, 3.0f);
-					vfx.SpawnShockwave(ox, orb.y, 0xFF54E8FFu);
+
+				math::Vec3f orbScr{};
+				const bool hasScr = vfx.Camera().WorldToScreen(math::Vec3f{ ox, oy, 0.0f }, orbScr);
+				const float normX = hasScr ? (orbScr.x / static_cast<float>(std::max(1, vfx.Camera().ScreenWidth()))) : 0.5f;
+				const float normY = hasScr ? (orbScr.y / static_cast<float>(std::max(1, vfx.Camera().ScreenHeight()))) : 0.5f;
+
+				if (orb.kind == DjBonusOrbKind::NovaCore) {
+					vfx.Particles().SpawnBurst(ox, oy, 42, 2.8f, 10.5f, 0.55f, 0xFFF498FFu, 2, 2.4f);
+					vfx.Particles().SpawnBurst(ox, oy, 24, 2.0f, 8.2f, 0.44f, 0xFF54E8FFu, 2, 2.8f);
+					vfx.SpawnShockwave(ox, oy, 0xFFF498FFu);
+					vfx.SpawnShockwave(ox, oy, 0x48F8FFFFu);
+					SpawnPeakShockwave(0xFFE068FFu);
+					vfx.TriggerVisualizerRipple(normX, normY, 1.55f, 0xFFF078FFu);
+					vfx.TriggerVisualizerRipple(normX, normY, 1.20f, 0x48F8FFFFu);
+					shakeTimer_ = std::max(shakeTimer_, 0.22f);
+					shakeIntensity_ = std::max(shakeIntensity_, 0.20f);
+					audio_.TriggerBonusPickup(3u);
+					SetCallout("NOVA CORE +1000!", 0xFFF498FFu, 1.25f);
+				} else if (orb.kind == DjBonusOrbKind::HyperStar) {
+					vfx.Particles().SpawnBurst(ox, oy, 26, 2.2f, 8.0f, 0.42f, 0xFF54E8FFu, 2, 2.6f);
+					vfx.Particles().SpawnBurst(ox, oy, 16, 1.5f, 6.0f, 0.34f, 0xFFFFFFFFu, 2, 3.0f);
+					vfx.SpawnShockwave(ox, oy, 0xFF54E8FFu);
+					vfx.TriggerVisualizerRipple(normX, normY, 1.08f, 0xFF54E8FFu);
+					audio_.TriggerBonusPickup(2u);
 					SetCallout("HYPER STAR +600!", 0xFF54E8FFu, 0.9f);
 				} else if (orb.kind == DjBonusOrbKind::GoldPrism) {
-					vfx.Particles().SpawnBurst(ox, orb.y, 16, 1.8f, 6.2f, 0.32f, 0xFFD840FFu, 2, 2.8f);
-					vfx.Particles().SpawnBurst(ox, orb.y, 8, 1.2f, 4.5f, 0.24f, 0xFFF8C0FFu, 1, 3.2f);
+					vfx.Particles().SpawnBurst(ox, oy, 16, 1.8f, 6.2f, 0.32f, 0xFFD840FFu, 2, 2.8f);
+					vfx.Particles().SpawnBurst(ox, oy, 8, 1.2f, 4.5f, 0.24f, 0xFFF8C0FFu, 1, 3.2f);
+					vfx.TriggerVisualizerRipple(normX, normY, 0.72f, 0xFFD840FFu);
 				} else {
-					vfx.Particles().SpawnBurst(ox, orb.y, 12, 1.5f, 5.2f, 0.28f, orb.color, 2, 3.0f);
+					vfx.Particles().SpawnBurst(ox, oy, 10, 1.4f, 4.8f, 0.24f, orb.color, 2, 3.0f);
+					vfx.TriggerVisualizerRipple(normX, normY, 0.42f, orb.color);
 				}
 				continue;
 			}
-			if (orb.y < -kArenaHalfH - 1.2f) {
+			if (orb.anchorY < -kArenaHalfH - 1.4f) {
 				orb.active = false;
 			}
 		}
@@ -1555,7 +1751,7 @@ namespace game {
 			}
 		}
 
-		// 6. Render Breakdown Bonus Orbs (GoldPrism 3x, HyperStar 6x, Standard)
+		// 6. Render Breakdown Bonus Orbs (PulseOrb 1x, GoldPrism 3x, HyperStar 6x, NovaCore 10x)
 		for (const DjBonusOrb& orb : bonusOrbs_) {
 			if (!orb.active) continue;
 			math::Vec3f scr{};
@@ -1565,9 +1761,25 @@ namespace game {
 			const int sx = static_cast<int>(std::lround(scr.x));
 			const int sy = static_cast<int>(std::lround(scr.y));
 
-			if (orb.kind == DjBonusOrbKind::HyperStar) {
-				// Pulsing 8-point white/magenta starburst
-				const float pulse = 0.56f + 0.14f * std::sin(orb.phase * 2.4f);
+			if (orb.kind == DjBonusOrbKind::NovaCore) {
+				// Multi-ring incandescent NovaCore jackpot centerpiece (10x points)
+				const float pulse = 0.78f + 0.18f * std::sin(orb.phase * 2.0f);
+				const math::Mat4f starModel = mul(
+					mul(math::Translate(math::Vec3f{ orb.x, orb.y, 0.0f }),
+						math::RotateZ(orb.rotAngle)),
+					math::Scale(math::Vec3f{ pulse, pulse, pulse }));
+				vfx.DrawWireframe(fb, vfx.HyperStarWire(), starModel, 0xFFF498FFu, true);
+				const math::Mat4f innerModel = mul(
+					mul(math::Translate(math::Vec3f{ orb.x, orb.y, 0.0f }),
+						mul(math::RotateZ(-orb.rotAngle * 1.4f), math::RotateY(orb.rotAngle * 0.7f))),
+					math::Scale(math::Vec3f{ pulse * 0.78f, pulse * 0.78f, pulse * 0.78f }));
+				vfx.DrawWireframe(fb, vfx.OctahedronWire(), innerModel, 0x48F8FFFFu, true);
+				DrawCircle2D(fb, scr.x, scr.y, 20.0f + 4.0f * std::sin(orb.phase * 2.2f), 20, 0xFF54E8FFu, true);
+				DrawCircle2D(fb, scr.x, scr.y, 14.0f, 18, 0xFFF498FFu, true);
+				DrawCircle2D(fb, scr.x, scr.y, 8.0f, 14, 0xFFFFFFFFu, true);
+			} else if (orb.kind == DjBonusOrbKind::HyperStar) {
+				// Pulsing 8-point white/magenta starburst with radial flare spikes
+				const float pulse = 0.58f + 0.14f * std::sin(orb.phase * 2.4f);
 				const math::Mat4f starModel = mul(
 					mul(math::Translate(math::Vec3f{ orb.x, orb.y, 0.0f }),
 						math::RotateZ(orb.rotAngle)),
@@ -1578,7 +1790,9 @@ namespace game {
 						math::RotateZ(-orb.rotAngle * 1.4f)),
 					math::Scale(math::Vec3f{ pulse * 0.65f, pulse * 0.65f, pulse * 0.65f }));
 				vfx.DrawWireframe(fb, vfx.HyperStarWire(), innerModel, 0xFFFFFFFFu, true);
-				DrawCircle2D(fb, scr.x, scr.y, 12.0f, 16, 0xFF54E8FFu, true);
+				DrawCircle2D(fb, scr.x, scr.y, 12.5f, 16, 0xFF54E8FFu, true);
+				DrawLineClipped(fb, scr.x - 16.0f, scr.y, scr.x + 16.0f, scr.y, 0xFFB0F8FFu, true);
+				DrawLineClipped(fb, scr.x, scr.y - 16.0f, scr.x, scr.y + 16.0f, 0xFFB0F8FFu, true);
 			} else if (orb.kind == DjBonusOrbKind::GoldPrism) {
 				// Rotating double-diamond Gold Prism (3x points)
 				const math::Mat4f outerModel = mul(
@@ -1593,8 +1807,10 @@ namespace game {
 				vfx.DrawWireframe(fb, vfx.DiamondWire(), innerModel, 0xFFF8C0FFu, true);
 				DrawCircle2D(fb, scr.x, scr.y, 9.0f, 14, 0xFFB830FFu, true);
 			} else {
-				DrawCircle2D(fb, scr.x, scr.y, 6.0f, 12, orb.color, true);
-				DrawDiamond2D(fb, sx, sy, 4, 0xFFFFFFFFu, true);
+				// Bright cyan/emerald PulseOrb dot
+				DrawCircle2D(fb, scr.x, scr.y, 5.5f, 10, orb.color, true);
+				DrawCircle2D(fb, scr.x, scr.y, 2.5f, 8, 0xFFFFFFFFu, true);
+				DrawDiamond2D(fb, sx, sy, 3, 0xC8FFFFFFu, true);
 			}
 		}
 
@@ -1803,10 +2019,12 @@ namespace game {
 				}
 			}
 
-			// 9C. Crisp lit 3D Blinn-Phong ship hull (no wireframe cage) + glowing inner core
+			// 9C. Crisp lit 3D Blinn-Phong ship hull (with dynamic 2D heading & banking) + glowing inner core
+			const math::Mat4f shipRot = mul(
+				math::RotateZ(shipHeadingAngle_),
+				math::RotateY(flipAngle + shipBankRoll_ + shipTilt_));
 			const math::Mat4f shipModel = mul(
-				mul(math::Translate(math::Vec3f{ shipX_, shipY_, 0.0f }),
-					mul(math::RotateY(flipAngle + shipTilt_), math::RotateZ(shipTilt_ * 0.35f))),
+				mul(math::Translate(math::Vec3f{ shipX_, shipY_, 0.0f }), shipRot),
 				math::Scale(math::Vec3f{ shipScale, shipScale, shipScale }));
 
 			const math::Vec3f hullRgb = UnpackRgb01(shipTintCol);

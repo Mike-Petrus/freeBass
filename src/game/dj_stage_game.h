@@ -51,6 +51,8 @@ namespace game {
 		uint32_t ringId = 0u;
 		uint8_t weaponBus = 0u;
 		bool inDriveZone = false;
+		bool rollingSubAlt = false;
+		float crushRadiusScale = 1.0f;
 		bool active = false;
 	};
 
@@ -80,7 +82,10 @@ namespace game {
 		float vx = 0.0f;
 		float vy = -3.4f;
 		float anchorX = 0.0f;
+		float anchorY = 0.0f;
 		float waveAmp = 0.25f;
+		float waveAmpY = 0.0f;
+		float waveFreq = 3.4f;
 		float phase = 0.0f;
 		float rotAngle = 0.0f;
 		int64_t value = 100;
@@ -150,7 +155,7 @@ namespace game {
 		static constexpr size_t kMaxProjectiles = 96;
 		static constexpr size_t kMaxPulseRings = 16;
 		static constexpr size_t kMaxEnemies = 48;
-		static constexpr size_t kMaxBonusOrbs = 48;
+		static constexpr size_t kMaxBonusOrbs = 256;
 		static constexpr size_t kMaxBossAttacks = 16;
 
 		explicit DjStageGame(audio::DjAudioEngine& audioEngine);
@@ -174,6 +179,7 @@ namespace game {
 		float FlipProgress() const noexcept { return flipProgress_; }
 		float ShipX() const noexcept { return shipX_; }
 		float ShipY() const noexcept { return shipY_; }
+		float ShipHeadingAngle() const noexcept { return shipHeadingAngle_; }
 		bool IsBonusFlightActive() const noexcept { return bonusFlightActive_; }
 		float InvulnTimer() const noexcept { return invulnTimer_; }
 		bool MidBossDefeated() const noexcept { return midBossDefeated_; }
@@ -187,6 +193,7 @@ namespace game {
 		DjWeaponKind LastSpawnedWeapon() const noexcept { return lastSpawnedWeapon_; }
 		float LastSpawnedDamage() const noexcept { return lastSpawnedDamage_; }
 		float LastSpawnedAoERadius() const noexcept { return lastSpawnedAoERadius_; }
+		bool LastSpawnedPulseRollingSub() const noexcept { return lastSpawnedPulseRollingSub_; }
 
 		size_t ActiveProjectileCount() const noexcept;
 		size_t ActivePulseRingCount() const noexcept;
@@ -227,8 +234,11 @@ namespace game {
 						   bool fullScreen = false,
 						   float vx = 0.0f,
 						   float vy = -3.2f,
-						   float waveAmp = 0.25f) noexcept;
+						   float waveAmp = 0.25f,
+						   float waveAmpY = 0.0f,
+						   float waveFreq = 3.4f) noexcept;
 		void SpawnBonusConstellation(uint32_t waveIndex) noexcept;
+		void SpawnBonusStreamPulse(uint32_t pulseIndex) noexcept;
 		void StartBossEncounter(DjBossKind kind,
 								const audio::DjTelemetry& telemetry,
 								VfxRenderer& vfx) noexcept;
@@ -266,8 +276,13 @@ namespace game {
 		float shipX_ = 0.0f;
 		float shipY_ = kDjRailY;
 		float shipTilt_ = 0.0f;
+		float shipHeadingAngle_ = 0.0f;
+		float shipBankRoll_ = 0.0f;
+		float shipVx_ = 0.0f;
+		float shipVy_ = 0.0f;
 		bool bonusFlightActive_ = false;
 		bool midBarBonusWaveSpawned_ = false;
+		uint8_t bonusBeatInBar_ = 0u;
 		audio::BreakdownSubPhase prevBreakdownSubPhase_ = audio::BreakdownSubPhase::None;
 		uint8_t activeBus_ = 0u;
 		uint8_t prevShipBus_ = 0u;
@@ -307,6 +322,7 @@ namespace game {
 		DjWeaponKind lastSpawnedWeapon_ = DjWeaponKind::AoEPulseRing;
 		float lastSpawnedDamage_ = 0.0f;
 		float lastSpawnedAoERadius_ = 0.0f;
+		bool lastSpawnedPulseRollingSub_ = false;
 
 		char bannerText_[48]{};
 		uint32_t bannerColor_ = 0xFFFFFFFFu;

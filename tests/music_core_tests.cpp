@@ -1677,6 +1677,61 @@ namespace {
 		CHECK(sawHatsDiff);
 	}
 
+	void TestPhase5TransitionContours(int& failures) {
+		using namespace music;
+
+		static_assert(std::is_trivially_copyable_v<TransitionContour>,
+					  "TransitionContour must remain trivially copyable");
+
+		const StageBlueprint bp = ComposeDarkTechnoStage(42u);
+		CHECK(bp.transitionContourCount == 4u);
+
+		// Bar 31: PreBreakdownTaper applies to both BreakdownBonus and BreakdownFallback
+		const TransitionContour* bar31Bonus = bp.FindTransitionContourAtBar(31u, true);
+		const TransitionContour* bar31Fallback = bp.FindTransitionContourAtBar(31u, false);
+		CHECK(bar31Bonus != nullptr && bar31Bonus == bar31Fallback);
+		CHECK(bar31Bonus->kind == TransitionContourKind::PreBreakdownTaper);
+		CHECK(bar31Bonus->triggerTurnaroundFill);
+		CHECK(bar31Bonus->densityTaperStartBeat <= 2.5f);
+		CHECK(bar31Bonus->cadenceChord.count >= 3u);
+
+		// Bar 33: TensionCadenceBreath for BreakdownBonus only
+		const TransitionContour* bar33Bonus = bp.FindTransitionContourAtBar(33u, true);
+		const TransitionContour* bar33Fallback = bp.FindTransitionContourAtBar(33u, false);
+		CHECK(bar33Bonus != nullptr);
+		CHECK(bar33Fallback == nullptr);
+		CHECK(bar33Bonus->kind == TransitionContourKind::TensionCadenceBreath);
+		CHECK(bar33Bonus->breathStartBeat >= 2.0f && bar33Bonus->breathStartBeat < bar33Bonus->breathEndBeat);
+		CHECK(bar33Bonus->triggerDownbeatImpactNextBar);
+
+		// Bar 39: PostBreakdownBridge for Bonus (~1.1s exit smooth), TensionCadenceBreath for Fallback
+		const TransitionContour* bar39Bonus = bp.FindTransitionContourAtBar(39u, true);
+		const TransitionContour* bar39Fallback = bp.FindTransitionContourAtBar(39u, false);
+		CHECK(bar39Bonus != nullptr && bar39Fallback != nullptr);
+		CHECK(bar39Bonus != bar39Fallback);
+		CHECK(bar39Bonus->kind == TransitionContourKind::PostBreakdownBridge);
+		CHECK(bar39Bonus->exitSmoothSeconds >= 1.0f);
+		CHECK(bar39Bonus->triggerTurnaroundFill);
+		CHECK(bar39Bonus->triggerDownbeatImpactNextBar);
+		CHECK(bar39Fallback->kind == TransitionContourKind::TensionCadenceBreath);
+		CHECK(bar39Fallback->breathStartBeat < bar39Fallback->breathEndBeat);
+
+		// Across 16 seeds, verify all cadence chords stay strictly in-scale & in Chords lane
+		const RegisterRange chordsR = GetRegisterRange(RegisterLane::Chords);
+		for (uint32_t s = 1u; s <= 16u; ++s) {
+			const StageBlueprint seeded = ComposeDarkTechnoStage(s);
+			CHECK(seeded.transitionContourCount >= 4u);
+			for (uint8_t i = 0u; i < seeded.transitionContourCount; ++i) {
+				const TransitionContour& c = seeded.transitionContours[i];
+				CHECK(c.cadenceChord.count >= 3u);
+				for (uint8_t n = 0u; n < c.cadenceChord.count; ++n) {
+					CHECK(c.cadenceChord.notes[n] >= chordsR.minMidi && c.cadenceChord.notes[n] <= chordsR.maxMidi);
+					CHECK(IsInScale(seeded.key, c.cadenceChord.notes[n]));
+				}
+			}
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -1695,6 +1750,7 @@ int main() {
 	TestHarmonyTheoryAndVoiceLeading(failures);
 	TestMotifComposer(failures);
 	TestDarkTechnoStageBlueprint(failures);
+	TestPhase5TransitionContours(failures);
 
 	if (failures == 0) {
 		std::cout << "music_core_tests: all checks passed.\n";

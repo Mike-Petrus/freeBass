@@ -31,9 +31,11 @@ namespace game {
 	inline constexpr float kDjApexBossMaxHp = 204.0f;
 	inline constexpr int64_t kDjMidBossJackpot = 2500;
 	inline constexpr int64_t kDjApexBossJackpot = 5000;
-	inline constexpr int64_t kDjBonusStandardPoints = 100;
+	inline constexpr int64_t kDjBonusPulseOrbPoints = 100;
+	inline constexpr int64_t kDjBonusStandardPoints = kDjBonusPulseOrbPoints;
 	inline constexpr int64_t kDjBonusGoldPrismPoints = 300;
 	inline constexpr int64_t kDjBonusHyperStarPoints = 600;
+	inline constexpr int64_t kDjBonusNovaCorePoints = 1000;
 	inline constexpr int64_t kDjShockwaveCrushScore = 50;
 	inline constexpr uint8_t kDjMidBossStartBar = 24u;
 	inline constexpr uint8_t kDjMidBossEndBar = 32u;
@@ -41,9 +43,11 @@ namespace game {
 	inline constexpr uint8_t kDjApexBossEndBar = 56u;
 
 	enum class DjBonusOrbKind : uint8_t {
+		PulseOrb = 0,
 		Standard = 0,
 		GoldPrism = 1,
-		HyperStar = 2
+		HyperStar = 2,
+		NovaCore = 3
 	};
 
 	enum class StageOutcome : uint8_t {
@@ -234,7 +238,9 @@ namespace game {
 			return 0.0f;
 		}
 		const float volScale = 0.55f + vol * 0.95f + ((!coolingDown && vol >= kDjDriveZoneThreshold) ? 0.25f : 0.0f);
-		const float altMul = altActive ? 1.12f : 1.0f;
+		const float altMul = (weapon == DjWeaponKind::AoEPulseRing)
+			? (altActive ? 0.60f : 1.0f)
+			: (altActive ? 1.12f : 1.0f);
 		const float coolMul = coolingDown ? 0.82f : 1.0f;
 
 		float base = 1.0f;
@@ -250,9 +256,9 @@ namespace game {
 	inline float ComputeAoERadius(float busVolume, bool coolingDown) noexcept {
 		const float vol = std::clamp(busVolume, 0.0f, 1.0f);
 		const float driveBoost = (!coolingDown && vol >= kDjDriveZoneThreshold)
-			? (1.15f * (vol - kDjDriveZoneThreshold) / (1.0f - kDjDriveZoneThreshold))
+			? (0.28f * (vol - kDjDriveZoneThreshold) / (1.0f - kDjDriveZoneThreshold))
 			: 0.0f;
-		return (1.95f + vol * 2.65f + driveBoost) * (coolingDown ? 0.86f : 1.0f);
+		return (0.90f + vol * 0.42f + driveBoost) * (coolingDown ? 0.86f : 1.0f);
 	}
 
 	inline float ComputeEnemyDamageMultiplier(DjEnemyKind enemy, uint8_t weaponBus) noexcept {

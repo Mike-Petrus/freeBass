@@ -447,6 +447,17 @@ namespace music {
 			return pad;
 		}
 
+		Chord BuildVoiceLedCadenceChord(Key key, const Chord& anchor, int degree, bool useSeventh) noexcept {
+			const RegisterRange chordsRange = GetRegisterRange(RegisterLane::Chords);
+			const Chord raw = BuildDiatonicChord(key, degree, 3, useSeventh);
+			Chord led = VoiceLeadChord(anchor, raw, chordsRange.minMidi, chordsRange.maxMidi);
+			led = FitChordToLane(led, RegisterLane::Chords);
+			for (uint8_t n = 0u; n < led.count && n < 8u; ++n) {
+				led.notes[n] = ClampScaleAndLane(key, led.notes[n], RegisterLane::Chords);
+			}
+			return led;
+		}
+
 	} // namespace
 
 	StageBlueprint ComposeDarkTechnoStage(uint32_t seed) noexcept {
@@ -582,6 +593,77 @@ namespace music {
 		// Anti-mud density guard: when dense 16th Saw Arp alt exists, keep breakdown pad ultra-sparse
 		const bool denseArp = (bp.leadArpAltPattern.TotalActiveNotes() >= 32u);
 		bp.breakdownPadPattern = BuildBreakdownPadPattern(bp.key, bp.breakdownProgression[0], denseArp);
+
+		// Phase 5: Music-Theory Transition Contours (Pre-Breakdown Taper, Tension Cadence Breath, Post-Breakdown Bridge)
+		const int tensionCadenceDegree = (bp.key.scale == ScaleType::Phrygian) ? 1 : 4;
+		const Chord preBreakdownChord = BuildVoiceLedCadenceChord(
+			bp.key, bp.mainProgression[3], (bp.key.scale == ScaleType::Phrygian) ? 5 : 5, true);
+		const Chord tensionCadenceChord = BuildVoiceLedCadenceChord(
+			bp.key, bp.breakdownProgression[0], tensionCadenceDegree, true);
+		const Chord postBreakdownChord = BuildVoiceLedCadenceChord(
+			bp.key, bp.mainProgression[0], tensionCadenceDegree, true);
+
+		bp.transitionContourCount = 4u;
+		bp.transitionContours[0] = TransitionContour{
+			31u,
+			TransitionContourKind::PreBreakdownTaper,
+			true,
+			true,
+			2.0f,
+			3.75f,
+			4.0f,
+			0.88f,
+			0.24f,
+			0.52f,
+			true,
+			false,
+			preBreakdownChord
+		};
+		bp.transitionContours[1] = TransitionContour{
+			33u,
+			TransitionContourKind::TensionCadenceBreath,
+			true,
+			false,
+			2.0f,
+			2.5f,
+			4.0f,
+			0.90f,
+			0.28f,
+			0.35f,
+			false,
+			true,
+			tensionCadenceChord
+		};
+		bp.transitionContours[2] = TransitionContour{
+			39u,
+			TransitionContourKind::PostBreakdownBridge,
+			true,
+			false,
+			2.0f,
+			3.75f,
+			4.0f,
+			0.88f,
+			0.30f,
+			1.10f,
+			true,
+			true,
+			postBreakdownChord
+		};
+		bp.transitionContours[3] = TransitionContour{
+			39u,
+			TransitionContourKind::TensionCadenceBreath,
+			false,
+			true,
+			2.0f,
+			2.5f,
+			4.0f,
+			0.90f,
+			0.26f,
+			0.55f,
+			false,
+			true,
+			postBreakdownChord
+		};
 
 		return bp;
 	}

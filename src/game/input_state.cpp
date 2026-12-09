@@ -120,6 +120,9 @@ namespace game {
 			if (!event.key.repeat) {
 				if (event.key.key == SDLK_SPACE) {
 					pendingDash_ = true;
+					pendingLoopLock_ = true;
+				} else if (event.key.key == SDLK_4) {
+					pendingLoopLock_ = true;
 				} else if (event.key.key == SDLK_Q) {
 					pendingBusCycle_ = static_cast<int8_t>(std::clamp(static_cast<int>(pendingBusCycle_) - 1, -1, 1));
 				} else if (event.key.key == SDLK_E) {
@@ -334,6 +337,7 @@ namespace game {
 		state.liveFilterHeld = key1Held || westHeld;
 		state.mutatorPressed = pendingMutator_ || northEdge;
 		state.fillPressed = pendingFill_ || eastEdge;
+		state.loopLockPressed = pendingLoopLock_ || southEdge;
 
 		pendingDash_ = false;
 		pendingSpecial_ = false;
@@ -341,6 +345,7 @@ namespace game {
 		pendingBusCycle_ = 0;
 		pendingMutator_ = false;
 		pendingFill_ = false;
+		pendingLoopLock_ = false;
 
 		return state;
 	}

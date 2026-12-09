@@ -2251,6 +2251,147 @@ namespace {
 		CHECK(stage->Boss().active);
 	}
 
+	void TestPhase5KickRebalanceAndInteractiveBreakdown(int& failures) {
+		// 1. Rebalanced Bus 0 Kick Shockwave width & Rolling Sub damage / projectile-crush scaling
+		{
+			const float maxDriveHalfW = game::ComputeAoERadius(1.0f, false);
+			const float totalWidth = maxDriveHalfW * 2.0f;
+			CHECK(totalWidth <= 3.30f);
+			CHECK(maxDriveHalfW < game::kArenaHalfW * 0.5f);
+
+			const float kickDmg = game::ComputeWeaponDamage(game::DjWeaponKind::AoEPulseRing, 0.85f, false, false);
+			const float rollingSubDmg = game::ComputeWeaponDamage(game::DjWeaponKind::AoEPulseRing, 0.85f, true, false);
+			CHECK(Near(rollingSubDmg, kickDmg * 0.60f, 1e-3f));
+
+			auto djAudio = std::make_unique<audio::DjAudioEngine>();
+			djAudio->InitOffline(1u, false);
+			auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+			auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+			stage->Reset(*vfx);
+
+			audio::DjTelemetry tel{};
+			tel.bpm = 132.0;
+			tel.totalBars = 64u;
+			tel.busUnlocked = { true, true, true, true };
+			tel.busVolume = { 1.0f, 0.65f, 0.65f, 0.65f };
+			tel.activeBus = 0u;
+
+			// Centered kick wave at x = 0 must NOT hit a far-flank enemy at x = 4.6
+			CHECK(stage->SpawnEnemyForTest(game::DjEnemyKind::SwarmCluster, 4.6f, 0.0f, 5.0f));
+			tel.busHitCounter[0] = 1u;
+			game::InputState input{};
+			stage->Update(0.016f, input, tel, *vfx);
+			CHECK(stage->ActivePulseRingCount() == 1u);
+			CHECK(stage->LastSpawnedAoERadius() <= 1.65f);
+			for (int i = 0; i < 40; ++i) {
+				stage->Update(0.02f, input, tel, *vfx);
+			}
+			CHECK(stage->ActiveEnemyCount() == 1u);
+
+			// Rolling Sub active: narrower crush radius leaves slightly offset OrbBolt intact
+			tel.busAltActive[0] = true;
+			CHECK(stage->SpawnBossOrbBoltForTest(1.1f, -2.5f, 0.0f, -1.0f));
+			tel.busHitCounter[0] = 2u;
+			stage->Update(0.016f, input, tel, *vfx);
+			CHECK(stage->LastSpawnedPulseRollingSub());
+			CHECK(stage->LastSpawnedAoERadius() < 1.45f);
+			for (int i = 0; i < 30; ++i) {
+				stage->Update(0.02f, input, tel, *vfx);
+			}
+			CHECK(stage->ActiveBossAttackCount() == 1u);
+		}
+
+		// 2. Massive 4-tier orb flood, dynamic 2D ship rotation, visualizer ripples, and Bar 40 reset
+		{
+			auto djAudio = std::make_unique<audio::DjAudioEngine>();
+			djAudio->InitOffline(3u, false);
+			auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+			auto stage = std::make_unique<game::DjStageGame>(*djAudio);
+			stage->Reset(*vfx);
+
+			Framebuffer fb(1280, 720);
+			Depthbuffer db(1280, 720);
+
+			audio::DjTelemetry tel{};
+			tel.bpm = 132.0;
+			tel.totalBars = 64u;
+			tel.busUnlocked = { true, true, true, true };
+			tel.busVolume = { 0.85f, 0.85f, 0.85f, 0.85f };
+			tel.activeBus = 2u;
+			tel.currentBar = 33u;
+			tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::BreakdownBonus);
+			tel.breakdownSubPhase = audio::BreakdownSubPhase::TensionRiser;
+			tel.breakdownMergeActive = true;
+
+			game::InputState idle{};
+			stage->Update(0.016f, idle, tel, *vfx);
+
+			// Enter BreakdownBonus HeavyDrop at Bar 34 -> spawns 4 tiers (PulseOrb, GoldPrism, HyperStar, NovaCore)
+			tel.currentBar = 34u;
+			tel.breakdownSubPhase = audio::BreakdownSubPhase::HeavyDrop;
+			tel.breakdownProgress01 = 0.05f;
+			stage->Update(0.03f, idle, tel, *vfx);
+
+			CHECK(stage->IsBonusFlightActive());
+			CHECK(stage->ActiveBonusOrbCount() >= 24u);
+			CHECK(stage->ActiveBonusOrbCountByKind(game::DjBonusOrbKind::PulseOrb) >= 12u);
+			CHECK(stage->ActiveBonusOrbCountByKind(game::DjBonusOrbKind::GoldPrism) >= 4u);
+			CHECK(stage->ActiveBonusOrbCountByKind(game::DjBonusOrbKind::HyperStar) >= 1u);
+			CHECK(stage->ActiveBonusOrbCountByKind(game::DjBonusOrbKind::NovaCore) >= 1u);
+
+			// Fly diagonally right-up -> ShipHeadingAngle rotates cleanly into movement vector
+			game::InputState flyDiag{};
+			flyDiag.railMoveX = 1.0f;
+			flyDiag.bonusMoveY = 1.0f;
+			for (int i = 0; i < 36; ++i) {
+				vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
+				stage->Update(0.03f, flyDiag, tel, *vfx);
+			}
+			CHECK(std::abs(stage->ShipHeadingAngle()) > 0.35f);
+
+			// Collect center NovaCore / orbs and verify WingVisualizer ripples fire
+			game::InputState centerUp{};
+			centerUp.bonusMoveY = 1.0f;
+			for (int i = 0; i < 55; ++i) {
+				vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
+				stage->Update(0.03f, centerUp, tel, *vfx);
+				if (vfx->ActiveVisualizerRippleCount() > 0u) {
+					break;
+				}
+			}
+			CHECK(vfx->ActiveVisualizerRippleCount() > 0u);
+			CHECK(stage->Score() > 0);
+
+			// Render full-screen interactive visualizer + ripples + rotated ship safely
+			vfx->BeginFrame(fb, db, 0.84f);
+			vfx->RenderBackdrop(fb, game::ToVisualTelemetry(tel), 0.0f, 0.0f);
+			stage->Render(fb, db, *vfx, tel, 2.0f);
+
+			// Return to PeakDrop at Bar 40 -> ship heading smoothly resets upright (0.0f)
+			tel.currentBar = 40u;
+			tel.sectionKind = static_cast<uint8_t>(music::StageSectionKind::PeakDrop);
+			tel.breakdownSubPhase = audio::BreakdownSubPhase::None;
+			tel.breakdownMergeActive = false;
+			for (int i = 0; i < 45; ++i) {
+				vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
+				stage->Update(0.03f, idle, tel, *vfx);
+			}
+			CHECK(!stage->IsBonusFlightActive());
+			CHECK(Near(stage->ShipHeadingAngle(), 0.0f, 0.05f));
+
+			// 3. Input loopLockPressed propagates to DjAudioEngine cleanly
+			djAudio->UnlockAllBuses();
+			djAudio->SetActiveBus(stage->ActiveBus());
+			djAudio->RenderChunk(std::array<float, 512>{}.data(), 256u);
+			game::InputState lockInput{};
+			lockInput.loopLockPressed = true;
+			stage->Update(0.016f, lockInput, tel, *vfx);
+			std::array<float, 512> pcm{};
+			djAudio->RenderChunk(pcm.data(), 256u);
+			CHECK(djAudio->ReadTelemetry().busLoopLocked[stage->ActiveBus()]);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -2289,6 +2430,7 @@ int main() {
 	TestPhase4TravelingKickShockwaveAndProjectileCrush(failures);
 	TestPhase4FullScreenVisualizerMergeAnd2DBonusFlight(failures);
 	TestPhase4BossDurabilityRebalance(failures);
+	TestPhase5KickRebalanceAndInteractiveBreakdown(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

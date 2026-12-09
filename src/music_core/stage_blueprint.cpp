@@ -40,6 +40,27 @@ namespace music {
 		return nullptr;
 	}
 
+	const TransitionContour* StageBlueprint::FindTransitionContourAtBar(uint8_t bar,
+																		  bool midBossDefeated) const noexcept {
+		const uint8_t count = (transitionContourCount > kMaxTransitionContours)
+			? static_cast<uint8_t>(kMaxTransitionContours)
+			: transitionContourCount;
+
+		for (uint8_t i = 0u; i < count; ++i) {
+			const TransitionContour& contour = transitionContours[i];
+			if (contour.bar != bar) {
+				continue;
+			}
+			const bool applies = midBossDefeated
+				? contour.appliesToBreakdownBonus
+				: contour.appliesToBreakdownFallback;
+			if (applies) {
+				return &contour;
+			}
+		}
+		return nullptr;
+	}
+
 	bool StageBlueprint::IsBusUnlockedAtBar(MixerBusId bus, uint8_t bar) const noexcept {
 		const size_t idx = static_cast<size_t>(bus);
 		if (idx >= kMixerBusCount) {

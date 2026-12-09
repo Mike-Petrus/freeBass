@@ -43,6 +43,10 @@ namespace audio {
 							   bool isVisualizerMerge,
 							   BreakdownSubPhase subPhase = BreakdownSubPhase::None,
 							   float subPhaseProgress01 = 0.0f) noexcept;
+		void SetTransitionEnvelope(float arrangementGainMul,
+								   float reverbSendBoost,
+								   float smoothSeconds) noexcept;
+		void FadeOutRisers(float fadeSeconds = 0.06f) noexcept;
 		void SetLiveFilterHeld(bool held) noexcept;
 
 		// Triggers a drum or FX one-shot (falls back to native DSP if SampleCategory is empty).
@@ -113,6 +117,7 @@ namespace audio {
 			SvfFilter filter{};
 			bool fadingOut = false;
 			uint16_t fadeRemaining = 0u;
+			uint16_t fadeTotal = 64u;
 		};
 
 		struct BassVoice {
@@ -203,6 +208,10 @@ namespace audio {
 		std::array<bool, kBusCount> busUnlocked_{ true, false, false, false };
 		std::array<bool, kBusCount> busCoolingDown_{ false, false, false, false };
 		std::array<bool, kBusCount> busAltActive_{ false, false, false, false };
+		std::array<float, kBusCount> smoothedBusGain_{ 0.65f, 0.0f, 0.0f, 0.0f };
+		std::array<float, kBusCount> smoothedBusDrive_{ 0.0f, 0.0f, 0.0f, 0.0f };
+		float bus0AltSmooth_ = 0.0f;
+		float bus2AcidSmooth_ = 0.0f;
 		uint8_t activeBus_ = 0u;
 
 		bool isBreakdown_ = false;
@@ -210,8 +219,15 @@ namespace audio {
 		BreakdownSubPhase breakdownSubPhase_ = BreakdownSubPhase::None;
 		float breakdownProgress01_ = 0.0f;
 		float breakdownMixSmooth_ = 0.0f;
+		float visualizerMergeSmooth_ = 0.0f;
 		float tensionMixSmooth_ = 0.0f;
 		float heavyDropMixSmooth_ = 0.0f;
+
+		float targetArrangementGain_ = 1.0f;
+		float arrangementGainSmooth_ = 1.0f;
+		float targetReverbBoost_ = 0.0f;
+		float reverbBoostSmooth_ = 0.0f;
+		float arrangementSmoothSec_ = 0.55f;
 
 		bool liveFilterHeld_ = false;
 		float djHpfSweep01_ = 0.0f;
@@ -231,11 +247,14 @@ namespace audio {
 		BassVoice bass_{};
 		std::array<PolySynthVoice, kMaxSynthVoices> synths_{};
 
-		// Anti-mud EQ filters for Bus 1 (Hats/Perc) and Bus 3 (Warehouse Synth)
+		// Anti-mud EQ filters for Bus 1 (Hats/Perc), Bus 2 (Bass), and Bus 3 (Warehouse Synth)
 		SvfFilter bus1HpfL_{};
 		SvfFilter bus1HpfR_{};
+		SvfFilter bassMudEq_{};
 		SvfFilter bus3HpfL_{};
 		SvfFilter bus3HpfR_{};
+		SvfFilter bus3MudEqL_{};
+		SvfFilter bus3MudEqR_{};
 
 		// Warehouse kick rumble LPF
 		SvfFilter rumbleLpf_{};

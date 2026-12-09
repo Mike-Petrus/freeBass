@@ -124,6 +124,73 @@ namespace game {
 		targetMergeAmount01_ = 0.0f;
 		peakHold_.fill(0.0f);
 		peakHoldTimers_.fill(0.0f);
+		for (auto& rp : ripples_) rp.active = false;
+		for (auto& wp : shipWake_) wp.active = false;
+		shipWakeWritePos_ = 0u;
+		shipWakeAccum_ = 0.0f;
+		shipActive_ = false;
+		shipNormX_ = 0.5f;
+		shipNormY_ = 0.5f;
+		shipVelX_ = 0.0f;
+		shipVelY_ = 0.0f;
+		shipGlow_ = 0.0f;
+	}
+
+	void WingVisualizer::SetShipInteraction(bool active,
+											float normX,
+											float normY,
+											float velX,
+											float velY,
+											float glowIntensity) noexcept {
+		shipActive_ = active;
+		shipNormX_ = std::clamp(normX, 0.0f, 1.0f);
+		shipNormY_ = std::clamp(normY, 0.0f, 1.0f);
+		shipVelX_ = std::clamp(velX, -2.0f, 2.0f);
+		shipVelY_ = std::clamp(velY, -2.0f, 2.0f);
+		shipGlow_ = std::clamp(glowIntensity, 0.0f, 1.5f);
+	}
+
+	void WingVisualizer::TriggerVisualizerRipple(float normX,
+												   float normY,
+												   float strength,
+												   uint32_t colorRgb) noexcept {
+		size_t slot = kMaxRipples;
+		float oldestAge = -1.0f;
+		size_t oldestIdx = 0u;
+		for (size_t i = 0u; i < kMaxRipples; ++i) {
+			if (!ripples_[i].active) {
+				slot = i;
+				break;
+			}
+			if (ripples_[i].age > oldestAge) {
+				oldestAge = ripples_[i].age;
+				oldestIdx = i;
+			}
+		}
+		if (slot >= kMaxRipples) {
+			slot = oldestIdx;
+		}
+		const float clampedStrength = std::clamp(strength, 0.1f, 2.0f);
+		VisualizerRipple& rp = ripples_[slot];
+		rp.normX = std::clamp(normX, 0.0f, 1.0f);
+		rp.normY = std::clamp(normY, 0.0f, 1.0f);
+		rp.radius = 0.0f;
+		rp.maxRadius = 0.24f + 0.28f * std::min(1.6f, clampedStrength);
+		rp.strength = clampedStrength;
+		rp.age = 0.0f;
+		rp.duration = 0.65f + 0.35f * std::min(1.5f, clampedStrength);
+		rp.colorRgb = colorRgb;
+		rp.active = true;
+	}
+
+	size_t WingVisualizer::ActiveRippleCount() const noexcept {
+		size_t count = 0u;
+		for (const auto& rp : ripples_) {
+			if (rp.active) {
+				++count;
+			}
+		}
+		return count;
 	}
 
 	void WingVisualizer::Update(float dt, const audio::AudioTelemetry& telemetry) noexcept {
@@ -161,6 +228,44 @@ namespace game {
 			mergeAmount01_ = std::min(targetMergeAmount01_, mergeAmount01_ + clampedDt * 4.5f);
 		} else if (mergeAmount01_ > targetMergeAmount01_) {
 			mergeAmount01_ = std::max(targetMergeAmount01_, mergeAmount01_ - clampedDt * 4.0f);
+		}
+
+		for (VisualizerRipple& rp : ripples_) {
+			if (!rp.active) {
+				continue;
+			}
+			rp.age += clampedDt;
+			if (rp.age >= rp.duration) {
+				rp.active = false;
+				continue;
+			}
+			const float t = std::clamp(rp.age / std::max(0.01f, rp.duration), 0.0f, 1.0f);
+			const float easeOut = 1.0f - (1.0f - t) * (1.0f - t);
+			rp.radius = rp.maxRadius * easeOut;
+		}
+
+		for (ShipWakePoint& wp : shipWake_) {
+			if (!wp.active) {
+				continue;
+			}
+			wp.age += clampedDt;
+			if (wp.age >= 0.42f) {
+				wp.active = false;
+			}
+		}
+		if (shipActive_) {
+			shipWakeAccum_ += clampedDt;
+			if (shipWakeAccum_ >= 0.032f) {
+				shipWakeAccum_ = 0.0f;
+				ShipWakePoint& wp = shipWake_[shipWakeWritePos_];
+				wp.normX = shipNormX_;
+				wp.normY = shipNormY_;
+				wp.velX = shipVelX_;
+				wp.velY = shipVelY_;
+				wp.age = 0.0f;
+				wp.active = true;
+				shipWakeWritePos_ = (shipWakeWritePos_ + 1u) % shipWake_.size();
+			}
 		}
 	}
 
@@ -953,6 +1058,140 @@ namespace game {
 
 		float chargeR = 0.0f, chargeG = 0.0f, chargeB = 0.0f;
 		UnpackColor(effectivePal.primaryRail, chargeR, chargeG, chargeB);
+
+		// Interactive full-screen merged pass with ship flight wake & expanding orb ripples (zero allocations)
+		if (isMerged && (shipActive_ || ActiveRippleCount() > 0u)) {
+			std::array<size_t, kMaxRipples> activeRipples{};
+			size_t activeRippleN = 0u;
+			for (size_t i = 0u; i < kMaxRipples; ++i) {
+				if (ripples_[i].active) {
+					activeRipples[activeRippleN++] = i;
+				}
+			}
+
+			const float fbW = static_cast<float>(fb.Width());
+			const float fbH = static_cast<float>(fb.Height());
+			const float screenCx = fbW * 0.5f;
+			const float screenAspect = fbW / std::max(1.0f, fbH);
+			const int fullQW = (fb.Width() + kBlockSize - 1) / kBlockSize;
+			const float invFbW = 1.0f / std::max(1.0f, fbW);
+			const float invFbH = 1.0f / std::max(1.0f, fbH);
+			const float curHalfGap = 0.5f * static_cast<float>(std::max(0, curRightInner - curLeftInner));
+
+			float shipR = 0.0f, shipG = 0.0f, shipB = 0.0f;
+			UnpackColor(effectivePal.accentFlash, shipR, shipG, shipB);
+
+			for (int fy = 0; fy < qH; ++fy) {
+				const int py0 = curTop + fy * kBlockSize;
+				const int py1 = std::min(curBottom, py0 + kBlockSize);
+				const float sy = (static_cast<float>(py0) + 0.5f * static_cast<float>(kBlockSize)) * invFbH;
+				const float nyNorm = (static_cast<float>(fy) / static_cast<float>(std::max(1, qH - 1))) * 2.0f - 1.0f;
+
+				for (int fx = 0; fx < fullQW; ++fx) {
+					const int px0 = fx * kBlockSize;
+					const int px1 = std::min(fb.Width(), px0 + kBlockSize);
+					const float cellCx = static_cast<float>(px0) + 0.5f * static_cast<float>(kBlockSize);
+					if (cellCx >= static_cast<float>(curLeftInner) && cellCx < static_cast<float>(curRightInner)) {
+						continue;
+					}
+
+					const float sx = cellCx * invFbW;
+					float dispX = 0.0f;
+					float dispY = 0.0f;
+					float addR = 0.0f;
+					float addG = 0.0f;
+					float addB = 0.0f;
+
+					if (shipActive_) {
+						const float dx = (sx - shipNormX_) * screenAspect;
+						const float dy = sy - shipNormY_;
+						const float d2 = dx * dx + dy * dy;
+						if (d2 < 0.0484f) { // radius < 0.22
+							const float dist = std::sqrt(d2) + 1e-4f;
+							const float fall = (1.0f - dist / 0.22f);
+							const float fall2 = fall * fall;
+							const float swirl = 0.032f * fall2 * (0.45f + shipGlow_);
+							dispX += (-dy / dist) * swirl - shipVelX_ * 0.018f * fall2;
+							dispY += (dx / dist) * swirl - shipVelY_ * 0.018f * fall2;
+							const float aura = fall2 * (0.35f + 0.50f * shipGlow_);
+							addR += shipR * aura;
+							addG += shipG * aura;
+							addB += shipB * aura;
+						}
+
+						for (const ShipWakePoint& wp : shipWake_) {
+							if (!wp.active) continue;
+							const float wx = (sx - wp.normX) * screenAspect;
+							const float wy = sy - wp.normY;
+							const float wd2 = wx * wx + wy * wy;
+							if (wd2 >= 0.0196f) continue; // radius < 0.14
+							const float ageFade = 1.0f - wp.age / 0.42f;
+							const float wDist = std::sqrt(wd2) + 1e-4f;
+							const float wFall = (1.0f - wDist / 0.14f) * ageFade;
+							dispX -= wp.velX * 0.014f * wFall;
+							dispY -= wp.velY * 0.014f * wFall;
+							addR += chargeR * wFall * 0.30f;
+							addG += chargeG * wFall * 0.30f;
+							addB += chargeB * wFall * 0.30f;
+						}
+					}
+
+					for (size_t ri = 0u; ri < activeRippleN; ++ri) {
+						const VisualizerRipple& rp = ripples_[activeRipples[ri]];
+						const float maxBox = rp.radius + 0.14f;
+						if (std::abs(sx - rp.normX) > maxBox || std::abs(sy - rp.normY) > maxBox) {
+							continue;
+						}
+						const float dx = (sx - rp.normX) * screenAspect;
+						const float dy = sy - rp.normY;
+						const float dist = std::sqrt(dx * dx + dy * dy) + 1e-4f;
+						const float bandW = 0.034f + 0.014f * rp.strength;
+						const float delta = dist - rp.radius;
+						if (std::abs(delta) > bandW * 2.5f) {
+							continue;
+						}
+						const float ringBand = std::exp(-(delta * delta) / (bandW * bandW));
+						const float lifeFade = 1.0f - std::clamp(rp.age / std::max(0.01f, rp.duration), 0.0f, 1.0f);
+						const float amp = 0.026f * rp.strength * ringBand * lifeFade;
+						dispX += (dx / dist) * amp;
+						dispY += (dy / dist) * amp;
+
+						float rr = 0.0f, rg = 0.0f, rb = 0.0f;
+						UnpackColor(rp.colorRgb, rr, rg, rb);
+						const float lum = ringBand * lifeFade * (0.45f + 0.42f * rp.strength);
+						addR += rr * lum;
+						addG += rg * lum;
+						addB += rb * lum;
+					}
+
+					const float srcScreenX = std::clamp(sx + dispX, 0.0f, 1.0f) * fbW;
+					const float srcScreenY = std::clamp(sy + dispY, 0.0f, 1.0f) * fbH;
+					const float distFromCenter = std::max(0.0f, std::abs(srcScreenX - screenCx) - curHalfGap);
+					const int srcQx = std::clamp(static_cast<int>(distFromCenter / static_cast<float>(kBlockSize)), 0, qW - 1);
+					const int srcQy = std::clamp(static_cast<int>((srcScreenY - static_cast<float>(curTop)) / static_cast<float>(kBlockSize)), 0, qH - 1);
+
+					const RgbaPixel& basePx = primaryBuf_[static_cast<size_t>(srcQy) * static_cast<size_t>(qW) + static_cast<size_t>(srcQx)];
+					const float nxNorm = static_cast<float>(srcQx) / static_cast<float>(std::max(1, qW - 1));
+					const float radial = std::min(1.0f, std::sqrt(nxNorm * nxNorm * 0.75f + nyNorm * nyNorm * 0.55f));
+					const float vignette = 1.0f - mergeAmount01_ * (0.44f - 0.14f * radial);
+
+					const uint8_t outR = ClampByte(static_cast<float>(basePx.r) * vignette + addR);
+					const uint8_t outG = ClampByte(static_cast<float>(basePx.g) * vignette + addG);
+					const uint8_t outB = ClampByte(static_cast<float>(basePx.b) * vignette + addB);
+					if (outR < 3u && outG < 3u && outB < 3u) {
+						continue;
+					}
+
+					for (int py = py0; py < py1; ++py) {
+						for (int px = px0; px < px1; ++px) {
+							if (px >= curLeftInner && px < curRightInner) continue;
+							BlendWingPixel(fb, px, py, outR, outG, outB);
+						}
+					}
+				}
+			}
+			return;
+		}
 
 		for (int qy = 0; qy < qH; ++qy) {
 			const int py0 = curTop + qy * kBlockSize;

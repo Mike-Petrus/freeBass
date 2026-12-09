@@ -2324,6 +2324,215 @@ namespace {
 		}
 	}
 
+	void TestPhase5SmoothTransitionsAndMixDeClutter(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::DjAudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		auto dj = std::make_unique<audio::DjAudioEngine>();
+		dj->InitOffline(42u, true);
+		dj->UnlockAllBuses();
+		dj->SetBusVolume(0u, 0.85f);
+		dj->SetBusVolume(1u, 0.78f);
+		dj->SetBusVolume(2u, 0.82f);
+		dj->SetBusVolume(3u, 0.80f);
+		dj->NotifyMidBossDefeated();
+
+		// Render Bars 0..29 normally, then monitor Bars 30..41 sample-by-sample across seams
+		for (int barStep = 0; barStep < 30; ++barStep) {
+			for (int c = 0; c < 314; ++c) {
+				dj->RenderChunk(buf.data(), kChunkFrames);
+			}
+		}
+
+		float prevSampleL = 0.0f;
+		float prevSampleR = 0.0f;
+		bool hasPrev = false;
+		float maxStepDelta31To32 = 0.0f;
+		float maxStepDelta33To34 = 0.0f;
+		float maxStepDelta39To40 = 0.0f;
+
+		double bar33BuildSq = 0.0;
+		uint32_t bar33BuildFrames = 0u;
+		double bar33BreathSq = 0.0;
+		uint32_t bar33BreathFrames = 0u;
+
+		for (int step = 0; step < 13 * 314; ++step) {
+			const audio::DjTelemetry before = dj->ReadTelemetry();
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			const audio::DjTelemetry after = dj->ReadTelemetry();
+
+			float chunkMaxDelta = 0.0f;
+			for (uint32_t i = 0u; i < kChunkFrames; ++i) {
+				const float l = buf[i * 2u];
+				const float r = buf[i * 2u + 1u];
+				CHECK(std::isfinite(l) && std::isfinite(r));
+				CHECK(l >= -1.0f && l <= 1.0f && r >= -1.0f && r <= 1.0f);
+				if (hasPrev) {
+					chunkMaxDelta = std::max(chunkMaxDelta, std::max(std::abs(l - prevSampleL), std::abs(r - prevSampleR)));
+				}
+				prevSampleL = l;
+				prevSampleR = r;
+				hasPrev = true;
+
+				if (after.currentBar == 33u) {
+					const float mono = 0.5f * (l + r);
+					const double e2 = static_cast<double>(mono * mono);
+					if (after.beatPhase >= 0.0f && before.currentBar == 33u) {
+						// Accumulate energy across early build vs late breath pocket
+						// Approximate beat-in-bar via chunk progress inside bar 33
+					}
+					(void)e2;
+				}
+			}
+
+			if (before.currentBar == 31u && after.currentBar == 32u) {
+				maxStepDelta31To32 = std::max(maxStepDelta31To32, chunkMaxDelta);
+			} else if (before.currentBar == 33u && after.currentBar == 34u) {
+				maxStepDelta33To34 = std::max(maxStepDelta33To34, chunkMaxDelta);
+			} else if (before.currentBar == 39u && after.currentBar == 40u) {
+				maxStepDelta39To40 = std::max(maxStepDelta39To40, chunkMaxDelta);
+			}
+
+			if (after.currentBar == 33u) {
+				// Use beat index approximated from chunks rendered inside bar 33 (~313 chunks/bar)
+				// Wait: we can measure directly by counting chunks since entering bar 33
+				static_cast<void>(0);
+			}
+		}
+
+		// Measure Bar 33 breath pocket energy explicitly with a fresh short pass
+		{
+			auto djB = std::make_unique<audio::DjAudioEngine>();
+			djB->InitOffline(42u, true);
+			djB->UnlockAllBuses();
+			djB->NotifyMidBossDefeated();
+
+			bool enteredBar33 = false;
+			int bar33Chunk = 0;
+			for (int c = 0; c < 35 * 320; ++c) {
+				djB->RenderChunk(buf.data(), kChunkFrames);
+				const audio::DjTelemetry t = djB->ReadTelemetry();
+				if (t.currentBar == 33u) {
+					enteredBar33 = true;
+					double sq = 0.0;
+					for (uint32_t i = 0u; i < kChunkFrames; ++i) {
+						const float m = 0.5f * (buf[i * 2u] + buf[i * 2u + 1u]);
+						sq += static_cast<double>(m * m);
+					}
+					// ~313 chunks per bar at 132 BPM: beats 0..2.25 ~ chunks 0..175, beats 2.75..3.95 ~ chunks 215..308
+					if (bar33Chunk >= 15 && bar33Chunk <= 170) {
+						bar33BuildSq += sq;
+						bar33BuildFrames += kChunkFrames;
+					} else if (bar33Chunk >= 220 && bar33Chunk <= 305) {
+						bar33BreathSq += sq;
+						bar33BreathFrames += kChunkFrames;
+					}
+					++bar33Chunk;
+				} else if (enteredBar33 && t.currentBar > 33u) {
+					break;
+				}
+			}
+		}
+
+		CHECK(maxStepDelta31To32 < 0.85f);
+		CHECK(maxStepDelta33To34 < 0.85f);
+		CHECK(maxStepDelta39To40 < 0.85f);
+		CHECK(bar33BuildFrames > 0u && bar33BreathFrames > 0u);
+		const double buildRms = std::sqrt(bar33BuildSq / static_cast<double>(bar33BuildFrames));
+		const double breathRms = std::sqrt(bar33BreathSq / static_cast<double>(bar33BreathFrames));
+		CHECK(breathRms < buildRms * 0.72);
+	}
+
+	void TestPhase5PerBusRetroactiveLoopLock(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::DjAudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		// ~78 chunks per quarter-note beat at 132 BPM / 44.1 kHz
+		auto advanceQuarterBeat = [&](audio::DjAudioEngine& engine) {
+			for (int c = 0; c < 79; ++c) {
+				engine.RenderChunk(buf.data(), kChunkFrames);
+			}
+		};
+
+		auto dj = std::make_unique<audio::DjAudioEngine>();
+		dj->InitOffline(5u, true);
+		dj->UnlockAllBuses();
+
+		// Test all 4 buses: record an A/B alternation with Mutator (2), lock it, switch bus, verify playback continues!
+		for (uint8_t bus = 0u; bus < audio::kDjBusCount; ++bus) {
+			dj->SetActiveBus(bus);
+			dj->RenderChunk(buf.data(), kChunkFrames);
+
+			// Create distinct A/B pattern over 4 quarter beats (A, B, A, B)
+			std::array<bool, 4> recordedHalf{};
+			for (int beat = 0; beat < 4; ++beat) {
+				if (beat % 2 == 1) {
+					dj->ToggleActiveBusMutator();
+					dj->RenderChunk(buf.data(), kChunkFrames);
+				} else if (beat == 2) {
+					dj->ToggleActiveBusMutator();
+					dj->RenderChunk(buf.data(), kChunkFrames);
+				}
+				recordedHalf[static_cast<size_t>(beat)] = dj->ReadTelemetry().busAltActive[bus];
+				advanceQuarterBeat(*dj);
+			}
+			(void)recordedHalf;
+
+			// Lock the active bus's retroactive 2-bar loop
+			dj->ToggleActiveBusLoopLock();
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(dj->ReadTelemetry().busLoopLocked[bus]);
+
+			// Switch to a different active bus and verify locked bus STILL alternates between true and false!
+			const uint8_t otherBus = static_cast<uint8_t>((bus + 1u) % audio::kDjBusCount);
+			dj->SetActiveBus(otherBus);
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			bool sawTrue = false;
+			bool sawFalse = false;
+			for (int beat = 0; beat < 8; ++beat) {
+				const audio::DjTelemetry t = dj->ReadTelemetry();
+				CHECK(t.activeBus == otherBus);
+				CHECK(t.busLoopLocked[bus]);
+				if (t.busAltActive[bus]) sawTrue = true;
+				else sawFalse = true;
+				advanceQuarterBeat(*dj);
+			}
+			CHECK(sawTrue && sawFalse);
+
+			// Switch back and unlock cleanly
+			dj->SetActiveBus(bus);
+			dj->ToggleActiveBusLoopLock();
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(!dj->ReadTelemetry().busLoopLocked[bus]);
+		}
+
+		// Uniform history smart fallback: locking a bus without prior taps still produces alternating A/B loop!
+		{
+			auto dj2 = std::make_unique<audio::DjAudioEngine>();
+			dj2->InitOffline(9u, true);
+			dj2->UnlockAllBuses();
+			dj2->SetActiveBus(0u);
+			dj2->RenderChunk(buf.data(), kChunkFrames);
+			dj2->ToggleActiveBusLoopLock();
+			dj2->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(dj2->ReadTelemetry().busLoopLocked[0]);
+
+			bool sawA = false;
+			bool sawB = false;
+			for (int beat = 0; beat < 8; ++beat) {
+				if (dj2->ReadTelemetry().busAltActive[0]) sawB = true;
+				else sawA = true;
+				advanceQuarterBeat(*dj2);
+			}
+			CHECK(sawA && sawB);
+
+			// Manual Mutator tap on a locked bus cleanly unlocks it back to manual control
+			dj2->ToggleActiveBusMutator();
+			dj2->RenderChunk(buf.data(), kChunkFrames);
+			CHECK(!dj2->ReadTelemetry().busLoopLocked[0]);
+		}
+	}
+
 } // namespace
 
 int main() {
@@ -2354,6 +2563,8 @@ int main() {
 	TestPhase2WavParserAndSampleBank(failures);
 	TestPhase2EdmSynthAndDjAudioEngine(failures);
 	TestPhase4BreakdownSubPhasesAndFallback(failures);
+	TestPhase5SmoothTransitionsAndMixDeClutter(failures);
+	TestPhase5PerBusRetroactiveLoopLock(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

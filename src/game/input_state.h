@@ -74,6 +74,7 @@ namespace game {
 		bool liveFilterHeld = false;  // Hold: 1 or Gamepad West (Square)
 		bool mutatorPressed = false;  // Tap: 2 or Gamepad North (Triangle)
 		bool fillPressed = false;     // Tap: 3 or Gamepad East (Circle)
+		bool loopLockPressed = false; // Tap: Space / 4 or Gamepad South (Cross)
 	};
 
 	// Unified Keyboard+Mouse and SDL_Gamepad (DualSense / standard) twin-stick input handler.
@@ -118,6 +119,7 @@ namespace game {
 		int8_t pendingBusCycle_ = 0;
 		bool pendingMutator_ = false;
 		bool pendingFill_ = false;
+		bool pendingLoopLock_ = false;
 		bool prevFireHeld_ = false;
 		bool prevLeftTriggerHeld_ = false;
 		bool prevSouthHeld_ = false;

@@ -295,6 +295,7 @@ namespace game {
 			const bool isSel = (b == game_.ActiveBus());
 			const bool unlocked = t.busUnlocked[b];
 			const bool cooling = t.busCoolingDown[b];
+			const bool loopLocked = t.busLoopLocked[b];
 			const float vol = std::clamp(t.busVolume[b], 0.0f, 1.0f);
 			const float peak = std::clamp(t.busPeakGauge[b], 0.0f, 1.0f);
 			const BusVisualTheme& theme = GetBusVisualTheme(b);
@@ -304,6 +305,15 @@ namespace game {
 							  isSel ? theme.primaryColor : (unlocked ? ScaleColor(theme.primaryColor, 0.45f) : 0x223044FFu));
 
 			DrawPixelText(fb, cx + 6, mixerY0 + 6, theme.shortName, 1, unlocked ? theme.primaryColor : 0x5A6A80FFu, false);
+			if (unlocked && loopLocked) {
+				const float pulse = 0.55f + 0.45f * (1.0f - std::clamp(t.beatPhase, 0.0f, 1.0f));
+				const uint32_t loopBase = t.busAltActive[b] ? 0x38FF9CFFu : 0x48F8FFFFu;
+				const uint32_t loopCol = LerpColor(loopBase, 0xFFFFFFFFu, pulse * 0.45f);
+				const int lw = MeasurePixelTextWidth("LOOP", 1);
+				const int lx = cx + meterCardW - lw - 7;
+				FillRectAdditive2D(fb, lx - 2, mixerY0 + 4, lw + 4, 11, ScaleColor(loopBase, 0.32f));
+				DrawPixelText(fb, lx, mixerY0 + 6, "LOOP", 1, loopCol, true);
+			}
 
 			const int barTop = mixerY0 + 22;
 			const int barH = 104;
@@ -354,17 +364,18 @@ namespace game {
 		FillRect2D(fb, rightX0, rightY0, rightW, 114, 0x080D16D8u);
 		DrawRectOutline2D(fb, rightX0, rightY0, rightW, 114, 0x204068FFu);
 
-		const int pillW = std::max(60, (rightW - 28) / 3);
+		const int pillW = std::max(44, (rightW - 30) / 4);
 		const auto drawDeckPill = [&](int idx, const char* lbl, bool active, uint32_t col) {
-			const int px = rightX0 + 8 + idx * (pillW + 6);
+			const int px = rightX0 + 8 + idx * (pillW + 4);
 			const int py = rightY0 + 10;
 			FillRect2D(fb, px, py, pillW, 20, active ? ScaleColor(col, 0.35f) : 0x101826FFu);
 			DrawRectOutline2D(fb, px, py, pillW, 20, active ? col : 0x2B4058FFu);
-			DrawPixelText(fb, px + 6, py + 6, lbl, 1, active ? 0xFFFFFFFFu : 0x7A92AEFFu, false);
+			DrawPixelText(fb, px + 4, py + 6, lbl, 1, active ? 0xFFFFFFFFu : 0x7A92AEFFu, false);
 		};
 		drawDeckPill(0, "1:FLT", t.liveFilterActive, 0xFFAE38FFu);
 		drawDeckPill(1, "2:MUT", t.busAltActive[game_.ActiveBus()], 0x38FF9CFFu);
 		drawDeckPill(2, "3:FIL", t.fillArmed, 0xFF42D0FFu);
+		drawDeckPill(3, "SPC:LOOP", t.busLoopLocked[game_.ActiveBus()], 0x48F8FFFFu);
 
 		// Active .wav sample name for active bus
 		const audio::SampleCategory cat = CurrentCategoryForBus(game_.ActiveBus());
@@ -375,9 +386,9 @@ namespace game {
 		DrawPixelText(fb, rightX0 + 10, rightY0 + 56, cleanSample.c_str(), 1, 0xE6F6FFFFu, false);
 
 		DrawPixelText(fb, rightX0 + 10, rightY0 + 78,
-					  game_.IsBonusFlightActive() ? "WASD/ARROWS:2D FLIGHT  Q/E:BUS" : "A/D:MOVE  Q/E:BUS  W/S:VOL",
+					  game_.IsBonusFlightActive() ? "WASD/ARROWS:2D FLIGHT  SPC:LOOP" : "A/D:MOVE  Q/E:BUS  W/S:VOL",
 					  1, 0x84B4D8FFu, false);
-		DrawPixelText(fb, rightX0 + 10, rightY0 + 92, "[/]:WAV  U:ALL  R:RETRY  F1:MODE", 1, 0x84B4D8FFu, false);
+		DrawPixelText(fb, rightX0 + 10, rightY0 + 92, "SPC:LOOP  [/]:WAV  U:ALL  R:RETRY", 1, 0x84B4D8FFu, false);
 
 		// 6. Outcome Overlay (Completed / Failed)
 		if (game_.Outcome() != StageOutcome::Playing) {

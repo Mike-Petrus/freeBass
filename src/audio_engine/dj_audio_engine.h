@@ -28,6 +28,7 @@ namespace audio {
 		static constexpr uint32_t kRenderChunkFrames = 256;
 		static constexpr float kDriveZoneThreshold = 0.75f;
 		static constexpr float kDefaultBusVolume = 0.65f;
+		static constexpr size_t kLoopSlotsPerBus = 8u;
 
 		DjAudioEngine() = default;
 		~DjAudioEngine();
@@ -52,8 +53,10 @@ namespace audio {
 		void NudgeActiveBusVolume(float delta) noexcept;
 		void SetLiveFilterHeld(bool held) noexcept;
 		void ToggleActiveBusMutator() noexcept;
+		void ToggleActiveBusLoopLock() noexcept;
 		void ArmQuantizedFill() noexcept;
 		void NotifyMidBossDefeated() noexcept;
+		void TriggerBonusPickup(uint8_t tier) noexcept;
 		void UnlockAllBuses() noexcept;
 		void StartNewStage(uint32_t seed) noexcept;
 		void CycleSample(SampleCategory cat, int delta) noexcept;
@@ -78,8 +81,10 @@ namespace audio {
 			NudgeActiveBusVolume,
 			SetLiveFilterHeld,
 			ToggleActiveBusMutator,
+			ToggleActiveBusLoopLock,
 			ArmQuantizedFill,
 			NotifyMidBossDefeated,
+			TriggerBonusPickup,
 			UnlockAllBuses,
 			StartNewStage,
 			SetSampleIndex
@@ -96,6 +101,7 @@ namespace audio {
 
 		void InitSequencerState(uint32_t seed) noexcept;
 		void ProcessCommands() noexcept;
+		void OnQuarterBeatBoundary(uint8_t slot8) noexcept;
 		void UpdateBreakdownSubPhase() noexcept;
 		void HandleBarDownbeat(uint32_t absoluteBar) noexcept;
 		void TriggerEventsInBeatWindow(float beatStart, float beatEnd, bool inclusiveStart) noexcept;
@@ -143,6 +149,12 @@ namespace audio {
 		std::array<uint8_t, kDjBusCount> cooldownBarsRemaining_{ 0u, 0u, 0u, 0u };
 		std::array<bool, kDjBusCount> peakTransitionArmed_{ false, false, false, false };
 		std::array<bool, kDjBusCount> busAltActive_{ false, false, false, false };
+		std::array<bool, kDjBusCount> busLoopLocked_{ false, false, false, false };
+		std::array<std::array<bool, kLoopSlotsPerBus>, kDjBusCount> beatHistory_{};
+		std::array<std::array<bool, kLoopSlotsPerBus>, kDjBusCount> lockedPattern_{};
+		uint8_t lastQuarterSlot_ = 255u;
+		bool breathCutTriggeredThisBar_ = false;
+		const music::TransitionContour* activeContour_ = nullptr;
 		std::array<uint32_t, kDjBusCount> busHitCounter_{ 0u, 0u, 0u, 0u };
 		std::array<uint32_t, kDjBusCount> grooveShiftCount_{ 0u, 0u, 0u, 0u };
 

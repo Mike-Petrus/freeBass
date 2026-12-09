@@ -47,6 +47,7 @@ namespace audio {
 		std::array<bool, kDjBusCount> busUnlocked{ true, false, false, false };
 		std::array<bool, kDjBusCount> busCoolingDown{ false, false, false, false };
 		std::array<bool, kDjBusCount> busAltActive{ false, false, false, false };
+		std::array<bool, kDjBusCount> busLoopLocked{ false, false, false, false };
 		std::array<uint32_t, kDjBusCount> busHitCounter{ 0u, 0u, 0u, 0u };
 
 		std::array<float, 256> waveform{};
