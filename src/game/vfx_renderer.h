@@ -153,6 +153,13 @@ namespace game {
 		void SetVisualizerMergeTarget(float target01) noexcept { wings_.SetMergeTarget(target01); }
 		void SetVisualizerMergeImmediate(float amount01) noexcept { wings_.SetMergeAmountImmediate(amount01); }
 		float VisualizerMergeAmount() const noexcept { return wings_.MergeAmount(); }
+		void SetOrganicWingMode(bool enabled) noexcept { wings_.SetOrganicEdgeMode(enabled); }
+		bool IsOrganicWingMode() const noexcept { return wings_.IsOrganicEdgeEnabled(); }
+		void SetWingEncroachmentTarget(float target01) noexcept { wings_.SetEncroachmentTarget(target01); }
+		void SetWingEncroachmentImmediate(float amount01) noexcept { wings_.SetEncroachmentImmediate(amount01); }
+		float WingEncroachment() const noexcept { return wings_.Encroachment(); }
+		void SetWingCorridorLumCapTarget(float lum01) noexcept { wings_.SetCorridorLumCapTarget(lum01); }
+		size_t ActiveWingEdgeParticleCount() const noexcept { return wings_.ActiveEdgeParticleCount(); }
 		void SetVisualizerShipInteraction(bool active,
 										  float normX,
 										  float normY,

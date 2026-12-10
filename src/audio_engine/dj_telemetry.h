@@ -52,6 +52,8 @@ namespace audio {
 		uint32_t stageSeed = 1u;
 		uint8_t keyRoot = 2u;  // PitchClass::D
 		uint8_t keyScale = 3u; // ScaleType::Phrygian
+		float nearMissDipEnv = 0.0f;
+		bool autoMixEnabled = false;
 
 		uint8_t activeLoopCountInBeat = 0u;      // 1..4 during CountIn, else 0
 		float activeLoopRecProgress01 = 0.0f;    // 0.0..1.0 during 2-bar Recording

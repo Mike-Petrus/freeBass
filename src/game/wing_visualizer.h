@@ -71,6 +71,21 @@ namespace game {
 		static constexpr int kBlockSize = 4;
 		static constexpr float kTransitionDuration = 0.80f;
 		static constexpr size_t kMaxRipples = 16;
+		static constexpr size_t kMaxEdgeParticles = 256;
+
+		struct EdgeParticle {
+			float x = 0.0f;
+			float y = 0.0f;
+			float vx = 0.0f;
+			float vy = 0.0f;
+			float age = 0.0f;
+			float lifetime = 0.65f;
+			uint8_t r = 255u;
+			uint8_t g = 255u;
+			uint8_t b = 255u;
+			uint8_t size = 1u;
+			bool active = false;
+		};
 
 		struct VisualizerRipple {
 			float normX = 0.5f;
@@ -95,6 +110,20 @@ namespace game {
 			mergeAmount01_ = targetMergeAmount01_ = std::clamp(amount01, 0.0f, 1.0f);
 		}
 		float MergeAmount() const noexcept { return mergeAmount01_; }
+		void SetOrganicEdgeMode(bool enabled) noexcept;
+		bool IsOrganicEdgeEnabled() const noexcept { return organicEdgeEnabled_; }
+		void SetEncroachmentTarget(float target01) noexcept {
+			targetEncroachment01_ = std::clamp(target01, 0.0f, 1.0f);
+		}
+		void SetEncroachmentImmediate(float amount01) noexcept {
+			encroachment01_ = targetEncroachment01_ = std::clamp(amount01, 0.0f, 1.0f);
+		}
+		float Encroachment() const noexcept { return encroachment01_; }
+		void SetCorridorLumCapTarget(float lum01) noexcept {
+			targetCorridorLumCap_ = std::clamp(lum01, 0.15f, 1.0f);
+		}
+		float CorridorLumCap() const noexcept { return corridorLumCap_; }
+		size_t ActiveEdgeParticleCount() const noexcept;
 		void SetShipInteraction(bool active,
 								float normX,
 								float normY,
@@ -205,10 +234,23 @@ namespace game {
 								  const ColorPalette& pal,
 								  const audio::AudioTelemetry& telemetry) const noexcept;
 
+		float EvaluateOrganicEdgeOffset(int qy, bool rightSide) const noexcept;
+		void RenderOrganicWingsPass(Framebuffer& fb,
+									const LaneRect& lane,
+									const ColorPalette& effectivePal,
+									int qHalfW,
+									int qFullH,
+									float wingWaveTimer) const noexcept;
+
+		int screenWidth_ = 1280;
+		int screenHeight_ = 720;
+		LaneRect lane_{};
 		int qMaxW_ = 128;
 		int qMaxH_ = 180;
 		mutable std::vector<RgbaPixel> primaryBuf_{};
 		mutable std::vector<RgbaPixel> prevBuf_{};
+		std::vector<float> edgePhaseTable_{};
+		std::vector<uint8_t> edgeNoiseTable_{};
 
 		WingMode currentMode_ = WingMode::SpectrumBars;
 		WingMode prevMode_ = WingMode::SpectrumBars;
@@ -243,6 +285,15 @@ namespace game {
 		float shipVelX_ = 0.0f;
 		float shipVelY_ = 0.0f;
 		float shipGlow_ = 0.0f;
+
+		bool organicEdgeEnabled_ = false;
+		float encroachment01_ = 0.12f;
+		float targetEncroachment01_ = 0.12f;
+		float corridorLumCap_ = 0.36f;
+		float targetCorridorLumCap_ = 0.36f;
+		float edgeParticleSpawnAccum_ = 0.0f;
+		uint32_t edgeColorSeed_ = 0x3C6EF372u;
+		std::array<EdgeParticle, kMaxEdgeParticles> edgeParticles_{};
 	};
 
 } // namespace game

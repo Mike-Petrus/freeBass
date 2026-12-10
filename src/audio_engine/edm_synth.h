@@ -51,6 +51,8 @@ namespace audio {
 		void SetBusFilterLatched(const std::array<bool, kBusCount>& latched) noexcept;
 		void TriggerBassPitchDive(uint8_t startMidi, uint8_t endMidi, float velocity01, float durationSec) noexcept;
 		void SetSynthFillSweep(float sweep01) noexcept;
+		void TriggerNearMissFilterDip(float intensity01) noexcept;
+		void SetAutoMixState(bool enabled, float masterEnergy01) noexcept;
 
 		// Triggers a drum or FX one-shot (falls back to native DSP if SampleCategory is empty).
 		void TriggerOneShot(SampleCategory cat,
@@ -82,6 +84,7 @@ namespace audio {
 		float KickPulse() const noexcept { return kickPulse_; }
 		float LiveFilterCutoffHz() const noexcept { return djHpfCutoffHz_; }
 		bool LiveFilterActive() const noexcept { return liveFilterHeld_ || djHpfSweep01_ > 0.02f; }
+		float NearMissDipEnv() const noexcept { return nearMissDipEnv_; }
 
 	private:
 		struct SvfFilter {
@@ -242,6 +245,13 @@ namespace audio {
 		float djHpfSweep01_ = 0.0f;
 		float djHpfCutoffHz_ = 30.0f;
 
+		bool autoMixEnabled_ = false;
+		float autoMixEnergy01_ = 0.35f;
+		float nearMissDipIntensity_ = 0.0f;
+		float nearMissDipTimer_ = 0.0f;
+		float nearMissDipDuration_ = 0.42f;
+		float nearMissDipEnv_ = 0.0f;
+
 		// Sub-impact punch triggered when releasing a deep live DJ filter sweep
 		bool releasePunchActive_ = false;
 		double releasePunchPhase_ = 0.0;
@@ -273,9 +283,11 @@ namespace audio {
 		SvfFilter bus3FxL_{};
 		SvfFilter bus3FxR_{};
 
-		// Master resonant DJ HPF (Deck Slot 1)
+		// Master resonant DJ HPF (Deck Slot 1) & Action-Score Near-Miss resonant LPF
 		SvfFilter masterDjHpfL_{};
 		SvfFilter masterDjHpfR_{};
+		SvfFilter masterNearMissLpfL_{};
+		SvfFilter masterNearMissLpfR_{};
 
 		std::unique_ptr<FxBuffers> fx_;
 	};

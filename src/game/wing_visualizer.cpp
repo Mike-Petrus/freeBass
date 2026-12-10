@@ -95,14 +95,36 @@ namespace game {
 			: WingMode::SupernovaKaleidoscope;
 	}
 
-	WingVisualizer::WingVisualizer(int screenWidth, int screenHeight, [[maybe_unused]] const LaneRect& initialLane) {
-		const int fullW = std::max(64, screenWidth);
-		const int fullH = std::max(64, screenHeight);
+	WingVisualizer::WingVisualizer(int screenWidth, int screenHeight, const LaneRect& initialLane)
+		: screenWidth_(std::max(64, screenWidth))
+		, screenHeight_(std::max(64, screenHeight))
+		, lane_(initialLane) {
+		const int fullW = screenWidth_;
+		const int fullH = screenHeight_;
 		qMaxW_ = (fullW + kBlockSize - 1) / kBlockSize;
 		qMaxH_ = (fullH + kBlockSize - 1) / kBlockSize;
 		const size_t totalPixels = static_cast<size_t>(qMaxW_) * static_cast<size_t>(qMaxH_);
 		primaryBuf_.assign(totalPixels, RgbaPixel{});
 		prevBuf_.assign(totalPixels, RgbaPixel{});
+
+		// Pre-allocate deterministic organic edge phase & noise tables (zero per-frame allocations)
+		edgePhaseTable_.resize(static_cast<size_t>(qMaxH_));
+		for (int y = 0; y < qMaxH_; ++y) {
+			const float ny = static_cast<float>(y) / static_cast<float>(std::max(1, qMaxH_ - 1));
+			const uint32_t h = static_cast<uint32_t>(y * 747796405u + 2891336453u);
+			const float jitter = (static_cast<float>((h >> 16) & 0xFFu) / 255.0f - 0.5f) * 6.0f;
+			edgePhaseTable_[static_cast<size_t>(y)] = ny * 7.2f + jitter * 0.14f;
+		}
+		edgeNoiseTable_.resize(totalPixels);
+		for (int y = 0; y < qMaxH_; ++y) {
+			for (int x = 0; x < qMaxW_; ++x) {
+				uint32_t n = static_cast<uint32_t>(x * 374761393u + y * 668265263u + 1442695041u);
+				n = (n ^ (n >> 13)) * 1274126177u;
+				n ^= (n >> 16);
+				edgeNoiseTable_[static_cast<size_t>(y) * static_cast<size_t>(qMaxW_) + static_cast<size_t>(x)] =
+					static_cast<uint8_t>(n & 0xFFu);
+			}
+		}
 	}
 
 	void WingVisualizer::Reset() noexcept {
@@ -134,6 +156,43 @@ namespace game {
 		shipVelX_ = 0.0f;
 		shipVelY_ = 0.0f;
 		shipGlow_ = 0.0f;
+		encroachment01_ = 0.12f;
+		targetEncroachment01_ = 0.12f;
+		corridorLumCap_ = 0.36f;
+		targetCorridorLumCap_ = 0.36f;
+		edgeParticleSpawnAccum_ = 0.0f;
+		for (auto& ep : edgeParticles_) ep.active = false;
+	}
+
+	void WingVisualizer::SetOrganicEdgeMode(bool enabled) noexcept {
+		organicEdgeEnabled_ = enabled;
+		if (!enabled) {
+			for (auto& ep : edgeParticles_) {
+				ep.active = false;
+			}
+			edgeParticleSpawnAccum_ = 0.0f;
+		}
+	}
+
+	size_t WingVisualizer::ActiveEdgeParticleCount() const noexcept {
+		size_t count = 0u;
+		for (const auto& ep : edgeParticles_) {
+			if (ep.active) {
+				++count;
+			}
+		}
+		return count;
+	}
+
+	float WingVisualizer::EvaluateOrganicEdgeOffset(int qy, bool rightSide) const noexcept {
+		const int idx = std::clamp(qy, 0, std::max(0, qMaxH_ - 1));
+		const float phase = edgePhaseTable_.empty() ? 0.0f : edgePhaseTable_[static_cast<size_t>(idx)];
+		const float sideFlip = rightSide ? 1.35f : 0.0f;
+		const float h1 = std::sin(phase * 1.15f - animTime_ * 2.1f + sideFlip) * 18.0f;
+		const float h2 = std::sin(phase * 2.70f + animTime_ * 3.4f - sideFlip * 0.7f) * 9.5f;
+		const float h3 = std::cos(phase * 4.80f - animTime_ * 4.9f + sideFlip) * 4.5f;
+		const float kickScale = 1.0f + smoothedKick_ * 0.45f;
+		return (h1 + h2 + h3) * kickScale;
 	}
 
 	void WingVisualizer::SetShipInteraction(bool active,
@@ -265,6 +324,80 @@ namespace game {
 				wp.age = 0.0f;
 				wp.active = true;
 				shipWakeWritePos_ = (shipWakeWritePos_ + 1u) % shipWake_.size();
+			}
+		}
+
+		// Continuous organic encroachment & edge-dissolve particle shedding
+		if (encroachment01_ < targetEncroachment01_) {
+			encroachment01_ = std::min(targetEncroachment01_, encroachment01_ + clampedDt * 1.8f);
+		} else if (encroachment01_ > targetEncroachment01_) {
+			encroachment01_ = std::max(targetEncroachment01_, encroachment01_ - clampedDt * 1.8f);
+		}
+		if (corridorLumCap_ < targetCorridorLumCap_) {
+			corridorLumCap_ = std::min(targetCorridorLumCap_, corridorLumCap_ + clampedDt * 2.2f);
+		} else if (corridorLumCap_ > targetCorridorLumCap_) {
+			corridorLumCap_ = std::max(targetCorridorLumCap_, corridorLumCap_ - clampedDt * 2.2f);
+		}
+
+		if (organicEdgeEnabled_) {
+			const float drag = std::exp(-clampedDt * 2.4f);
+			for (EdgeParticle& ep : edgeParticles_) {
+				if (!ep.active) {
+					continue;
+				}
+				ep.age += clampedDt;
+				if (ep.age >= ep.lifetime) {
+					ep.active = false;
+					continue;
+				}
+				ep.vx *= drag;
+				ep.vy *= drag;
+				ep.x += ep.vx * clampedDt;
+				ep.y += ep.vy * clampedDt;
+			}
+
+			const float spawnRate = 24.0f + 78.0f * encroachment01_ + 96.0f * smoothedKick_;
+			edgeParticleSpawnAccum_ += spawnRate * clampedDt;
+			const float halfLaneW = 0.5f * static_cast<float>(std::max(64, lane_.width));
+			while (edgeParticleSpawnAccum_ >= 1.0f) {
+				edgeParticleSpawnAccum_ -= 1.0f;
+				size_t slot = kMaxEdgeParticles;
+				for (size_t i = 0u; i < kMaxEdgeParticles; ++i) {
+					if (!edgeParticles_[i].active) {
+						slot = i;
+						break;
+					}
+				}
+				if (slot >= kMaxEdgeParticles) {
+					break;
+				}
+
+				const uint32_t r0 = StepRng(edgeColorSeed_);
+				const uint32_t r1 = StepRng(edgeColorSeed_);
+				const bool rightSide = (r0 & 1u) != 0u;
+				const float yFrac = static_cast<float>((r0 >> 8) & 0xFFFFu) / 65535.0f;
+				const float py = static_cast<float>(lane_.top) + yFrac * static_cast<float>(std::max(1, lane_.height));
+				const int qy = std::clamp(static_cast<int>(py) / kBlockSize, 0, std::max(0, qMaxH_ - 1));
+				const float wave = EvaluateOrganicEdgeOffset(qy, rightSide);
+				const float jitterX = (static_cast<float>((r1 >> 8) & 0xFFu) / 255.0f - 0.5f) * 26.0f;
+
+				const float edgeX = rightSide
+					? (static_cast<float>(lane_.right) - encroachment01_ * (halfLaneW * 1.04f) - wave + jitterX)
+					: (static_cast<float>(lane_.left) + encroachment01_ * (halfLaneW * 1.04f) + wave + jitterX);
+
+				const float inwardSpeed = (28.0f + 56.0f * smoothedKick_ + 44.0f * encroachment01_) *
+										  (0.65f + 0.70f * (static_cast<float>((r1 >> 16) & 0xFFu) / 255.0f));
+				const float vyDrift = (static_cast<float>((r1 >> 24) & 0xFFu) / 255.0f - 0.5f) * 34.0f;
+
+				EdgeParticle& ep = edgeParticles_[slot];
+				ep.x = std::clamp(edgeX, 4.0f, static_cast<float>(screenWidth_ - 4));
+				ep.y = std::clamp(py, 4.0f, static_cast<float>(screenHeight_ - 4));
+				ep.vx = rightSide ? -inwardSpeed : inwardSpeed;
+				ep.vy = vyDrift;
+				ep.age = 0.0f;
+				ep.lifetime = 0.42f + 0.36f * (static_cast<float>((r0 >> 24) & 0xFFu) / 255.0f);
+				ep.size = ((r1 & 7u) == 0u) ? 2u : 1u;
+				ep.active = true;
 			}
 		}
 	}
@@ -941,12 +1074,201 @@ namespace game {
 		}
 	}
 
+	void WingVisualizer::RenderOrganicWingsPass(Framebuffer& fb,
+												const LaneRect& lane,
+												const ColorPalette& effectivePal,
+												int qHalfW,
+												int qFullH,
+												[[maybe_unused]] float wingWaveTimer) const noexcept {
+		std::array<size_t, kMaxRipples> activeRipples{};
+		size_t activeRippleN = 0u;
+		for (size_t i = 0u; i < kMaxRipples; ++i) {
+			if (ripples_[i].active) {
+				activeRipples[activeRippleN++] = i;
+			}
+		}
+
+		const float fbW = static_cast<float>(fb.Width());
+		const float fbH = static_cast<float>(fb.Height());
+		const float invFbW = 1.0f / std::max(1.0f, fbW);
+		const float invFbH = 1.0f / std::max(1.0f, fbH);
+		const float screenCx = fbW * 0.5f;
+		const float screenAspect = fbW / std::max(1.0f, fbH);
+		const int fullQW = (fb.Width() + kBlockSize - 1) / kBlockSize;
+		const float halfLaneW = 0.5f * static_cast<float>(std::max(64, lane.width));
+		const float featherPx = 36.0f + 28.0f * encroachment01_ + 16.0f * smoothedKick_;
+		const float invFeather = 1.0f / std::max(8.0f, featherPx);
+
+		for (int qy = 0; qy < qFullH; ++qy) {
+			const int py0 = qy * kBlockSize;
+			const int py1 = std::min(fb.Height(), py0 + kBlockSize);
+			const float sy = (static_cast<float>(py0) + 0.5f * static_cast<float>(kBlockSize)) * invFbH;
+			const float waveL = EvaluateOrganicEdgeOffset(qy, false);
+			const float waveR = EvaluateOrganicEdgeOffset(qy, true);
+			const float leftEdgeX = static_cast<float>(lane.left) + encroachment01_ * (halfLaneW * 1.06f) + waveL;
+			const float rightEdgeX = static_cast<float>(lane.right) - encroachment01_ * (halfLaneW * 1.06f) - waveR;
+
+			for (int fx = 0; fx < fullQW; ++fx) {
+				const int px0 = fx * kBlockSize;
+				const int px1 = std::min(fb.Width(), px0 + kBlockSize);
+				const float cellCx = static_cast<float>(px0) + 0.5f * static_cast<float>(kBlockSize);
+				const float sx = cellCx * invFbW;
+
+				const float dL = (leftEdgeX - cellCx) * invFeather;
+				const float dR = (cellCx - rightEdgeX) * invFeather;
+				const float signedSpan = std::max(dL, dR);
+
+				const float noise = edgeNoiseTable_.empty()
+					? 0.5f
+					: static_cast<float>(edgeNoiseTable_[static_cast<size_t>(qy) * static_cast<size_t>(qMaxW_) +
+														 static_cast<size_t>(std::min(fx, qMaxW_ - 1))]) / 255.0f;
+				const float rawMask = std::clamp(0.5f + signedSpan + (noise - 0.5f) * 0.42f, 0.0f, 1.0f);
+				const float edgeAlpha = rawMask * rawMask * (3.0f - 2.0f * rawMask);
+				if (edgeAlpha <= 0.02f) {
+					continue;
+				}
+
+				float dispX = 0.0f;
+				float dispY = 0.0f;
+				float addR = 0.0f;
+				float addG = 0.0f;
+				float addB = 0.0f;
+
+				for (size_t ri = 0u; ri < activeRippleN; ++ri) {
+					const VisualizerRipple& rp = ripples_[activeRipples[ri]];
+					const float maxBox = rp.radius + 0.20f;
+					if (std::abs(sx - rp.normX) > maxBox || std::abs(sy - rp.normY) > maxBox) {
+						continue;
+					}
+					const float dx = (sx - rp.normX) * screenAspect;
+					const float dy = sy - rp.normY;
+					const float dist = std::sqrt(dx * dx + dy * dy) + 1e-4f;
+					const float bandW = 0.055f + 0.016f * rp.strength;
+					const float delta = dist - rp.radius;
+					if (std::abs(delta) > bandW * 2.6f) {
+						continue;
+					}
+					const float lifeT = std::clamp(rp.age / std::max(0.01f, rp.duration), 0.0f, 1.0f);
+					const float lifeFade = (1.0f - lifeT) * (1.0f - lifeT);
+					const float envelope = std::exp(-(delta * delta) / (bandW * bandW)) * lifeFade;
+					const float wave = std::sin(dist * 46.0f - rp.age * 16.0f);
+					const float radialOffset = 0.022f * std::min(1.25f, rp.strength) * wave * envelope;
+					dispX += (dx / dist) * radialOffset;
+					dispY += (dy / dist) * radialOffset;
+
+					float rr = 0.0f, rg = 0.0f, rb = 0.0f;
+					UnpackColor(rp.colorRgb, rr, rg, rb);
+					const float shimmer = std::max(0.0f, wave) * envelope * std::min(0.10f, 0.065f * rp.strength);
+					addR += rr * shimmer;
+					addG += rg * shimmer;
+					addB += rb * shimmer;
+				}
+
+				addR = std::min(addR, 30.0f);
+				addG = std::min(addG, 30.0f);
+				addB = std::min(addB, 30.0f);
+
+				const float srcScreenX = std::clamp(sx + dispX, 0.0f, 1.0f) * fbW;
+				const float srcScreenY = std::clamp(sy + dispY, 0.0f, 1.0f) * fbH;
+				const float distFromCenter = std::abs(srcScreenX - screenCx);
+				const float wingFracX = std::clamp(1.0f - distFromCenter / std::max(1.0f, screenCx), 0.0f, 1.0f);
+				const int srcQx = std::clamp(static_cast<int>(wingFracX * static_cast<float>(qHalfW - 1)), 0, qHalfW - 1);
+				const int srcQy = std::clamp(static_cast<int>(srcScreenY / static_cast<float>(kBlockSize)), 0, qFullH - 1);
+
+				const RgbaPixel& basePx = primaryBuf_[static_cast<size_t>(srcQy) * static_cast<size_t>(qHalfW) + static_cast<size_t>(srcQx)];
+
+				// Combat readability veil inside the active 3:4 corridor
+				const bool inCorridor = (cellCx >= static_cast<float>(lane.left) && cellCx <= static_cast<float>(lane.right));
+				float lumScale = edgeAlpha;
+				if (inCorridor) {
+					lumScale *= corridorLumCap_;
+				}
+
+				const uint8_t outR = ClampByte((static_cast<float>(basePx.r) + addR) * lumScale);
+				const uint8_t outG = ClampByte((static_cast<float>(basePx.g) + addG) * lumScale);
+				const uint8_t outB = ClampByte((static_cast<float>(basePx.b) + addB) * lumScale);
+				if (outR < 3u && outG < 3u && outB < 3u) {
+					continue;
+				}
+
+				for (int py = py0; py < py1; ++py) {
+					for (int px = px0; px < px1; ++px) {
+						BlendWingPixel(fb, px, py, outR, outG, outB);
+					}
+				}
+			}
+		}
+
+		// Render shedding edge particles drifting inward into the corridor
+		float midR = 0.0f, midG = 0.0f, midB = 0.0f;
+		float highR = 0.0f, highG = 0.0f, highB = 0.0f;
+		UnpackColor(effectivePal.wingMid, midR, midG, midB);
+		UnpackColor(effectivePal.wingHigh, highR, highG, highB);
+
+		for (size_t i = 0u; i < kMaxEdgeParticles; ++i) {
+			const EdgeParticle& ep = edgeParticles_[i];
+			if (!ep.active) {
+				continue;
+			}
+			const float lifeFrac = 1.0f - std::clamp(ep.age / std::max(0.01f, ep.lifetime), 0.0f, 1.0f);
+			const float fade = lifeFrac * lifeFrac;
+			const float colorMix = ((i & 1u) == 0u) ? 0.25f : 0.78f;
+			const uint8_t pr = ClampByte((midR + (highR - midR) * colorMix) * fade);
+			const uint8_t pg = ClampByte((midG + (highG - midG) * colorMix) * fade);
+			const uint8_t pb = ClampByte((midB + (highB - midB) * colorMix) * fade);
+			if (pr < 2u && pg < 2u && pb < 2u) {
+				continue;
+			}
+			const int ix = static_cast<int>(std::lround(ep.x));
+			const int iy = static_cast<int>(std::lround(ep.y));
+			BlendWingPixel(fb, ix, iy, pr, pg, pb);
+			if (ep.size >= 2u) {
+				BlendWingPixel(fb, ix + 1, iy, pr, pg, pb);
+				BlendWingPixel(fb, ix, iy + 1, pr, pg, pb);
+				BlendWingPixel(fb, ix + 1, iy + 1, pr, pg, pb);
+			}
+		}
+	}
+
 	void WingVisualizer::Render(Framebuffer& fb,
 								const LaneRect& lane,
 								const ColorPalette& pal,
 								const audio::AudioTelemetry& telemetry,
 								float wingWaveTimer,
 								uint32_t wingWaveColor) const noexcept {
+		if (organicEdgeEnabled_) {
+			const int qHalfW = std::clamp((fb.Width() / 2 + kBlockSize - 1) / kBlockSize, 4, qMaxW_);
+			const int qFullH = std::clamp((fb.Height() + kBlockSize - 1) / kBlockSize, 4, qMaxH_);
+			const ColorPalette effectivePal = ApplyBreakdownOverdrive(pal, breakdownPhase_, breakdownProgress_, animTime_);
+			RenderModeToBuffer(currentMode_, primaryBuf_, qHalfW, qFullH, effectivePal, telemetry, wingWaveTimer, wingWaveColor);
+			if (transitioning_) {
+				RenderModeToBuffer(prevMode_, prevBuf_, qHalfW, qFullH, effectivePal, telemetry, wingWaveTimer, wingWaveColor);
+				const float progress = std::clamp(transitionTimer_ / kTransitionDuration, 0.0f, 1.0f);
+				const float easeP = progress * progress * (3.0f - 2.0f * progress);
+				float flashR = 0.0f, flashG = 0.0f, flashB = 0.0f;
+				UnpackColor(effectivePal.accentFlash, flashR, flashG, flashB);
+				for (int qy = 0; qy < qFullH; ++qy) {
+					const float v = static_cast<float>(qy) / static_cast<float>(std::max(1, qFullH - 1));
+					for (int qx = 0; qx < qHalfW; ++qx) {
+						const float u = static_cast<float>(qx) / static_cast<float>(std::max(1, qHalfW - 1));
+						const float coord = wipeRadial_
+							? std::sqrt(u * u + (v - 0.5f) * (v - 0.5f) * 2.2f) * 0.72f
+							: v;
+						const float front = easeP * 1.24f - 0.12f;
+						const float blend = std::clamp((front - coord + 0.12f) / 0.24f, 0.0f, 1.0f);
+						const float scanFlare = std::exp(-std::abs(coord - front) * 18.0f) * (1.0f - progress * 0.35f);
+						const size_t idx = static_cast<size_t>(qy) * static_cast<size_t>(qHalfW) + static_cast<size_t>(qx);
+						const RgbaPixel& oldP = prevBuf_[idx];
+						RgbaPixel& newP = primaryBuf_[idx];
+						newP.r = ClampByte(static_cast<float>(oldP.r) + (static_cast<float>(newP.r) - static_cast<float>(oldP.r)) * blend + flashR * scanFlare);
+						newP.g = ClampByte(static_cast<float>(oldP.g) + (static_cast<float>(newP.g) - static_cast<float>(oldP.g)) * blend + flashG * scanFlare);
+						newP.b = ClampByte(static_cast<float>(oldP.b) + (static_cast<float>(newP.b) - static_cast<float>(oldP.b)) * blend + flashB * scanFlare);
+					}
+				}
+			}
+			RenderOrganicWingsPass(fb, lane, effectivePal, qHalfW, qFullH, wingWaveTimer);
+			return;
+		}
 		const bool isMerged = (mergeAmount01_ > 0.001f);
 		const int cx = fb.Width() / 2;
 		const int curTop = isMerged

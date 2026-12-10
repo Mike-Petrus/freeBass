@@ -112,6 +112,7 @@ namespace game {
 			usingGamepadAim_ = false;
 			if (event.button.button == SDL_BUTTON_RIGHT) {
 				pendingDash_ = true;
+				pendingBarrelRoll_ = true;
 			} else if (event.button.button == SDL_BUTTON_MIDDLE) {
 				pendingSpecial_ = true;
 			}
@@ -133,6 +134,10 @@ namespace game {
 					pendingFilterToggle_ = true;
 				} else if (event.key.key == SDLK_3) {
 					pendingFill_ = true;
+				} else if (event.key.key == SDLK_LSHIFT || event.key.key == SDLK_RSHIFT) {
+					pendingBarrelRoll_ = true;
+				} else if (event.key.key == SDLK_F) {
+					pendingAutoFireToggle_ = true;
 				} else if (event.key.key == SDLK_RETURN ||
 						   event.key.key == SDLK_KP_ENTER ||
 						   event.key.key == SDLK_R) {
@@ -342,6 +347,51 @@ namespace game {
 		state.fillPressed = pendingFill_ || eastEdge;
 		state.loopLockPressed = pendingLoopLock_ || southEdge;
 
+		// 5. v3.0 Action-Score Pure Arcade Movement, Fire, Barrel-Roll & Auto-Fire Toggle
+		float arcKbX = 0.0f;
+		float arcKbY = 0.0f;
+		if (keyState != nullptr) {
+			if (keyState[SDL_SCANCODE_D] || keyState[SDL_SCANCODE_RIGHT]) {
+				arcKbX += 1.0f;
+			}
+			if (keyState[SDL_SCANCODE_A] || keyState[SDL_SCANCODE_LEFT]) {
+				arcKbX -= 1.0f;
+			}
+			if (keyState[SDL_SCANCODE_W] || keyState[SDL_SCANCODE_UP]) {
+				arcKbY += 1.0f;
+			}
+			if (keyState[SDL_SCANCODE_S] || keyState[SDL_SCANCODE_DOWN]) {
+				arcKbY -= 1.0f;
+			}
+		}
+		if (dpadRightHeld) {
+			arcKbX += 1.0f;
+		}
+		if (dpadLeftHeld) {
+			arcKbX -= 1.0f;
+		}
+		if (dpadUpHeld) {
+			arcKbY += 1.0f;
+		}
+		if (dpadDownHeld) {
+			arcKbY -= 1.0f;
+		}
+		const Vec2f arcKbNorm = NormalizeVec2(arcKbX, arcKbY);
+		float arcX = arcKbNorm.x + stickMove.x;
+		float arcY = arcKbNorm.y + stickMove.y;
+		const float arcLenSq = arcX * arcX + arcY * arcY;
+		if (arcLenSq > 1.0f) {
+			const float invArcLen = 1.0f / std::sqrt(arcLenSq);
+			arcX *= invArcLen;
+			arcY *= invArcLen;
+		}
+		state.arcadeMoveX = arcX;
+		state.arcadeMoveY = arcY;
+		state.arcadeFireHeld = mouseLeftHeld || rightTriggerHeld ||
+							   (keyState != nullptr && keyState[SDL_SCANCODE_SPACE]);
+		state.arcadeBarrelRollPressed = pendingBarrelRoll_ || leftShoulderEdge || rightShoulderEdge || southEdge;
+		state.autoFireTogglePressed = pendingAutoFireToggle_;
+
 		pendingDash_ = false;
 		pendingSpecial_ = false;
 		pendingRestart_ = false;
@@ -349,6 +399,8 @@ namespace game {
 		pendingFilterToggle_ = false;
 		pendingFill_ = false;
 		pendingLoopLock_ = false;
+		pendingBarrelRoll_ = false;
+		pendingAutoFireToggle_ = false;
 
 		return state;
 	}

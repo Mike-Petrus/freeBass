@@ -219,6 +219,12 @@ namespace audio {
 		liveFilterHeld_ = false;
 		djHpfSweep01_ = 0.0f;
 		djHpfCutoffHz_ = 30.0f;
+		autoMixEnabled_ = false;
+		autoMixEnergy01_ = 0.35f;
+		nearMissDipIntensity_ = 0.0f;
+		nearMissDipTimer_ = 0.0f;
+		nearMissDipDuration_ = 0.42f;
+		nearMissDipEnv_ = 0.0f;
 		releasePunchActive_ = false;
 		releasePunchPhase_ = 0.0;
 		releasePunchEnv_ = 0.0f;
@@ -249,6 +255,8 @@ namespace audio {
 		bus3FxR_.Reset();
 		masterDjHpfL_.Reset();
 		masterDjHpfR_.Reset();
+		masterNearMissLpfL_.Reset();
+		masterNearMissLpfR_.Reset();
 
 		if (fx_) {
 			fx_->Reset();
@@ -340,6 +348,18 @@ namespace audio {
 
 	void EdmSynth::SetSynthFillSweep(float sweep01) noexcept {
 		synthFillSweep_ = std::clamp(sweep01, 0.0f, 1.0f);
+	}
+
+	void EdmSynth::TriggerNearMissFilterDip(float intensity01) noexcept {
+		const float clamped = std::clamp(intensity01, 0.25f, 1.0f);
+		nearMissDipIntensity_ = std::max(nearMissDipIntensity_, clamped);
+		nearMissDipDuration_ = 0.36f + 0.12f * nearMissDipIntensity_;
+		nearMissDipTimer_ = nearMissDipDuration_;
+	}
+
+	void EdmSynth::SetAutoMixState(bool enabled, float masterEnergy01) noexcept {
+		autoMixEnabled_ = enabled;
+		autoMixEnergy01_ = std::clamp(masterEnergy01, 0.0f, 1.0f);
 	}
 
 	void EdmSynth::TriggerImpactPunch() noexcept {
@@ -681,7 +701,9 @@ namespace audio {
 				continue;
 			}
 			const float vol = std::clamp(busVolumes_[b], 0.0f, 1.0f);
-			const float spotlight = (b == static_cast<size_t>(activeBus_)) ? 1.2589f : 0.8414f;
+			const float spotlight = autoMixEnabled_
+				? 1.0f
+				: ((b == static_cast<size_t>(activeBus_)) ? 1.2589f : 0.8414f);
 			targetBusGain[b] = vol * spotlight;
 			targetBusDrive[b] = (vol >= kDriveZoneThreshold && !busCoolingDown_[b]) ? 1.0f : 0.0f;
 		}
@@ -750,6 +772,30 @@ namespace audio {
 				djHpfSweep01_ = std::max(0.0f, djHpfSweep01_ - dt * 9.5f);
 			}
 			djHpfCutoffHz_ = 36.0f * std::pow(72.0f, djHpfSweep01_); // 36 Hz -> ~2592 Hz
+
+			// Action-Score Near-Miss resonant LPF dip + reverb shimmer envelope
+			float targetDipEnv = 0.0f;
+			if (nearMissDipTimer_ > 0.0f) {
+				nearMissDipTimer_ = std::max(0.0f, nearMissDipTimer_ - dt);
+				const float dur = std::max(0.10f, nearMissDipDuration_);
+				const float progress = std::clamp(1.0f - (nearMissDipTimer_ / dur), 0.0f, 1.0f);
+				float shape = 1.0f;
+				if (progress < 0.18f) {
+					shape = progress / 0.18f;
+				} else if (progress > 0.45f) {
+					const float tail = std::clamp(1.0f - (progress - 0.45f) / 0.55f, 0.0f, 1.0f);
+					shape = std::pow(tail, 1.6f);
+				}
+				targetDipEnv = nearMissDipIntensity_ * shape;
+			}
+			const float dipAlpha = (targetDipEnv > nearMissDipEnv_)
+				? (1.0f - std::exp(-dt / 0.010f))
+				: (1.0f - std::exp(-dt / 0.032f));
+			nearMissDipEnv_ += (targetDipEnv - nearMissDipEnv_) * dipAlpha;
+			if (nearMissDipTimer_ <= 0.0f && nearMissDipEnv_ < 0.001f) {
+				nearMissDipEnv_ = 0.0f;
+				nearMissDipIntensity_ = 0.0f;
+			}
 
 			float bus0L = 0.0f, bus0R = 0.0f;
 			float bus1L = 0.0f, bus1R = 0.0f;
@@ -957,7 +1003,8 @@ namespace audio {
 					const float baseCut = (bass_.acidMode ? 190.0f : 230.0f) + 95.0f * busFilterSmooth_[2] * fxLfo;
 					const float envSpan = (bass_.acidMode ? 2600.0f : 680.0f) + 1850.0f * busFilterSmooth_[2];
 					const float tensionSweep = 1100.0f * breakdownProgress01_ * tensionMixSmooth_;
-					const float cutoff = baseCut + envSpan * bass_.filterEnv * spotlightLift * driveLift + tensionSweep;
+					const float autoBassLift = autoMixEnabled_ ? (220.0f * autoMixEnergy01_) : 0.0f;
+					const float cutoff = baseCut + envSpan * bass_.filterEnv * spotlightLift * driveLift + tensionSweep + autoBassLift;
 					const float q = (bass_.acidMode ? (bass_.accent ? 4.6f : 3.4f) : 1.4f) +
 									2.6f * busFilterSmooth_[2] + 0.6f * tensionMixSmooth_;
 
@@ -1025,7 +1072,8 @@ namespace audio {
 				const float driveLift = (1.0f + 0.26f * smoothedBusDrive_[3]) * (1.0f + 0.26f * heavyDropMixSmooth_);
 				const float baseCut = (sv.isPad ? 500.0f : (sv.isArp ? 340.0f : 420.0f)) +
 									  1100.0f * synthFillSweep_ +
-									  2300.0f * breakdownProgress01_ * breakdownProgress01_ * tensionMixSmooth_;
+									  2300.0f * breakdownProgress01_ * breakdownProgress01_ * tensionMixSmooth_ +
+									  (autoMixEnabled_ ? (650.0f * autoMixEnergy01_) : 0.0f);
 				const float envSpan = (sv.isArp ? (2150.0f + (sv.accent ? 1200.0f : 0.0f)) : 2300.0f) * spotlightLift * driveLift;
 				const float cutoff = baseCut + envSpan * sv.filterEnv;
 				const float q = (sv.isArp ? (sv.accent ? 2.10f : 1.55f) : (sv.accent ? 2.1f : 1.35f)) +
@@ -1083,13 +1131,19 @@ namespace audio {
 					0.26f + bdLift + 0.34f * tensionMixSmooth_ + 0.28f * heavyDropMixSmooth_ +
 					reverbBoostSmooth_ + 0.34f * busFilterSmooth_[3]);
 				const float bus3DelBase = std::min(0.86f,
-					0.34f + 0.12f * breakdownMixSmooth_ + 0.10f * heavyDropMixSmooth_ + 0.44f * busFilterSmooth_[3]);
+					0.34f + 0.12f * breakdownMixSmooth_ + 0.10f * heavyDropMixSmooth_ + 0.44f * busFilterSmooth_[3] +
+					(autoMixEnabled_ ? (0.10f * autoMixEnergy01_) : 0.0f));
 				const float bus3WetRev = bus3RevBase * smoothedBusGain_[3];
 				const float bus3WetDel = bus3DelBase * smoothedBusGain_[3];
 				reverbInL += bus3L * bus3WetRev;
 				reverbInR += bus3R * bus3WetRev;
 				delayInL += bus3L * bus3WetDel;
 				delayInR += bus3R * bus3WetDel;
+
+				if (nearMissDipEnv_ > 0.002f) {
+					reverbInL += (bus1L * smoothedBusGain_[1] + bus3L * smoothedBusGain_[3]) * 0.42f * nearMissDipEnv_;
+					reverbInR += (bus1R * smoothedBusGain_[1] + bus3R * smoothedBusGain_[3]) * 0.42f * nearMissDipEnv_;
+				}
 			}
 
 			// 6. Algorithmic Stereo Reverb (8 damped parallel combs + 4 allpass + 6.5 kHz warm return LPF)
@@ -1141,7 +1195,8 @@ namespace audio {
 				const float wetScale = 0.18f +
 					0.11f * std::max(breakdownMixSmooth_, heavyDropMixSmooth_) +
 					0.13f * tensionMixSmooth_ +
-					0.08f * reverbBoostSmooth_;
+					0.08f * reverbBoostSmooth_ +
+					0.15f * nearMissDipEnv_;
 				float rLpL = 0.0f, rBpL = 0.0f, rHpL = 0.0f;
 				float rLpR = 0.0f, rBpR = 0.0f, rHpR = 0.0f;
 				fx_->reverbReturnLpfL.Process(accL * wetScale, 6500.0f, 0.707f, sr, rLpL, rBpL, rHpL);
@@ -1212,6 +1267,24 @@ namespace audio {
 				if (releasePunchEnv_ < 0.002f) {
 					releasePunchActive_ = false;
 				}
+			}
+
+			// 9B. Action-Score Near-Miss Master Resonant LPF Dip
+			if (nearMissDipEnv_ > 0.002f) {
+				const float dipCutHz = 14000.0f * std::pow(480.0f / 14000.0f, std::clamp(nearMissDipEnv_, 0.0f, 1.0f));
+				const float dipQ = 0.707f + 1.85f * nearMissDipEnv_;
+				float lpL = 0.0f, bpL = 0.0f, hpL = 0.0f;
+				float lpR = 0.0f, bpR = 0.0f, hpR = 0.0f;
+				masterNearMissLpfL_.Process(mixL, dipCutHz, dipQ, sr, lpL, bpL, hpL);
+				masterNearMissLpfR_.Process(mixR, dipCutHz, dipQ, sr, lpR, bpR, hpR);
+				const float dipBlend = std::clamp(nearMissDipEnv_ * 1.35f, 0.0f, 1.0f);
+				mixL = mixL * (1.0f - dipBlend) + lpL * dipBlend;
+				mixR = mixR * (1.0f - dipBlend) + lpR * dipBlend;
+			} else {
+				float lpL = 0.0f, bpL = 0.0f, hpL = 0.0f;
+				float lpR = 0.0f, bpR = 0.0f, hpR = 0.0f;
+				masterNearMissLpfL_.Process(mixL, 16000.0f, 0.707f, sr, lpL, bpL, hpL);
+				masterNearMissLpfR_.Process(mixR, 16000.0f, 0.707f, sr, lpR, bpR, hpR);
 			}
 
 			// 10. Master Bus Glue & -0.5 dB Brickwall Safety Limiter

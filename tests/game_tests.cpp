@@ -1,5 +1,7 @@
 #include "audio_engine/audio_engine.h"
 #include "audio_engine/dj_audio_engine.h"
+#include "game/action_score_game.h"
+#include "game/action_score_rules.h"
 #include "game/arena_game.h"
 #include "game/arena_rules.h"
 #include "game/color_palette.h"
@@ -2462,6 +2464,148 @@ namespace {
 		stage->Render(fb, db, *vfx, tel, 1.0f);
 	}
 
+	void TestV3ActionScoreScaleBarrelRollUpgradesAndWings(int& failures) {
+		// 1. Arcade Scale & Hitbox Ratio Discipline
+		const float widthPct = game::kActionPlayerVisualWidth / game::kActionCorridorWidth;
+		CHECK(widthPct >= 0.04f && widthPct <= 0.06f);
+		CHECK(game::kActionPlayerHitboxRadius < game::kActionPlayerVisualHalfWidth);
+		CHECK(game::kActionPlayerGrazeRadius > game::kActionPlayerHitboxRadius * 2.0f);
+
+		auto djAudio = std::make_unique<audio::DjAudioEngine>();
+		djAudio->InitOffline(31u, false);
+		auto vfx = std::make_unique<game::VfxRenderer>(1280, 720);
+		auto arcade = std::make_unique<game::ActionScoreGame>(*djAudio);
+		arcade->Reset(*vfx);
+
+		Framebuffer fb(1280, 720);
+		Depthbuffer db(1280, 720);
+		CHECK(fb.Width() == 1280 && fb.Height() == 720);
+
+		audio::DjTelemetry tel{};
+		tel.bpm = 132.0;
+		tel.playing = true;
+
+		// 2. Barrel-Roll grants i-frames, respects cooldown, and grazing a mine triggers Near-Miss + ripple without damage
+		const int initialShields = arcade->Shields();
+		CHECK(initialShields == game::kActionMaxShields);
+
+		arcade->SpawnMineForTest(arcade->ShipX() + 0.36f, arcade->ShipY());
+		game::InputState rollInput{};
+		rollInput.arcadeMoveX = 1.0f;
+		rollInput.arcadeBarrelRollPressed = true;
+		arcade->Update(0.016f, rollInput, tel, *vfx);
+
+		CHECK(arcade->IsBarrelRolling());
+		CHECK(arcade->BarrelRollInvulnTimer() > 0.0f);
+		CHECK(arcade->BarrelRollCooldown() > 0.5f);
+
+		// Advance through roll right over the mine -> zero shield damage + Near-Miss triggered!
+		for (int i = 0; i < 6; ++i) {
+			vfx->UpdateBackdrop(0.02f, 132.0, game::ToVisualTelemetry(tel));
+			arcade->Update(0.02f, game::InputState{}, tel, *vfx);
+		}
+		CHECK(arcade->Shields() == initialShields);
+		CHECK(arcade->NearMissCount() >= 1u);
+		CHECK(vfx->ActiveVisualizerRippleCount() >= 1u);
+
+		// Attempting second barrel-roll immediately while on cooldown is ignored
+		const float cdBefore = arcade->BarrelRollCooldown();
+		CHECK(cdBefore > 0.4f);
+		game::InputState spamRoll{};
+		spamRoll.arcadeBarrelRollPressed = true;
+		arcade->Update(0.016f, spamRoll, tel, *vfx);
+		CHECK(arcade->BarrelRollCooldown() <= cdBefore);
+
+		// 3. Shmup Spread Upgrade Ladder (X1 -> X3 -> X5 -> X7), Weapon Swap, Bass Missiles & Left/Right Fork Consumption
+		CHECK(arcade->CurrentSpread() == game::SpreadTier::X1);
+		CHECK(arcade->ActiveWeapon() == game::PrimaryWeaponType::MachineGun);
+		CHECK(arcade->MissileLevel() == 0u);
+
+		// Spawn Left=SpreadUpgrade, Right=SwapToWave ahead of ship's Y -> move left to pick up SpreadUpgrade (X3 -> X5 -> X7)
+		for (int step = 0; step < 3; ++step) {
+			arcade->SpawnPickupForkForTest(game::ActionPickupKind::SpreadUpgrade,
+										   game::ActionPickupKind::SwapToWave,
+										   arcade->ShipY() + 0.85f);
+			CHECK(arcade->ActivePickupCount() == 2u);
+			// Steer smoothly toward left fork (-2.85f)
+			game::InputState steerLeft{};
+			for (int i = 0; i < 65; ++i) {
+				steerLeft.arcadeMoveX = std::clamp((-2.85f - arcade->ShipX()) * 2.5f, -1.0f, 1.0f);
+				arcade->Update(0.02f, steerLeft, tel, *vfx);
+				if (arcade->ActivePickupCount() == 0u) {
+					break;
+				}
+			}
+			CHECK(arcade->ActivePickupCount() == 0u); // Twin dissolved cleanly!
+		}
+		CHECK(arcade->CurrentSpread() == game::SpreadTier::X7);
+
+		// Firing X7 spread spawns 7 projectiles
+		game::InputState fireInput{};
+		fireInput.arcadeFireHeld = true;
+		// Wait out fire cooldown
+		for (int i = 0; i < 10; ++i) {
+			arcade->Update(0.02f, fireInput, tel, *vfx);
+			if (arcade->ActiveProjectileCount() >= 7u) {
+				break;
+			}
+		}
+		CHECK(arcade->ActiveProjectileCount() >= 7u);
+
+		// Pick up Right fork (SwapToWave) -> switches to WaveEmitter & dissolves left twin
+		arcade->SpawnPickupForkForTest(game::ActionPickupKind::ShieldCell,
+									   game::ActionPickupKind::SwapToWave,
+									   arcade->ShipY() + 1.35f);
+		for (int i = 0; i < 90; ++i) {
+			game::InputState steerRight{};
+			steerRight.arcadeMoveX = std::clamp((2.85f - arcade->ShipX()) * 2.5f, -1.0f, 1.0f);
+			arcade->Update(0.02f, steerRight, tel, *vfx);
+			if (arcade->ActivePickupCount() == 0u) {
+				break;
+			}
+		}
+		CHECK(arcade->ActivePickupCount() == 0u);
+		CHECK(arcade->ActiveWeapon() == game::PrimaryWeaponType::WaveEmitter);
+
+		// Pick up Left fork (BassMissileUpgrade) twice -> Lv1 -> Lv2 + spawns homing missiles on beat
+		for (int lvl = 1; lvl <= 2; ++lvl) {
+			arcade->SpawnPickupForkForTest(game::ActionPickupKind::BassMissileUpgrade,
+										   game::ActionPickupKind::ShieldCell,
+										   arcade->ShipY() + 1.35f);
+			for (int i = 0; i < 90; ++i) {
+				game::InputState steerLeft{};
+				steerLeft.arcadeMoveX = std::clamp((-2.85f - arcade->ShipX()) * 2.5f, -1.0f, 1.0f);
+				arcade->Update(0.02f, steerLeft, tel, *vfx);
+				if (arcade->ActivePickupCount() == 0u) {
+					break;
+				}
+			}
+			CHECK(arcade->MissileLevel() == static_cast<uint8_t>(lvl));
+		}
+		for (int i = 0; i < 35; ++i) {
+			arcade->Update(0.03f, game::InputState{}, tel, *vfx);
+			if (arcade->ActiveMissileCount() >= 4u) {
+				break;
+			}
+		}
+		CHECK(arcade->ActiveMissileCount() >= 4u);
+
+		// 4. Dissolving Particle-Edge Visualizer Wings & 1280x720 Render Safety
+		CHECK(vfx->IsOrganicWingMode());
+		vfx->SetWingEncroachmentTarget(0.65f);
+		tel.kickPulse = 0.90f;
+		for (int i = 0; i < 20; ++i) {
+			vfx->UpdateBackdrop(0.03f, 132.0, game::ToVisualTelemetry(tel));
+		}
+		CHECK(vfx->WingEncroachment() > 0.35f);
+		CHECK(vfx->ActiveWingEdgeParticleCount() > 0u);
+
+		vfx->BeginFrame(fb, db, 0.82f);
+		vfx->RenderBackdrop(fb, game::ToVisualTelemetry(tel), 0.0f, 0.0f);
+		arcade->Render(fb, db, *vfx, tel, 1.5f);
+		vfx->Particles().Render(fb, vfx->Camera());
+	}
+
 } // namespace
 
 int main() {
@@ -2502,6 +2646,7 @@ int main() {
 	TestPhase4BossDurabilityRebalance(failures);
 	TestPhase5KickRebalanceAndInteractiveBreakdown(failures);
 	TestPhase6ADefensiveKickOverheatAndBreakdownPolish(failures);
+	TestV3ActionScoreScaleBarrelRollUpgradesAndWings(failures);
 
 	if (failures == 0) {
 		std::cout << "game_tests: all checks passed.\n";

@@ -2636,6 +2636,57 @@ namespace {
 		}
 	}
 
+	void TestActionScoreAutoMixAndNearMissDip(int& failures) {
+		constexpr uint32_t kChunkFrames = audio::DjAudioEngine::kRenderChunkFrames;
+		std::array<float, kChunkFrames * 2u> buf{};
+
+		auto dj = std::make_unique<audio::DjAudioEngine>();
+		dj->InitOffline(23u, true);
+
+		// 1. SetAutoMixTargets unlocks all 4 buses, smoothly converges volumes (~450ms), and suppresses overheat lockouts
+		dj->SetAutoMixTargets(0.84f, 0.90f, 0.78f, 0.88f, 0.85f);
+		for (int c = 0; c < 300; ++c) { // ~1.74s
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			for (float s : buf) {
+				CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+			}
+		}
+		const audio::DjTelemetry mixTel = dj->ReadTelemetry();
+		CHECK(mixTel.autoMixEnabled);
+		for (size_t b = 0u; b < audio::kDjBusCount; ++b) {
+			CHECK(mixTel.busUnlocked[b]);
+			CHECK(!mixTel.busWeaponOverheated[b]);
+		}
+		CHECK(std::abs(mixTel.busVolume[0] - 0.84f) < 0.05f);
+		CHECK(std::abs(mixTel.busVolume[1] - 0.90f) < 0.05f);
+		CHECK(std::abs(mixTel.busVolume[2] - 0.78f) < 0.05f);
+		CHECK(std::abs(mixTel.busVolume[3] - 0.88f) < 0.05f);
+
+		// 2. TriggerNearMissFilterDip drives nearMissDipEnv up then decays cleanly back to 0 without clicks/NaNs
+		dj->TriggerNearMissFilterDip(0.95f);
+		float peakDipEnv = 0.0f;
+		double sumSq = 0.0;
+		uint32_t samples = 0u;
+		for (int c = 0; c < 150; ++c) { // ~0.87s
+			dj->RenderChunk(buf.data(), kChunkFrames);
+			for (float s : buf) {
+				CHECK(std::isfinite(s) && s >= -1.0f && s <= 1.0f);
+				sumSq += static_cast<double>(s * s);
+				++samples;
+			}
+			peakDipEnv = std::max(peakDipEnv, dj->ReadTelemetry().nearMissDipEnv);
+		}
+		CHECK(peakDipEnv > 0.45f);
+		CHECK(dj->ReadTelemetry().nearMissDipEnv < 0.05f);
+		const float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(samples)));
+		CHECK(rms > 0.02f);
+
+		// 3. Disabling AutoMix restores manual mode cleanly
+		dj->SetAutoMixEnabled(false);
+		dj->RenderChunk(buf.data(), kChunkFrames);
+		CHECK(!dj->ReadTelemetry().autoMixEnabled);
+	}
+
 } // namespace
 
 int main() {
@@ -2669,6 +2720,7 @@ int main() {
 	TestPhase5SmoothTransitionsAndMixDeClutter(failures);
 	TestPhase6ACountInLooperAndTrackFx(failures);
 	TestPhase6ATrackSpecificAudioAndOverheat(failures);
+	TestActionScoreAutoMixAndNearMissDip(failures);
 
 	if (failures == 0) {
 		std::cout << "audio_engine_tests: all checks passed.\n";

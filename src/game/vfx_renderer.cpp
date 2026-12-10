@@ -1195,7 +1195,8 @@ namespace game {
 		wings_.Render(fb, lane, cpal, telemetry, wingWaveTimer_, wingWaveColor_);
 
 		const float merge = wings_.MergeAmount();
-		const float corridorAlpha = std::clamp(1.0f - merge * 1.15f, 0.0f, 1.0f);
+		const bool organicMode = wings_.IsOrganicEdgeEnabled();
+		const float corridorAlpha = organicMode ? 0.45f : std::clamp(1.0f - merge * 1.15f, 0.0f, 1.0f);
 
 		// 1B. Subtle palette background pulse wash inside the 3:4 lane
 		if (corridorAlpha > 0.01f) {
@@ -1368,7 +1369,24 @@ namespace game {
 			DrawCircle2D(fb, cx, cy, 12.0f + std::max(0.0f, p - 0.12f) * maxR, 44, ScaleColor(0x38FF9CFFu, fade * 0.75f), true);
 		}
 
-		// 3. Glowing 3:4 Side Energy Rails (dissolving outward cleanly as merge -> 1.0f)
+		// 3. Glowing 3:4 Side Energy Rails (dissolving outward cleanly as merge -> 1.0f; replaced by subtle corner markers in organic mode)
+		if (organicMode) {
+			const uint32_t cornerCol = ScaleColor(LerpColor(pal.primary, pal.peak, kickSig * 0.55f), 0.24f);
+			const float bracket = 22.0f;
+			const float lx = static_cast<float>(lane.left);
+			const float rx = static_cast<float>(lane.right);
+			const float ty = static_cast<float>(lane.top);
+			const float by = static_cast<float>(lane.bottom);
+			DrawLineClipped(fb, lx, ty, lx + bracket, ty, cornerCol, true);
+			DrawLineClipped(fb, lx, ty, lx, ty + bracket, cornerCol, true);
+			DrawLineClipped(fb, rx - bracket, ty, rx, ty, cornerCol, true);
+			DrawLineClipped(fb, rx, ty, rx, ty + bracket, cornerCol, true);
+			DrawLineClipped(fb, lx, by, lx + bracket, by, cornerCol, true);
+			DrawLineClipped(fb, lx, by - bracket, lx, by, cornerCol, true);
+			DrawLineClipped(fb, rx - bracket, by, rx, by, cornerCol, true);
+			DrawLineClipped(fb, rx, by - bracket, rx, by, cornerCol, true);
+			return;
+		}
 		const float railFade = std::clamp(1.0f - merge, 0.0f, 1.0f);
 		if (railFade > 0.01f) {
 			uint32_t railCol = LerpColor(pal.primary, pal.peak, kickSig * 0.72f);

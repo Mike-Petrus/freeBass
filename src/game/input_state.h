@@ -75,6 +75,13 @@ namespace game {
 		bool perfPadHeld = false;         // Hold/Tap: 2 or Gamepad North (Triangle) -> momentary perf pad
 		bool fillPressed = false;         // Tap: 3 or Gamepad East (Circle) -> track-specific fill
 		bool loopLockPressed = false;     // Tap: Space / 4 or Gamepad South (Cross) -> count-in looper
+
+		// v3.0 Action-Score pure arcade controls (WASD/Arrows/Stick/D-Pad, Space/LMB/R2, Shift/RMB/L1/R1/Cross)
+		float arcadeMoveX = 0.0f;
+		float arcadeMoveY = 0.0f;
+		bool arcadeFireHeld = false;
+		bool arcadeBarrelRollPressed = false;
+		bool autoFireTogglePressed = false;
 	};
 
 	// Unified Keyboard+Mouse and SDL_Gamepad (DualSense / standard) twin-stick input handler.
@@ -120,6 +127,8 @@ namespace game {
 		bool pendingFilterToggle_ = false;
 		bool pendingFill_ = false;
 		bool pendingLoopLock_ = false;
+		bool pendingBarrelRoll_ = false;
+		bool pendingAutoFireToggle_ = false;
 		bool prevFireHeld_ = false;
 		bool prevLeftTriggerHeld_ = false;
 		bool prevSouthHeld_ = false;

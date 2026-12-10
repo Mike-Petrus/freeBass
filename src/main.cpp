@@ -1,5 +1,6 @@
 #include "audio_engine/audio_engine.h"
 #include "audio_engine/dj_audio_engine.h"
+#include "game/action_score_scene.h"
 #include "game/demo_sandbox_scene.h"
 #include "game/dj_audition_scene.h"
 #include "game/dj_stage_scene.h"
@@ -25,7 +26,8 @@ namespace {
 	constexpr float TARGET_FRAME_TIME = 1000.0f / TARGET_FPS;
 
 	enum class LaunchMode {
-		DjStage = 0,
+		ActionScore = 0,
+		DjStage,
 		DjAudition,
 		V1Visualizer,
 		DemoSandbox
@@ -38,10 +40,12 @@ namespace {
 } // namespace
 
 int main(int argc, char* argv[]) {
-	LaunchMode initialMode = LaunchMode::DjStage;
+	LaunchMode initialMode = LaunchMode::ActionScore;
 	for (int i = 1; i < argc; ++i) {
 		std::string_view arg(argv[i]);
-		if (arg == "--dj") {
+		if (arg == "--action") {
+			initialMode = LaunchMode::ActionScore;
+		} else if (arg == "--dj") {
 			initialMode = LaunchMode::DjStage;
 		} else if (arg == "--audition") {
 			initialMode = LaunchMode::DjAudition;
@@ -93,6 +97,7 @@ int main(int argc, char* argv[]) {
 	bool djInitialized = false;
 	bool v1Initialized = false;
 
+	std::unique_ptr<game::ActionScoreScene> actionScoreScene;
 	std::unique_ptr<game::DjStageScene> djStageScene;
 	std::unique_ptr<game::DjAuditionScene> djAuditionScene;
 	std::unique_ptr<game::VisualizerScene> visualizerScene;
@@ -102,6 +107,13 @@ int main(int argc, char* argv[]) {
 		if (!djInitialized) {
 			djAudioEngine->Init(1u);
 			djInitialized = true;
+		}
+	};
+
+	const auto ensureActionScoreScene = [&]() {
+		ensureDjAudio();
+		if (!actionScoreScene) {
+			actionScoreScene = std::make_unique<game::ActionScoreScene>(*djAudioEngine, SCREEN_WIDTH, SCREEN_HEIGHT);
 		}
 	};
 
@@ -134,8 +146,11 @@ int main(int argc, char* argv[]) {
 
 	const auto activateMode = [&](LaunchMode mode) {
 		currentMode = mode;
-		const bool wantsDjAudio = (mode == LaunchMode::DjStage || mode == LaunchMode::DjAudition);
+		const bool wantsDjAudio = (mode == LaunchMode::ActionScore ||
+								   mode == LaunchMode::DjStage ||
+								   mode == LaunchMode::DjAudition);
 		if (djInitialized) {
+			djAudioEngine->SetAutoMixEnabled(mode == LaunchMode::ActionScore);
 			djAudioEngine->SetPlaying(wantsDjAudio);
 		}
 		if (v1Initialized) {
@@ -143,13 +158,21 @@ int main(int argc, char* argv[]) {
 		}
 
 		switch (mode) {
+		case LaunchMode::ActionScore:
+			ensureActionScoreScene();
+			actionScoreScene->OnActivated();
+			djAudioEngine->SetPlaying(true);
+			activeScene = actionScoreScene.get();
+			break;
 		case LaunchMode::DjStage:
 			ensureDjStageScene();
+			djAudioEngine->SetAutoMixEnabled(false);
 			djAudioEngine->SetPlaying(true);
 			activeScene = djStageScene.get();
 			break;
 		case LaunchMode::DjAudition:
 			ensureDjAuditionScene();
+			djAudioEngine->SetAutoMixEnabled(false);
 			djAudioEngine->SetPlaying(true);
 			activeScene = djAuditionScene.get();
 			break;
@@ -188,15 +211,17 @@ int main(int argc, char* argv[]) {
 				if (event.key.key == SDLK_ESCAPE) {
 					running = false;
 				} else if (event.key.key == SDLK_F1 && !event.key.repeat) {
-					LaunchMode nextMode = LaunchMode::DjStage;
-					if (currentMode == LaunchMode::DjStage) {
+					LaunchMode nextMode = LaunchMode::ActionScore;
+					if (currentMode == LaunchMode::ActionScore) {
+						nextMode = LaunchMode::DjStage;
+					} else if (currentMode == LaunchMode::DjStage) {
 						nextMode = LaunchMode::DjAudition;
 					} else if (currentMode == LaunchMode::DjAudition) {
 						nextMode = LaunchMode::V1Visualizer;
 					} else if (currentMode == LaunchMode::V1Visualizer) {
 						nextMode = LaunchMode::DemoSandbox;
 					} else {
-						nextMode = LaunchMode::DjStage;
+						nextMode = LaunchMode::ActionScore;
 					}
 					activateMode(nextMode);
 				} else {
@@ -234,6 +259,10 @@ int main(int argc, char* argv[]) {
 		}
 	}
 
+	if (actionScoreScene) {
+		actionScoreScene->Shutdown();
+		actionScoreScene.reset();
+	}
 	if (djStageScene) {
 		djStageScene->Shutdown();
 		djStageScene.reset();

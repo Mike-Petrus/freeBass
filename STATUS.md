@@ -1,6 +1,9 @@
-# Project Status (v2.0 Clean Reboot — Phase 6A Complete)
+# Project Status (v3.0 Action-Score Pivot — Step 1 Complete)
 
-## v2.0 Clean Reboot Roadmap
+## v3.0 Action-Score Pivot Roadmap
+- **Step 1 (Complete):** Spacious Top-Down Arcade Ship at locked `1280 x 720` (`action_score_rules`, `action_score_game`, `action_score_scene`, `--action` default), `~4.98%` corridor wingspan solid 3D Blinn-Phong craft with tight shmup damage hitbox (`0.19u`, `~62%` of visual width) and generous Near-Miss graze halo (`2.4x` hitbox), pure arcade 2D movement (`WASD`/`Arrows`/Stick/D-Pad), primary fire (`Space`/LMB/`R2` + `F` auto-fire), Star-Fox-style `0.28s` 360-degree barrel-roll evade (`Shift`/RMB/`L1`/`R1`/`Cross`) with `0.24s` i-frames, phosphor afterimage ribbon, and `0.90s` cooldown, classic shmup spread ladder (`X1 -> X3 -> X5 -> X7`) across swappable `MachineGun` (Hats/Perc) & `WaveEmitter` (Synth Arp) + beat-synced homing `Bass Missiles` (`Lv0 -> Lv1 -> Lv2`), Left/Right spatial pickup forks with twin consumption & micro-tags (`X3`, `X5`, `X7`, `WAV`, `MGN`, `MSL`, `HP`), organic dissolving particle-edge `WingVisualizer` (`encroachment01`, combat readability veil, shedding edge particles, Near-Miss water-drop UV ripples), and lock-free `DjAudioEngine` Auto-Mix (`SetAutoMixTargets`, `TriggerNearMissFilterDip` resonant LPF + shimmer).
+
+## v2.0 Clean Reboot Roadmap (Preserved via `--dj` & `--audition`)
 - **Phase 1 (Complete):** Universal C++20 Music Theory Core (`timing_theory`, `harmony_theory`, `motif_composer`), decoupled **Ship-as-Mixer 4-Bus Contract** (`stage_blueprint`), **World 1 / Stage 1 Dark Techno** 64-bar macro blueprint (`dark_techno_stage`, 132 BPM, 4/4, `Intro -> GrooveBuild -> MidBoss -> BreakdownBonus/BreakdownFallback -> PeakDrop -> ApexBoss -> Outro`), and the drop-in `.wav` sample directory structure (`assets/samples/`, `FREEBASS_SAMPLES_DIR`).
 - **Phase 2 (Complete):** Role-based `.wav` sample bank & single-cycle wavetable loader (`sample_bank`), dedicated allocation-free EDM synthesizer & studio FX core (`edm_synth` with Freeverb stereo reverb, dotted-8th ping-pong delay, kick sidechain ducking, warehouse kick rumble, anti-mud EQ, dynamic spotlight mixing, and resonant master DJ HPF), 4-Bus Ship-as-Mixer real-time engine with Overdrive Peak transitions & 4-bar Cool-Off (`dj_audio_engine`, `dj_telemetry`), and the interactive Dark Techno Audition Scene (`dj_audition_scene`, `--audition`).
 - **Phase 3 (Complete):** Playable Ship-as-Mixer Dark Techno Stage (`dj_stage_rules`, `dj_stage_game`, `dj_stage_scene`, `--dj` default) — locked 1D horizontal rail inside the 3:4 corridor flanked by mirrored `WingVisualizer` wings, 4 ship forms with `0.16s` barrel-roll morphing, volume-linked glow & Overdrive sparks, 4 beat-synced auto-firing stem weapons, 3 untimed deck modifiers (`LiveFilter`, `Mutator`, `QuantizedFill`), 3-shield fail state with zero penalty for missed enemies, 3 channel-matched enemy archetypes, and Mid-Boss / Apex Boss encounters with non-punitive Breakdown Fallback.
@@ -12,10 +15,14 @@
 - `music_core` (`STATIC` library) — Pure C++20 (`cxx_std_20`, extensions off). Zero dependencies on SDL3, `third_party/`, `renderer/`, `scene/`, or `math/`.
 - `music_core_tests` (executable, registered with CTest) — Links only `music_core`. Uses Release-safe `CHECK(cond)` assertions (no `<cassert>`). Includes v1 theory/director suites plus v2.0 Phase 1 suites (`TestTimingTheoryAndMeters`, `TestHarmonyTheoryAndVoiceLeading`, `TestMotifComposer`, and `TestDarkTechnoStageBlueprint`).
 - `audio_engine_tests` (executable, registered with CTest) — Links `music_core` and `SDL3::SDL3`, compiles v1 audio engine sources plus v2.0 Phase 2 sources (`sample_bank.cpp`, `edm_synth.cpp`, `dj_audio_engine.cpp`); defines `FREEBASS_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/assets/samples"`. Includes `TestPhase2WavParserAndSampleBank` and `TestPhase2EdmSynthAndDjAudioEngine`.
-- `game_tests` (executable, registered with CTest) — Links `music_core` and `SDL3::SDL3`, compiles v2 Phase 3 stage simulation (`dj_stage_game.cpp`, `dj_audio_engine.cpp`, `edm_synth.cpp`, `sample_bank.cpp`), v1 game simulation, `enemy_system`, `riff_builder`, `special_system`, palette, VFX, wing visualizer, v1 audio engine, and untouched renderer/mesh sources; defines `FREEBASS_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/assets/samples"`.
-- `freebass` (executable) — Links `music_core` and `SDL3::SDL3`, compiles v1 & v2 audio engines (`dj_audio_engine`, `edm_synth`, `sample_bank`), `dj_stage_game`, `dj_stage_scene`, `dj_audition_scene`, v1 `game/` scenes, and untouched `renderer/` + `scene/` sources; defines `FREEBASS_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"` and `FREEBASS_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/assets/samples"`, and copies `SDL3.dll` alongside the binary on Windows.
+- `game_tests` (executable, registered with CTest) — Links `music_core` and `SDL3::SDL3`, compiles v3 Step 1 (`action_score_game.cpp`), v2 Phase 3 stage simulation (`dj_stage_game.cpp`, `dj_audio_engine.cpp`, `edm_synth.cpp`, `sample_bank.cpp`), v1 game simulation, `enemy_system`, `riff_builder`, `special_system`, palette, VFX, wing visualizer, v1 audio engine, and untouched renderer/mesh sources; defines `FREEBASS_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/assets/samples"`.
+- `freebass` (executable) — Links `music_core` and `SDL3::SDL3`, compiles v1 & v2 audio engines (`dj_audio_engine`, `edm_synth`, `sample_bank`), v3 `action_score_game` / `action_score_scene`, `dj_stage_game`, `dj_stage_scene`, `dj_audition_scene`, v1 `game/` scenes, and untouched `renderer/` + `scene/` sources; defines `FREEBASS_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"` and `FREEBASS_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/assets/samples"`, and copies `SDL3.dll` alongside the binary on Windows.
 
 ## Public Headers & Entry Points
+- **v3.0 Action-Score Pivot (`game` & `audio_engine`):**
+  - [src/game/action_score_rules.h](src/game/action_score_rules.h) — Spacious `1280x720` arcade corridor scale (`4.98%` ship width, `0.19u` hitbox, `2.4x` graze halo), spread/weapon/missile enums, Left/Right fork micro-tags, and `ComputeAutoMixTargets`
+  - [src/game/action_score_game.h](src/game/action_score_game.h) / [src/game/action_score_game.cpp](src/game/action_score_game.cpp) — Fixed-pool 2D top-down shmup simulation, `0.28s` 360-degree barrel-roll evade, Near-Miss graze & filter dip bridge, `X1..X7` spreads, homing Bass Missiles, Left/Right choice forks, and 4-phase arcade encounter loop
+  - [src/game/action_score_scene.h](src/game/action_score_scene.h) / [src/game/action_score_scene.cpp](src/game/action_score_scene.cpp) — Pure arcade `ActionScoreScene` (`--action` default) with 5-shield HUD, graze counter, and weapon/spread/missile readout
 - **v2.0 Phase 1 (`music_core`):**
   - [src/music_core/timing_theory.h](src/music_core/timing_theory.h) / [src/music_core/timing_theory.cpp](src/music_core/timing_theory.cpp) — `TimeSignature` (`4/4`, `3/4`, `6/8`), `NoteDivision`, `RhythmModifier`, `DivisionDurationBeats`, `DivisionDurationSamples`, `ComputeSwingOffsetSamples`
   - [src/music_core/harmony_theory.h](src/music_core/harmony_theory.h) / [src/music_core/harmony_theory.cpp](src/music_core/harmony_theory.cpp) — `HarmonicFunction`, `CadenceType`, `ClassifyDegreeFunction`, `IsSmoothResolution`, `ChordVoiceDistance`, `VoiceLeadChord`, `RegisterLane`, `FitNoteToLane`, `FitChordToLane`
@@ -37,12 +44,17 @@
 - **v1 Legacy (`audio_engine` & `game`, preserved cleanly until post-Phase-4 cleanup):**
   - [src/audio_engine/spsc_queue.h](src/audio_engine/spsc_queue.h), [src/audio_engine/fft.h](src/audio_engine/fft.h), [src/audio_engine/telemetry.h](src/audio_engine/telemetry.h), [src/audio_engine/guitar_amp.h](src/audio_engine/guitar_amp.h), [src/audio_engine/dsp_synth.h](src/audio_engine/dsp_synth.h), [src/audio_engine/audio_engine.h](src/audio_engine/audio_engine.h)
   - [src/game/visualizer_scene.h](src/game/visualizer_scene.h), [src/game/arena_game.h](src/game/arena_game.h), [src/game/vfx_renderer.h](src/game/vfx_renderer.h), [src/game/demo_sandbox_scene.h](src/game/demo_sandbox_scene.h)
-- **Host Entry Point:** [src/main.cpp](src/main.cpp) — SDL3 `SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD` loop (`--dj` default for `DjStageScene`, `--audition` for `DjAuditionScene`, `--v1` / `--visualizer` for v1 arena, `--demo` for cube sandbox, `F1` runtime mode cycle, `ESC` quit)
+- **Host Entry Point:** [src/main.cpp](src/main.cpp) — SDL3 `SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD` loop (`--action` default for `ActionScoreScene`, `--dj` for `DjStageScene`, `--audition` for `DjAuditionScene`, `--v1` / `--visualizer` for v1 arena, `--demo` for cube sandbox, `F1` runtime mode cycle, `ESC` quit)
 - **Unit Tests:** [tests/music_core_tests.cpp](tests/music_core_tests.cpp), [tests/audio_engine_tests.cpp](tests/audio_engine_tests.cpp), [tests/game_tests.cpp](tests/game_tests.cpp)
 - **Untouched Core:** `external/`, `math/`, `renderer/`, `scene/`, `src/music_core/`
 
 ## Controls & Hotkeys
-- **v2.0 Phase 6A Ship-as-Mixer Dark Techno Stage (`--dj`, default):**
+- **v3.0 Action-Score Arcade (`--action`, default):**
+  - `WASD`, `Arrow Keys`, or Gamepad Left Stick / D-Pad: Free 2D top-down flight inside the 3:4 corridor
+  - `Space`, `Left Mouse Button`, or Gamepad `R2`: Primary shmup fire (`F` toggles auto-fire)
+  - `Shift`, `Right Mouse Button`, or Gamepad `L1` / `R1` / `Cross`: `0.28s` Star-Fox-style 360-degree barrel-roll evade (`0.24s` i-frames, `0.90s` cooldown)
+  - `R`: Restart; `N`: New seed; `V`: Cycle wing visualizer; `C`: Cycle color palette; `P`: Pause; `F1`: Cycle modes (`Action-Score Arcade` -> `Ship-as-Mixer Stage` -> `Dark Techno Audition` -> `v1 Visualizer Arena` -> `Demo Sandbox`); `ESC`: Quit
+- **v2.0 Phase 6A Ship-as-Mixer Dark Techno Stage (`--dj`):**
   - `A` / `D`, `Left` / `Right` (or Gamepad Left Stick X / D-Pad): Move along 1D horizontal rail (and across full screen during unlocked `BreakdownBonus` 2D flight)
   - `Q` / `E` (or `L1` / `R1`): Cycle unlocked mixer bus & trigger `0.16s` 3D barrel-roll ship flip
   - `W` / `S`, `Up` / `Down` (or `R2` / `L2`): Raise / lower active bus volume (`0% -> 100%`; `>= 75%` enters Drive Zone; DJ always retains 100% manual fader control; cool overheated weapon to `<= 65%` over `~2` bars); during unlocked `BreakdownBonus` `HeavyDrop` 2D flight, `W`/`S`, `Up`/`Down`, and Left Stick Y move freely up/down (`R2`/`L2` remain available for volume)
@@ -71,5 +83,5 @@
 
 ## Build & Test Status
 - Configured and built in Release (`MSVC x64`, `/W4`, zero warnings) across `music_core`, `music_core_tests`, `audio_engine_tests`, `game_tests`, and `freebass`.
-- `ctest --test-dir build -C Release --output-on-failure`: 3/3 test suites passing (`music_core_tests`, `audio_engine_tests`, `game_tests` including Phase 6A count-in looper, track-specific `1/2/3` audio, weapon-only overheat, defensive-only Kick parry, and Breakdown polish suites).
-- `freebass.exe` (`--dj`) and `freebass.exe --audition` smoke-tested launching cleanly.
+- `ctest --test-dir build -C Release --output-on-failure`: 3/3 test suites passing (`music_core_tests`, `audio_engine_tests` including `TestActionScoreAutoMixAndNearMissDip`, `game_tests` including `TestV3ActionScoreScaleBarrelRollUpgradesAndWings`).
+- `freebass.exe` (default `--action` mode) smoke-tested launching cleanly.

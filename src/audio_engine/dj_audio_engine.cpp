@@ -145,10 +145,21 @@ namespace audio {
 		busHitCounter_.fill(0u);
 		grooveShiftCount_.fill(0u);
 
+		// Preserve autoMixEnabled_ mode across NewStage / Restart if active, but reset targets cleanly
+		autoMixTargetVol_ = { 0.72f, 0.56f, 0.24f, 0.28f };
+		autoMixTargetEnergy_ = 0.35f;
+		autoMixEnergySmooth_ = 0.35f;
+		if (autoMixEnabled_) {
+			manualUnlockAll_ = true;
+			busUnlocked_ = { true, true, true, true };
+			busVolume_ = autoMixTargetVol_;
+		}
+
 		edmSynth_.Reset();
 		edmSynth_.SetBpm(blueprint_.bpm);
 		edmSynth_.SetBusFilterLatched(busFilterLatched_);
 		edmSynth_.SetSynthFillSweep(0.0f);
+		edmSynth_.SetAutoMixState(autoMixEnabled_, autoMixEnergySmooth_);
 		edmSynth_.SetBusStates(busVolume_, busUnlocked_, busWeaponOverheated_, busAltActive_, activeBus_);
 
 		if (const music::StageSectionSpan* sec = blueprint_.FindSectionAtBar(0u, midBossDefeated_)) {
@@ -272,6 +283,37 @@ namespace audio {
 		cmd.type = DjCommandType::SetSampleIndex;
 		cmd.category = static_cast<uint8_t>(cat);
 		cmd.u32Value = static_cast<uint32_t>(next);
+		commandQueue_.Push(cmd);
+	}
+
+	void DjAudioEngine::TriggerNearMissFilterDip(float intensity01) noexcept {
+		DjCommand cmd{};
+		cmd.type = DjCommandType::TriggerNearMissFilterDip;
+		cmd.floatValue = std::clamp(intensity01, 0.25f, 1.0f);
+		commandQueue_.Push(cmd);
+	}
+
+	void DjAudioEngine::SetAutoMixTargets(float bus0,
+										  float bus1,
+										  float bus2,
+										  float bus3,
+										  float masterEnergy01) noexcept {
+		DjCommand cmd{};
+		cmd.type = DjCommandType::SetAutoMixTargets;
+		cmd.busTargets = {
+			std::clamp(bus0, 0.0f, 1.0f),
+			std::clamp(bus1, 0.0f, 1.0f),
+			std::clamp(bus2, 0.0f, 1.0f),
+			std::clamp(bus3, 0.0f, 1.0f)
+		};
+		cmd.floatValue = std::clamp(masterEnergy01, 0.0f, 1.0f);
+		commandQueue_.Push(cmd);
+	}
+
+	void DjAudioEngine::SetAutoMixEnabled(bool enabled) noexcept {
+		DjCommand cmd{};
+		cmd.type = DjCommandType::SetAutoMixEnabled;
+		cmd.flag = enabled;
 		commandQueue_.Push(cmd);
 	}
 
@@ -425,6 +467,33 @@ namespace audio {
 					edmSynth_.SetActiveSampleIndex(
 						static_cast<SampleCategory>(cmd.category),
 						static_cast<size_t>(cmd.u32Value));
+				}
+				break;
+
+			case DjCommandType::TriggerNearMissFilterDip:
+				edmSynth_.TriggerNearMissFilterDip(cmd.floatValue);
+				break;
+
+			case DjCommandType::SetAutoMixTargets:
+				autoMixEnabled_ = true;
+				manualUnlockAll_ = true;
+				busUnlocked_ = { true, true, true, true };
+				for (size_t b = 0u; b < kDjBusCount; ++b) {
+					autoMixTargetVol_[b] = std::clamp(cmd.busTargets[b], 0.0f, 1.0f);
+				}
+				autoMixTargetEnergy_ = std::clamp(cmd.floatValue, 0.0f, 1.0f);
+				break;
+
+			case DjCommandType::SetAutoMixEnabled:
+				autoMixEnabled_ = cmd.flag;
+				if (autoMixEnabled_) {
+					manualUnlockAll_ = true;
+					busUnlocked_ = { true, true, true, true };
+					busWeaponOverheated_.fill(false);
+					busPeakGauge_.fill(0.0f);
+					peakTransitionArmed_.fill(false);
+				} else {
+					edmSynth_.SetAutoMixState(false, 0.0f);
 				}
 				break;
 			}
@@ -659,6 +728,12 @@ namespace audio {
 	}
 
 	void DjAudioEngine::UpdatePeakAndCooldown(float barsElapsed) noexcept {
+		if (autoMixEnabled_) {
+			busWeaponOverheated_.fill(false);
+			busPeakGauge_.fill(0.0f);
+			peakTransitionArmed_.fill(false);
+			return;
+		}
 		for (size_t b = 0u; b < kDjBusCount; ++b) {
 			if (!busUnlocked_[b]) {
 				continue;
@@ -1307,6 +1382,16 @@ namespace audio {
 				UpdatePeakAndCooldown(barsElapsed);
 				UpdateBreakdownSubPhase();
 
+				if (autoMixEnabled_) {
+					const float sliceSec = static_cast<float>(sliceFrames) / static_cast<float>(kSampleRate);
+					const float mixAlpha = 1.0f - std::exp(-sliceSec / 0.45f);
+					for (size_t b = 0u; b < kDjBusCount; ++b) {
+						busVolume_[b] += (autoMixTargetVol_[b] - busVolume_[b]) * mixAlpha;
+					}
+					autoMixEnergySmooth_ += (autoMixTargetEnergy_ - autoMixEnergySmooth_) * mixAlpha;
+				}
+
+				edmSynth_.SetAutoMixState(autoMixEnabled_, autoMixEnergySmooth_);
 				edmSynth_.SetBusFilterLatched(busFilterLatched_);
 				edmSynth_.SetBusStates(busVolume_, busUnlocked_, busWeaponOverheated_, busAltActive_, activeBus_);
 				edmSynth_.ProcessStereo(sliceOut, sliceFrames);
@@ -1423,6 +1508,8 @@ namespace audio {
 		t.stageSeed = blueprint_.seed;
 		t.keyRoot = static_cast<uint8_t>(blueprint_.key.root);
 		t.keyScale = static_cast<uint8_t>(blueprint_.key.scale);
+		t.nearMissDipEnv = edmSynth_.NearMissDipEnv();
+		t.autoMixEnabled = autoMixEnabled_;
 
 		const BusLoopState activeLState = busLoopState_[activeBus_];
 		t.activeLoopCountInBeat = (activeLState == BusLoopState::CountIn)

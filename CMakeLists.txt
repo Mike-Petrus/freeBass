@@ -69,6 +69,7 @@ add_test(NAME audio_engine_tests COMMAND audio_engine_tests)
 
 add_executable(game_tests
 	tests/game_tests.cpp
+	src/game/action_score_game.cpp
 	src/game/arena_game.cpp
 	src/game/color_palette.cpp
 	src/game/dj_stage_game.cpp
@@ -111,6 +112,8 @@ add_executable(freebass
 	src/audio_engine/guitar_amp.cpp
 	src/audio_engine/sample_bank.cpp
 	src/audio_engine/tsf_impl.cpp
+	src/game/action_score_game.cpp
+	src/game/action_score_scene.cpp
 	src/game/arena_game.cpp
 	src/game/color_palette.cpp
 	src/game/demo_sandbox_scene.cpp

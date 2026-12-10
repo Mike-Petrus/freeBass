@@ -62,6 +62,9 @@ namespace audio {
 		void UnlockAllBuses() noexcept;
 		void StartNewStage(uint32_t seed) noexcept;
 		void CycleSample(SampleCategory cat, int delta) noexcept;
+		void TriggerNearMissFilterDip(float intensity01 = 0.85f) noexcept;
+		void SetAutoMixTargets(float bus0, float bus1, float bus2, float bus3, float masterEnergy01) noexcept;
+		void SetAutoMixEnabled(bool enabled) noexcept;
 
 		// Wait-free telemetry read (main/render thread).
 		DjTelemetry ReadTelemetry() const noexcept;
@@ -89,7 +92,10 @@ namespace audio {
 			TriggerBonusPickup,
 			UnlockAllBuses,
 			StartNewStage,
-			SetSampleIndex
+			SetSampleIndex,
+			TriggerNearMissFilterDip,
+			SetAutoMixTargets,
+			SetAutoMixEnabled
 		};
 
 		struct DjCommand {
@@ -99,6 +105,7 @@ namespace audio {
 			bool flag = false;
 			float floatValue = 0.0f;
 			uint32_t u32Value = 0u;
+			std::array<float, kDjBusCount> busTargets{};
 		};
 
 		void InitSequencerState(uint32_t seed) noexcept;
@@ -165,6 +172,12 @@ namespace audio {
 		const music::TransitionContour* activeContour_ = nullptr;
 		std::array<uint32_t, kDjBusCount> busHitCounter_{ 0u, 0u, 0u, 0u };
 		std::array<uint32_t, kDjBusCount> grooveShiftCount_{ 0u, 0u, 0u, 0u };
+
+		// v3.0 Action-Score Auto-Mix state
+		bool autoMixEnabled_ = false;
+		std::array<float, kDjBusCount> autoMixTargetVol_{ 0.72f, 0.56f, 0.24f, 0.28f };
+		float autoMixTargetEnergy_ = 0.35f;
+		float autoMixEnergySmooth_ = 0.35f;
 
 		// Telemetry DSP analysis state
 		Fft256 fft_{};
